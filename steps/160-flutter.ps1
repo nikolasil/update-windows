@@ -18,4 +18,9 @@
         if ($before -and $after -and $before -ne $after) { Set-StepNote "$before -> $after" }
         else { Set-StepNote "already current ($after)" }
     }
+    Check    = {
+        flutter upgrade --verify-only | Tee-Object -Variable out
+        if ($LASTEXITCODE -ne 0) { return }
+        Set-StepNote $(if ($out -match 'new version of Flutter is available') { 'new version available' } else { 'up to date' })
+    }
 }

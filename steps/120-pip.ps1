@@ -2,15 +2,7 @@
 # removes broken leftovers of interrupted installs, upgrades pip, then (if UpgradeAllPipPackages)
 # every outdated package in that Python's global site-packages.
 
-$pythons = [ordered]@{}   # version -> python.exe
-if (Test-Tool py) {
-    foreach ($line in (py -0p 2>$null)) {
-        if ($line -match '^\s*-V:(\S+)\s+\*?\s*(.+\.exe)\s*$') { $pythons[$Matches[1]] = $Matches[2].Trim() }
-    }
-}
-if (-not $pythons.Count -and (Test-Tool python)) {
-    $pythons[(python -c "import sys; print('%d.%d' % sys.version_info[:2])").Trim()] = (Get-Command python).Source
-}
+$pythons = Get-Pythons   # version -> python.exe
 
 foreach ($version in $pythons.Keys) {
     @{
@@ -49,6 +41,12 @@ foreach ($version in $pythons.Keys) {
                 }
             }
             Set-StepNote $(if ($done.Count) { $done -join ', ' } else { 'nothing to update' })
+        }
+        Check     = {
+            $outdated = @(& $Python -m pip list --outdated --format=json --disable-pip-version-check 2>$null | Out-String | ConvertFrom-Json | ForEach-Object { $_ })
+            if ($LASTEXITCODE -ne 0) { return }
+            $outdated | ForEach-Object { Write-Host "  $($_.name) $($_.version) -> $($_.latest_version)" }
+            Set-StepNote $(if ($outdated.Count) { "$($outdated.Count) available" } else { 'up to date' })
         }
     }
 }

@@ -6,13 +6,20 @@ function Test-IsAdmin {
         [Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-# Starts update.ps1 again as administrator with the same options.
-function Restart-Elevated([string]$ScriptPath, [string[]]$Only, [string[]]$Skip, [switch]$Unattended) {
+# The powershell.exe arguments that run update.ps1 with the same options ($PSBoundParameters).
+function Get-RelaunchArguments([string]$ScriptPath, [hashtable]$Options) {
     $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`""
-    if ($Only) { $argList += " -Only `"$($Only -join ',')`"" }
-    if ($Skip) { $argList += " -Skip `"$($Skip -join ',')`"" }
-    if ($Unattended) { $argList += ' -Unattended' }
-    Start-Process powershell -Verb RunAs -ArgumentList $argList
+    foreach ($k in ($Options.Keys | Sort-Object)) {
+        $v = $Options[$k]
+        if ($v -is [switch] -or $v -is [bool]) { if ($v) { $argList += " -$k" } }
+        elseif ($v) { $argList += " -$k `"$((@($v)) -join ',')`"" }
+    }
+    $argList
+}
+
+# Starts update.ps1 again as administrator with the same options.
+function Restart-Elevated([string]$ScriptPath, [hashtable]$Options) {
+    Start-Process powershell -Verb RunAs -ArgumentList (Get-RelaunchArguments $ScriptPath $Options)
 }
 
 # "-Only a,b" can arrive as one string through update.cmd, so split on commas.
@@ -42,30 +49,105 @@ function Get-DefaultSettings {
         StepTimeouts             = @{}
         DisabledSteps            = @()
         WingetExclude            = @()
+        WindowsUpdateSkipDrivers = $false
+        WindowsUpdateSkipKBs     = @()
+        DriverBackupsToKeep      = 2
         UpgradeAllPipPackages    = $true
         UpgradeNodeToLts         = $true
         SystemFileCheckEveryDays = 30
+        MaxDaysWithoutRestart    = 14
+        LargeFolderReportBelowGB = 30
+        SaveAppLists             = $true
+        RestartWhenNeeded        = 'ask'
+        RestartDelayMinutes      = 10
+        ScheduleDays             = @('Sunday')
+        ScheduleTime             = '03:00'
+        ScheduleWakePC           = $true
         Notifications            = $true
+        WriteEventLog            = $true
+        PushNotifyUrl            = ''
+        PushNotifyWhen           = 'problems'
         SuggestNewSteps          = $true
         IgnoredSuggestions       = @()
     }
 }
 
-# Returns the defaults merged with settings.psd1 (if it exists and can be read).
-function Read-Settings([string]$Path) {
+# Returns the defaults merged with settings.psd1, then settings.local.psd1 (each if it exists and
+# can be read). settings.local.psd1 is not committed: it's for private values such as PushNotifyUrl.
+function Read-Settings([string]$Path, [string]$LocalPath) {
     $settings = Get-DefaultSettings
-    if (-not (Test-Path -LiteralPath $Path)) { return $settings }
-    try {
-        $fromFile = Import-PowerShellDataFile -LiteralPath $Path
-    } catch {
-        Write-Host "Couldn't read $(Split-Path $Path -Leaf) ($_) - using the default settings." -ForegroundColor Yellow
-        return $settings
-    }
-    foreach ($k in $fromFile.Keys) {
-        if ($settings.ContainsKey($k)) { $settings[$k] = $fromFile[$k] }
-        else { Write-Host "$(Split-Path $Path -Leaf): unknown setting '$k' ignored." -ForegroundColor Yellow }
+    foreach ($p in @($Path, $LocalPath)) {
+        if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }
+        try {
+            $fromFile = Import-PowerShellDataFile -LiteralPath $p
+        } catch {
+            Write-Host "Couldn't read $(Split-Path $p -Leaf) ($_) - its settings are ignored." -ForegroundColor Yellow
+            continue
+        }
+        foreach ($k in $fromFile.Keys) {
+            if ($settings.ContainsKey($k)) { $settings[$k] = $fromFile[$k] }
+            else { Write-Host "$(Split-Path $p -Leaf): unknown setting '$k' ignored." -ForegroundColor Yellow }
+        }
     }
     $settings
+}
+
+# ----- Scheduled runs (update.cmd -Schedule / -Unschedule) -----
+
+$TaskName = 'Update Windows (update-windows)'
+
+# Registers a weekly Task Scheduler task that runs update.ps1 -Unattended as administrator while
+# you're signed in (so you see its window and notification), on ScheduleDays at ScheduleTime.
+# Missed runs (PC off) start as soon as possible afterwards; it doesn't start on battery.
+function Register-UpdateTask([string]$ScriptPath, [hashtable]$Settings) {
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory (Split-Path $ScriptPath) `
+        -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -Unattended"
+    $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $Settings.ScheduleDays -At $Settings.ScheduleTime
+    # Windows PowerShell stores the time in UTC ("...Z"), which drifts by an hour when daylight saving
+    # time starts or ends. Without the Z it stays at ScheduleTime local time all year.
+    $trigger.StartBoundary = (Get-Date $Settings.ScheduleTime).ToString('yyyy-MM-ddTHH:mm:ss')
+    $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
+    $options = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -WakeToRun:([bool]$Settings.ScheduleWakePC) `
+        -ExecutionTimeLimit (New-TimeSpan -Hours 8) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $options `
+        -Description 'Runs update-windows (update.ps1) unattended.' -Force | Out-Null
+}
+
+function Unregister-UpdateTask {
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+        $true
+    } else { $false }
+}
+
+# One line about the scheduled task, for -List and -Schedule.
+function Get-UpdateTaskStatus {
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if (-not $task) { return 'Not scheduled. Run "update.cmd -Schedule" to run it every week.' }
+    $info = $task | Get-ScheduledTaskInfo
+    $line = "Scheduled: $($task.State)"
+    if ($info.NextRunTime) { $line += ", next run $($info.NextRunTime.ToString('ddd yyyy-MM-dd HH:mm'))" }
+    if ($info.LastRunTime -and $info.LastRunTime.Year -gt 2000) { $line += ", last run $($info.LastRunTime.ToString('yyyy-MM-dd HH:mm')) (result $($info.LastTaskResult))" }
+    $line
+}
+
+# ----- Restarting after the run (RestartWhenNeeded) -----
+
+# 'never': only tell; 'ask': ask (unattended runs only tell); 'auto': restart after
+# RestartDelayMinutes, which can be cancelled with "shutdown /a".
+function Invoke-RestartIfNeeded([bool]$Needed, [hashtable]$Settings, [bool]$Unattended) {
+    if (-not $Needed) { return }
+    $mode = "$($Settings.RestartWhenNeeded)".ToLower()
+    if ($mode -eq 'auto') {
+        $minutes = [math]::Max(1, [int]$Settings.RestartDelayMinutes)
+        shutdown.exe /r /t ($minutes * 60) /d p:2:17 /c "Updates were installed. Windows restarts in $minutes minute(s) to finish them. To cancel, run: shutdown /a"
+        Write-Host "Restarting in $minutes minute(s). To cancel, run:  shutdown /a" -ForegroundColor Yellow
+    } elseif ($mode -eq 'ask' -and -not $Unattended) {
+        $answer = Read-Host 'A restart is needed to finish installing updates. Restart now? (y/N)'
+        if ($answer -match '^(y|yes)$') { shutdown.exe /r /t 5 /d p:2:17 /c 'Restarting to finish installing updates.' }
+    } else {
+        Write-Host 'Restart when convenient to finish installing updates.' -ForegroundColor Yellow
+    }
 }
 
 # Only one run at a time: two runs would block each other's installers.
@@ -145,14 +227,17 @@ function Get-PreflightState {
     $state
 }
 
-# Problems cancel the run; warnings are shown and the run goes on.
-function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-PreflightState)) {
+# Problems cancel the run; warnings are shown and the run goes on. LowSpace: cancelled for lack of
+# disk space. -CheckOnly (update.cmd -Check installs nothing): only the internet connection matters.
+function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-PreflightState), [switch]$CheckOnly) {
     $problems = @(); $warnings = @()
 
     if ($State.Internet -eq 'blocked') { $problems += 'The internet connection looks blocked (sign-in page or proxy?).' }
     elseif ($State.Internet) { $problems += "No internet connection ($($State.Internet))." }
+    if ($CheckOnly) { return @{ Problems = $problems; Warnings = $warnings; LowSpace = $false } }
 
-    if ($State.FreeGB -lt $Settings.MinFreeSpaceGB) {
+    $lowSpace = $State.FreeGB -lt $Settings.MinFreeSpaceGB
+    if ($lowSpace) {
         $problems += "Only $($State.FreeGB) GB free on $env:SystemDrive (need $($Settings.MinFreeSpaceGB) GB). Free up space, or lower MinFreeSpaceGB in settings.psd1."
     }
 
@@ -179,7 +264,7 @@ function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-Preflight
     if ($State.UpdateServiceOff) { $warnings += 'The Windows Update service is disabled, so the Windows Update step will fail.' }
     if ($State.InstallerRunning) { $warnings += 'Another installation is running - some installers may wait for it or fail.' }
 
-    @{ Problems = $problems; Warnings = $warnings }
+    @{ Problems = $problems; Warnings = $warnings; LowSpace = $lowSpace }
 }
 
 # Toast XML. $OpenPath (optional): a file that opens when the notification is clicked.

@@ -1,0 +1,101 @@
+# Run history, HTML reports and the before/after app lists (lib\Report.ps1).
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestSetup.ps1')
+}
+AfterAll { Remove-TestFolder }
+
+Describe 'Run history and reports' {
+    BeforeAll {
+        # Three earlier runs where both steps took 1 minute; now Ok takes 5 and Exit failed.
+        New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
+        @(foreach ($d in 1..3) { foreach ($s in 'Ok', 'Exit') { [pscustomobject]@{ Run = "2026-01-0$d 10:00"; Step = $s; Status = 'OK'; Minutes = 1; Note = '' } } }) |
+            Export-Csv -LiteralPath (Get-HistoryPath) -NoTypeInformation -Encoding UTF8
+        $Run.Results['Ok'] = 'OK'; $Run.Minutes['Ok'] = 5; $Run.Notes['Ok'] = 'did a thing'
+        $Run.Results['Exit'] = 'FAILED (exit code 3)'; $Run.Minutes['Exit'] = 1.5
+        $Run.Settings.LogRetentionMonths = 1200
+        Add-RunHistory
+        $rows = @(Get-RunHistory)
+        $usual = Get-UsualMinutes $rows
+        $slow = @(Get-SlowSteps $usual)
+        $changes = @([pscustomobject]@{ List = 'Programs'; Name = 'Firefox <x>'; Before = '133.0'; After = '134.0' })
+        $report = Write-RunReport @{ Warnings = @('Running on battery & stuff'); Suggestions = @(@{ Name = 'Fake <tool>'; Note = 'n' })
+                                     Restart = $true; Slow = $slow; Usual = $usual; Changes = $changes }
+        $html = Get-Content -LiteralPath $report -Raw
+    }
+
+    It 'history.csv gets one row per step' { $rows | Should -HaveCount 8 }
+    It 'the usual time is the median of earlier successful runs' { $usual['Ok'] | Should -Be 1 }
+    It 'a step taking much longer than usual is slow' {
+        $slow | Should -HaveCount 1
+        $slow[0].Step | Should -Be 'Ok'
+    }
+    It 'the report shows results, warnings and the restart' {
+        $html | Should -Match 'Restart required'
+        $html | Should -Match 'battery &amp; stuff'
+        $html | Should -Match 'FAILED \(exit code 3\)'
+        $html | Should -Match '\(slow\)'
+    }
+    It 'the report shows what changed and suggestions, escaped' {
+        $html | Should -Match 'What changed \(1\)'
+        $html | Should -Match 'Firefox &lt;x&gt;</td><td>133\.0</td><td>134\.0'
+        $html | Should -Match 'Fake &lt;tool&gt;'
+    }
+    It 'History.html lists past runs with coloured results' {
+        $page = Get-Content -LiteralPath (Write-HistoryPage) -Raw
+        $page | Should -Match '2026-01-01 10:00'
+        $page | Should -Match 'cell-fail'
+    }
+    It 'history older than LogRetentionMonths is dropped' {
+        $Run.Settings.LogRetentionMonths = 1
+        Add-RunHistory
+        Get-RunHistory | Where-Object { $_.Run -like '2026-01-0*' } | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'What changed (app lists)' {
+    BeforeAll {
+        $before = Join-Path $TestTemp 'apps\before'; $after = Join-Path $TestTemp 'apps\after'
+        New-Item -ItemType Directory -Force -Path $before, $after | Out-Null
+        function Set-Both([string]$Name, [string]$OldText, [string]$NewText) {
+            Set-Content -LiteralPath (Join-Path $before $Name) -Value $OldText -Encoding UTF8
+            Set-Content -LiteralPath (Join-Path $after $Name) -Value $NewText -Encoding UTF8
+        }
+        Set-Both 'installed-programs.csv' "`"DisplayName`",`"DisplayVersion`",`"Publisher`"`n`"Firefox`",`"133.0`",`"Mozilla`"`n`"Old App`",`"1.0`",`"X`"" `
+                                          "`"DisplayName`",`"DisplayVersion`",`"Publisher`"`n`"Firefox`",`"134.0`",`"Mozilla`"`n`"New App`",`"2.0`",`"Y`""
+        Set-Both 'pip-3.12.txt' "requests==2.31.0`npip==24.0" "requests==2.32.0`npip==24.0"
+        Set-Both 'vscode-extensions.txt' 'ms-python.python@2024.1.0' 'ms-python.python@2024.2.0'
+        Set-Both 'powershell-modules.txt' 'PSWindowsUpdate 2.2.1.4' 'PSWindowsUpdate 2.2.1.5'
+        Set-Both 'store-apps.txt' 'Microsoft.WindowsCalculator 11.2401.0.0' 'Microsoft.WindowsCalculator 11.2401.0.0'
+        Set-Both 'npm-global.json' '{"dependencies":{"typescript":{"version":"5.3.0"}}}' '{"dependencies":{"typescript":{"version":"5.4.0"}}}'
+        Set-Both 'chocolatey.config' '<packages><package id="git" version="2.43.0" /></packages>' '<packages><package id="git" version="2.44.0" /></packages>'
+        Set-Content -LiteralPath (Join-Path $after 'only-after.txt') -Value 'x'
+        $changes = @(Compare-AppLists $before $after)
+        $byName = @{}; foreach ($c in $changes) { $byName[$c.Name] = $c }
+    }
+
+    It 'finds updated programs' { $byName['Firefox'].Before | Should -Be '133.0'; $byName['Firefox'].After | Should -Be '134.0' }
+    It 'finds added and removed programs' {
+        $byName['New App'].Before | Should -BeNullOrEmpty
+        $byName['Old App'].After | Should -BeNullOrEmpty
+    }
+    It 'reads pip, VS Code, PowerShell, npm and Chocolatey lists' {
+        $byName['requests'].List | Should -Be 'pip (Python 3.12)'
+        $byName['ms-python.python'].After | Should -Be '2024.2.0'
+        $byName['PSWindowsUpdate'].List | Should -Be 'PowerShell modules'
+        $byName['typescript'].After | Should -Be '5.4.0'
+        $byName['git'].List | Should -Be 'Chocolatey'
+    }
+    It 'leaves out what did not change and files it does not know' {
+        $byName.Keys | Should -Not -Contain 'pip'
+        $byName.Keys | Should -Not -Contain 'Microsoft.WindowsCalculator'
+        $changes | Should -HaveCount 8
+    }
+    It 'saves real app lists from this PC' {
+        $dir = Join-Path $TestTemp 'apps\real'
+        $saved = @(Save-AppLists $dir)
+        $saved | Should -Contain 'installed programs'
+        Test-Path (Join-Path $dir 'installed-programs.csv') | Should -BeTrue
+        @(Compare-AppLists $dir $dir) | Should -HaveCount 0
+    }
+}

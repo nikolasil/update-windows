@@ -38,6 +38,36 @@ function Get-StatusColor([string]$Status) {
     if ($Status -eq 'OK') { 'Green' } elseif ($Status -like 'OK*') { 'Yellow' } else { 'Red' }
 }
 
+# Prints and logs the result of update.cmd -Check, and shows a notification listing what has updates.
+# $Unchecked: steps that would run but have no way to check without updating.
+function Write-CheckSummary([bool]$Notify, $Unchecked = @()) {
+    $log = Get-LogFile 'Summary'
+    Write-Log $log "===== Check finished $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') (nothing installed) ====="
+    Write-Host ""
+    Write-Host "=== Updates available (nothing was installed) ===" -ForegroundColor Cyan
+    foreach ($name in $Run.Results.Keys) {
+        $status = $Run.Results[$name]
+        $text = if ($status -like 'OK*') { $Run.Notes[$name] } else { $status }
+        $line = ("{0,-24} {1}" -f $name, $text).TrimEnd()
+        $color = if ($status -notlike 'OK*') { 'Red' } elseif ($text -match 'available') { 'Yellow' } else { 'Green' }
+        Write-Host $line -ForegroundColor $color
+        Write-Log $log $line
+    }
+    if (@($Unchecked).Count) {
+        $line = "Can't check without updating: $((@($Unchecked) | ForEach-Object { $_.Name }) -join ', ')"
+        Write-Host ""
+        Write-Host $line -ForegroundColor DarkGray
+        Write-Log $log $line
+    }
+    Write-Log $log ""
+
+    if ($Notify) {
+        $have = @($Run.Results.Keys | Where-Object { $Run.Notes[$_] -match 'available' })
+        $body = if ($have.Count) { ($have | ForEach-Object { "${_}: $($Run.Notes[$_])" }) -join '; ' } else { 'Everything checked is up to date.' }
+        Show-Toast 'Update check finished' $body
+    }
+}
+
 # Records a run that was cancelled before any step ran.
 function Write-CancelledRun([string[]]$Problems, [bool]$Notify) {
     $log = Get-LogFile 'Summary'
@@ -83,6 +113,21 @@ function Write-RunSummary([bool]$Notify, [hashtable]$Info) {
         Write-Log $log "SLOW: $line"
     }
 
+    $changes = @($Info.Changes)
+    if ($changes.Count) {
+        Write-Host ""
+        Write-Host "What changed ($($changes.Count)):" -ForegroundColor Cyan
+        Write-Log $log "What changed:"
+        foreach ($c in $changes) {
+            $line = "  {0,-20} {1}: {2} -> {3}" -f $c.List, $c.Name, $(if ($c.Before) { $c.Before } else { '(new)' }), $(if ($c.After) { $c.After } else { '(removed)' })
+            Write-Log $log $line
+        }
+        $changes | Select-Object -First 20 | ForEach-Object {
+            Write-Host ("  {0,-20} {1}: {2} -> {3}" -f $_.List, $_.Name, $(if ($_.Before) { $_.Before } else { '(new)' }), $(if ($_.After) { $_.After } else { '(removed)' }))
+        }
+        if ($changes.Count -gt 20) { Write-Host "  ... and $($changes.Count - 20) more (see the report)." }
+    }
+
     if (@($Info.Suggestions).Count) {
         $names = ($Info.Suggestions | ForEach-Object { $_.Name }) -join ', '
         Write-Host ""
@@ -99,7 +144,10 @@ function Write-RunSummary([bool]$Notify, [hashtable]$Info) {
         $title = if ($failed.Count) { "Updates finished - $($failed.Count) failed" } else { 'Updates finished' }
         $body  = if ($failed.Count) { "Failed: $($failed -join ', ')." } else { 'Everything is up to date.' }
         if ($warned.Count) { $body += " Warnings: $($warned -join ', ')." }
-        if ($Info.Restart) { $body += ' Restart required.' }
+        if ($changes.Count) { $body += " $($changes.Count) app/package change(s)." }
+        if ($Info.Restart) {
+            $body += if ("$($Run.Settings.RestartWhenNeeded)" -eq 'auto') { " Restarting in $($Run.Settings.RestartDelayMinutes) min (cancel: shutdown /a)." } else { ' Restart required.' }
+        }
         if (@($Info.NewSuggestions).Count) {
             $body += " New: $(($Info.NewSuggestions | ForEach-Object { $_.Name }) -join ', ') can be added as a step (see suggested-steps folder)."
         }

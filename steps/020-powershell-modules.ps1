@@ -20,4 +20,18 @@
         if ($updated.Count) { Set-StepNote "updated $($updated -join ', ')" }
         else { Set-StepNote "all $($installed.Count) up to date" }
     }
+    Check = {
+        $installed = @(Get-InstalledModule -ErrorAction SilentlyContinue)
+        if (-not $installed.Count) { Set-StepNote 'none installed from the PowerShell Gallery'; return }
+        Enable-Tls12
+        $available = @()
+        foreach ($m in $installed) {
+            $latest = Find-Module -Name $m.Name -Repository $m.Repository -ErrorAction SilentlyContinue
+            if (($latest.Version -as [version]) -gt ($m.Version -as [version])) {
+                Write-Host "  $($m.Name) $($m.Version) -> $($latest.Version)"
+                $available += $m.Name
+            }
+        }
+        Set-StepNote $(if ($available.Count) { "$($available.Count) available" } else { 'up to date' })
+    }
 }

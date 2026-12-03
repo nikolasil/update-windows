@@ -3,3 +3,9 @@ update-logs/
 
 # Regenerated on every run.
 suggested-steps/
+
+# Private settings (e.g. PushNotifyUrl); overrides settings.psd1.
+settings.local.psd1
+
+# Written by tests\Invoke-Tests.ps1 in CI.
+tests/test-results.xml

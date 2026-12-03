@@ -1,0 +1,129 @@
+# The step runner, the step files and the settings files.
+
+BeforeDiscovery {
+    $repo = Split-Path $PSScriptRoot -Parent
+    $scriptFiles = @(Get-ChildItem $repo -Recurse -Include *.ps1, *.psd1 | ForEach-Object { $_.FullName.Substring($repo.Length + 1) })
+}
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestSetup.ps1')
+}
+AfterAll { Remove-TestFolder }
+
+Describe 'Files' {
+    It '<_> parses' -ForEach $scriptFiles {
+        $tok = $null; $errs = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $RepoRoot $_), [ref]$tok, [ref]$errs)
+        $errs | Should -BeNullOrEmpty
+    }
+
+    It 'settings.psd1 only uses known settings' {
+        $defaults = Get-DefaultSettings
+        $unknown = @((Import-PowerShellDataFile (Join-Path $RepoRoot 'settings.psd1')).Keys | Where-Object { -not $defaults.ContainsKey($_) })
+        $unknown | Should -BeNullOrEmpty
+    }
+
+    It 'settings.psd1 documents every setting' {
+        $text = Get-Content (Join-Path $RepoRoot 'settings.psd1') -Raw
+        $missing = @((Get-DefaultSettings).Keys | Where-Object { $text -notmatch "(?m)^\s*$_\s*=" })
+        $missing | Should -BeNullOrEmpty
+    }
+
+    It 'settings.local.psd1 overrides settings.psd1, and unknown settings are ignored' {
+        $main = Join-Path $TestTemp 'main.psd1'; $local = Join-Path $TestTemp 'local.psd1'
+        Set-Content $main "@{ MinFreeSpaceGB = 20; PushNotifyWhen = 'always' }"
+        Set-Content $local "@{ PushNotifyUrl = 'https://ntfy.sh/x'; MinFreeSpaceGB = 5; NoSuchSetting = 1 }"
+        $s = Read-Settings $main $local 6>$null
+        $s.MinFreeSpaceGB | Should -Be 5
+        $s.PushNotifyWhen | Should -Be 'always'
+        $s.PushNotifyUrl | Should -Be 'https://ntfy.sh/x'
+        $s.ContainsKey('NoSuchSetting') | Should -BeFalse
+    }
+
+    It 'a missing settings.local.psd1 is fine' {
+        (Read-Settings (Join-Path $RepoRoot 'settings.psd1') (Join-Path $TestTemp 'none.psd1')).Count | Should -Be (Get-DefaultSettings).Count
+    }
+}
+
+Describe 'Step files' {
+    It 'load' { $AllSteps.Count | Should -BeGreaterOrEqual 20 }
+    It 'have unique names' {
+        $names = @($AllSteps | ForEach-Object Name)
+        @($names | Select-Object -Unique).Count | Should -Be $names.Count
+    }
+    It 'start with the restore point and end with disk cleanup' {
+        $AllSteps[0].Name | Should -Be 'Restore point'
+        $AllSteps[-1].Name | Should -Be 'Disk cleanup'
+    }
+    It 'back up drivers before Windows Update' {
+        $names = @($AllSteps | ForEach-Object Name)
+        $names.IndexOf('Driver backup') | Should -BeLessThan $names.IndexOf('Windows Update')
+    }
+    It 'can set their own time limit' { Get-StepTimeout (Get-TestStep 'Windows Update') | Should -Be 180 }
+    It 'only have scriptblocks as Check' {
+        $AllSteps | Where-Object { $_.ContainsKey('Check') -and $_.Check -isnot [scriptblock] } | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Step selection' {
+    BeforeEach { $Run.Only = @(); $Run.Skip = @() }
+    AfterAll { $Run.Only = @(); $Run.Skip = @() }
+
+    It '-Only pip selects pip (Python 3.15)' { $Run.Only = @('pip'); Test-StepSelected 'pip (Python 3.15)' | Should -BeTrue }
+    It '-Only pip leaves out winget apps' { $Run.Only = @('pip'); Test-StepSelected 'winget apps' | Should -BeFalse }
+    It '-Skip 3.12 leaves out pip (Python 3.12)' { $Run.Skip = @('3.12'); Test-StepSelected 'pip (Python 3.12)' | Should -BeFalse }
+    It 'DisabledSteps leaves a step out' {
+        $Run.Settings.DisabledSteps = @('docker')
+        try { Test-StepSelected 'Docker cleanup' | Should -BeFalse } finally { $Run.Settings.DisabledSteps = @() }
+    }
+    It '"-Only a,b" is split on commas' { (Split-StepPatterns @('winget, pip', 'docker')).Count | Should -Be 3 }
+    It 'a missing tool leaves a step out' {
+        Get-StepSkipReason @{ Name = 'x'; Requires = 'no-such-tool-xyz'; Run = {} } | Should -BeLike '*not installed'
+    }
+    It 'When = false leaves a step out' {
+        Get-StepSkipReason @{ Name = 'x'; When = { $false }; Run = {} } | Should -BeLike '*settings'
+    }
+}
+
+Describe 'Running steps' {
+    BeforeAll {
+        $Run.Settings.StepTimeouts = @{ 'Hang' = 0.1 }
+        $quiet = { param($s) Invoke-Step $s 6>&1 | Out-Null }
+        & $quiet @{ Name = 'Ok';    Run = { 'hello'; cmd /c 'exit 0'; Set-StepNote 'did a thing' } }
+        & $quiet @{ Name = 'Warn';  Run = { Write-Warning 'odd' } }
+        & $quiet @{ Name = 'Exit';  Run = { cmd /c 'exit 3' } }
+        & $quiet @{ Name = 'Throw'; Run = { throw 'boom' } }
+        & $quiet @{ Name = 'Vars';  Variables = @{ X = 42 }; Run = { if ($X -ne 42 -or -not $Settings -or -not $LogRoot -or -not (Test-Tool cmd)) { throw 'missing' } } }
+        & $quiet @{ Name = 'Hang';  Run = { ping -n 60 127.0.0.1 | Out-Null } }
+    }
+
+    It 'a normal step is OK and keeps its note' {
+        $Run.Results['Ok'] | Should -Be 'OK'
+        $Run.Notes['Ok'] | Should -Be 'did a thing'
+    }
+    It 'a warning makes the step yellow' { $Run.Results['Warn'] | Should -Be 'OK (warnings)' }
+    It 'a non-zero exit code fails the step' { $Run.Results['Exit'] | Should -Be 'FAILED (exit code 3)' }
+    It 'an error fails the step with its message' { $Run.Results['Throw'] | Should -Be 'FAILED (boom)' }
+    It 'steps see their Variables, $Settings, $LogRoot and the helpers' { $Run.Results['Vars'] | Should -Be 'OK' }
+    It 'a step that hangs is stopped at its time limit' { $Run.Results['Hang'] | Should -BeLike 'FAILED (timed out*' }
+    It "the hung step's program is killed" { Get-Process ping -ErrorAction SilentlyContinue | Should -BeNullOrEmpty }
+    It 'how long each step took is recorded' { $Run.Minutes.Keys | Should -Contain 'Ok' }
+    It 'step output is written to its log' { Get-Content (Get-LogFile 'Ok') | Should -Contain 'hello' }
+}
+
+Describe 'Check mode' {
+    It 'a step without Check has nothing to run' {
+        ConvertTo-CheckStep @{ Name = 'x'; Run = { 'run' } } | Should -BeNullOrEmpty
+    }
+    It 'a step with Check runs it in place of Run' {
+        $c = ConvertTo-CheckStep @{ Name = 'x'; Timeout = 5; Run = { 'run' }; Check = { 'check' } }
+        & $c.Run | Should -Be 'check'
+        $c.Name | Should -Be 'x'
+        $c.Timeout | Should -Be 5
+    }
+    It 'the steps that install the most can all check first' {
+        foreach ($n in 'Windows Update', 'winget apps', 'PowerShell modules', 'npm global packages', 'Node.js') {
+            (Get-TestStep $n).Check | Should -BeOfType [scriptblock] -Because "$n should have a Check"
+        }
+    }
+}

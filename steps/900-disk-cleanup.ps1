@@ -22,7 +22,6 @@
             }
             $bytes
         }
-        function Format-Size([double]$Bytes) { if ($Bytes -ge 1GB) { '{0:N1} GB' -f ($Bytes / 1GB) } else { '{0:N0} MB' -f ($Bytes / 1MB) } }
 
         # Only files older than a few days; newer ones may belong to running programs or pending updates.
         $groups = [ordered]@{

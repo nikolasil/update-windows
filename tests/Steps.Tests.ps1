@@ -1,0 +1,389 @@
+# The steps themselves, run against fake program output, so nothing is updated.
+# Invoke-StepBody (TestSetup.ps1) runs a step's Run or Check block.
+#
+# Programs (winget, npm, pip, ...) are replaced by stand-in functions for the whole file: each call
+# is recorded in $global:FakeCalls ("npm install -g npm@11.0.0"; cleared by each Invoke-StepBody), and answered by the fake set with
+# Set-Fake, if any. This works the same whether or not a program is installed, and for programs
+# Pester can't mock (npm is npm.ps1 on most PCs). Cmdlets are mocked with Pester's Mock as usual.
+
+# Mock bodies and stand-ins run in other scopes, so the state they share with the tests is global
+# (and removed again afterwards); stand-ins declare the real commands' parameters without using them.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'Shared with mocks')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Stand-ins')]
+param()
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestSetup.ps1')
+
+    $global:FakeCalls = [System.Collections.Generic.List[string]]::new()
+    $global:Fakes = @{}
+    $script:standIns = @('winget', 'choco', 'npm', 'node', 'dotnet', 'docker', 'flutter', 'gh', 'fakepython')
+    foreach ($t in $script:standIns) {
+        Set-Item "function:global:$t" -Value ([scriptblock]::Create(
+            # Arrays are flattened into separate arguments, as PowerShell does for real programs.
+            "`$a = @(`$args | ForEach-Object { `$_ }); `$global:FakeCalls.Add(('$t ' + (`$a -join ' ')).Trim()); if (`$global:Fakes['$t']) { & `$global:Fakes['$t'] @a }"))
+    }
+    # PSWindowsUpdate may not be installed: stand-ins with its parameters, for Pester to mock.
+    foreach ($f in 'Install-WindowsUpdate', 'Get-WindowsUpdate') {
+        Set-Item "function:global:$f" -Value { [CmdletBinding()] param([switch]$AcceptAll, [switch]$IgnoreReboot, $NotCategory, $NotKBArticleID) }
+        $script:standIns += $f
+    }
+
+    function Set-Fake([string]$Program, [scriptblock]$Body) { $global:Fakes[$Program] = $Body }
+    # Recorded calls of a program, e.g. Get-FakeCalls npm -> 'npm update -g', 'npm -v', ...
+    function Get-FakeCalls([string]$Program) { @($global:FakeCalls | Where-Object { $_ -eq $Program -or $_ -like "$Program *" }) }
+
+    function New-TestSettings([hashtable]$Change = @{}) {
+        $s = Get-DefaultSettings; foreach ($k in $Change.Keys) { $s[$k] = $Change[$k] }; $s
+    }
+}
+AfterAll {
+    foreach ($t in $script:standIns) { Remove-Item "function:global:$t" -ErrorAction SilentlyContinue }
+    Remove-Variable FakeCalls, Fakes, driverVersion -Scope Global -ErrorAction SilentlyContinue
+    Remove-TestFolder
+}
+
+Describe 'winget apps' {
+    BeforeAll { $step = Get-TestStep 'winget apps'; Mock Start-Sleep { } }
+
+    It 'counts what it updated' {
+        Set-Fake winget { 'Successfully installed'; 'Successfully installed'; $global:LASTEXITCODE = 0 }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r.Note | Should -Be '2 updated'
+        $r.ExitCode | Should -Be 0
+    }
+    It 'retries packages that failed only because another installation was running (1618)' {
+        Set-Fake winget {
+            if ($args -contains '--all') {
+                '(1/2) Found Foo [Foo.Bar] Version 2'; 'Installer failed with exit code: 1618'
+                '(2/2) Found Baz [Baz.Qux] Version 3'; 'Successfully installed'
+                $global:LASTEXITCODE = -1978335226
+            } else { 'Successfully installed'; $global:LASTEXITCODE = 0 }
+        }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r.Note | Should -Be '2 updated'
+        $r.ExitCode | Should -Be 0
+        Get-FakeCalls winget | Where-Object { $_ -like 'winget upgrade --id Foo.Bar *' } | Should -HaveCount 1
+    }
+    It 'fails, naming the package, when an installer really fails' {
+        Set-Fake winget {
+            '(1/1) Found Foo [Foo.Bar] Version 2'; 'Installer failed with exit code: 5'
+            $global:LASTEXITCODE = -1978335226
+        }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r.Note | Should -BeLike '*failed: Foo.Bar'
+        $r.ExitCode | Should -Not -Be 0
+        Get-FakeCalls winget | Where-Object { $_ -like 'winget upgrade --id *' } | Should -BeNullOrEmpty
+    }
+    It 'pins WingetExclude packages during the upgrade only' {
+        Set-Fake winget { $global:LASTEXITCODE = 0 }
+        [void](Invoke-StepBody $step @{ Settings = (New-TestSettings @{ WingetExclude = @('Keep.Me') }) })
+        $calls = Get-FakeCalls winget
+        $calls[0] | Should -BeLike 'winget pin add --id Keep.Me *'
+        $calls[1] | Should -BeLike 'winget upgrade --all *'
+        $calls[2] | Should -BeLike 'winget pin remove --id Keep.Me *'
+    }
+    It 'checks how many upgrades are available' {
+        Set-Fake winget { 'Name  Id  Version  Available'; '2 upgrades available.' }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings) } -Check).Note | Should -Be '2 available'
+    }
+}
+
+Describe 'Chocolatey packages' {
+    BeforeAll { $step = Get-TestStep 'Chocolatey packages' }
+    It 'notes how many it upgraded' {
+        Set-Fake choco { 'Chocolatey upgraded 3/40 packages.'; $global:LASTEXITCODE = 0 }
+        (Invoke-StepBody $step).Note | Should -Be '3 of 40 upgraded'
+    }
+    It 'checks what is outdated, marking pinned packages' {
+        Set-Fake choco { 'git|2.43.0|2.44.0|false'; 'nodejs|20.0.0|22.0.0|true'; $global:LASTEXITCODE = 0 }
+        $r = Invoke-StepBody $step -Check
+        $r.Note | Should -Be '2 available'
+        $r.Output | Should -Contain '  nodejs 20.0.0 -> 22.0.0 (pinned)'
+    }
+}
+
+Describe 'npm global packages' {
+    BeforeAll {
+        $step = Get-TestStep 'npm global packages'
+        Set-Fake npm {
+            $global:LASTEXITCODE = 0
+            switch ($args -join ' ') {
+                'update -g'                    { 'changed 2 packages in 3s' }
+                '-v'                           { '10.0.0' }
+                'view npm@latest version'      { '11.0.0' }
+                'view npm@latest engines.node' { '^22.12.0 || >=24' }
+                'outdated -g --json'           { '{"typescript":{"current":"5.3.0","latest":"5.4.0"}}'; $global:LASTEXITCODE = 1 }
+            }
+        }
+    }
+    It 'keeps npm when the newest one needs a newer Node.js' {
+        Set-Fake node { 'v20.1.0' }
+        $r = Invoke-StepBody $step @{ Results = @{ 'Node.js' = 'OK' } }
+        $r.Note | Should -Be '2 package changes, npm 11.0.0 needs a newer Node.js'
+        Get-FakeCalls npm | Where-Object { $_ -like 'npm install*' } | Should -BeNullOrEmpty
+    }
+    It 'updates npm when the installed Node.js is new enough' {
+        Set-Fake node { 'v24.1.0' }
+        [void](Invoke-StepBody $step @{ Results = @{ 'Node.js' = 'OK' } })
+        Get-FakeCalls npm | Should -Contain 'npm install -g npm@11.0.0'
+    }
+    It 'leaves npm alone when the Node.js step failed' {
+        Set-Fake node { 'v24.1.0' }
+        $r = Invoke-StepBody $step @{ Results = @{ 'Node.js' = 'FAILED (boom)' } }
+        $r.Note | Should -Be '2 package changes'
+        Get-FakeCalls npm | Where-Object { $_ -like 'npm view*' } | Should -BeNullOrEmpty
+    }
+    It 'checks outdated packages and npm itself' {
+        (Invoke-StepBody $step -Check).Note | Should -Be '1 available, npm 10.0.0 -> 11.0.0'
+    }
+}
+
+Describe 'Node.js' {
+    It 'checks whether a newer LTS line is out' {
+        Set-Fake node { 'v20.5.0' }
+        Set-Fake winget { 'Found Node.js LTS [OpenJS.NodeJS.LTS]'; 'Version: 24.11.1' }
+        (Invoke-StepBody (Get-TestStep 'Node.js') -Check).Note | Should -Be '20.5.0 -> 24.11.1 (LTS) available'
+    }
+}
+
+Describe 'pip' {
+    BeforeAll {
+        # The pip steps differ only in which python.exe they get; take the first (there is one per Python).
+        $step = $AllSteps | Where-Object { $_.Name -like 'pip (Python*' } | Select-Object -First 1
+        if (-not $step) {
+            # No Python on this PC: load the step file as if one were installed.
+            function Get-Pythons { [ordered]@{ '3.99' = 'fakepython' } }
+            $step = @(& (Join-Path $RepoRoot 'steps\120-pip.ps1'))[0]
+        }
+        $global:site = Join-Path $TestTemp 'site-packages'
+        New-Item -ItemType Directory -Force -Path (Join-Path $global:site '~equests') | Out-Null
+        Set-Fake fakepython {
+            $global:LASTEXITCODE = 0
+            $a = $args -join ' '
+            if ($a -like '-c *sysconfig*') { $global:site }
+            elseif ($a -eq '-m pip --version') { 'pip 24.0 from somewhere' }
+            elseif ($a -like '-m pip list --outdated*') { '[{"name":"requests","version":"2.31.0","latest_version":"2.32.0"},{"name":"rich","version":"13.0","latest_version":"14.0"}]' }
+        }
+    }
+    AfterAll { Remove-Variable site -Scope Global -ErrorAction SilentlyContinue }
+
+    It 'removes broken leftovers and upgrades every outdated package' {
+        $r = Invoke-StepBody $step @{ Python = 'fakepython'; Settings = (New-TestSettings) }
+        $r.Note | Should -Be 'removed 1 broken leftovers, 2 packages upgraded'
+        Test-Path (Join-Path $global:site '~equests') | Should -BeFalse
+        Get-FakeCalls fakepython | Should -Contain 'fakepython -m pip install --upgrade requests rich'
+    }
+    It 'only upgrades pip itself when UpgradeAllPipPackages is off' {
+        [void](Invoke-StepBody $step @{ Python = 'fakepython'; Settings = (New-TestSettings @{ UpgradeAllPipPackages = $false }) })
+        Get-FakeCalls fakepython | Should -Contain 'fakepython -m pip install --upgrade pip'
+        Get-FakeCalls fakepython | Where-Object { $_ -like '*list --outdated*' } | Should -BeNullOrEmpty
+    }
+    It 'checks what is outdated' {
+        (Invoke-StepBody $step @{ Python = 'fakepython' } -Check).Note | Should -Be '2 available'
+    }
+}
+
+Describe '.NET tools' {
+    It 'notes how many tools it updated' {
+        Set-Fake dotnet {
+            $global:LASTEXITCODE = 0
+            switch ($args -join ' ') {
+                '--list-sdks'          { '8.0.100 [C:\Program Files\dotnet\sdk]' }
+                'tool list -g'         { 'Package Id   Version   Commands'; '----------'; 'dotnet-ef    8.0.0     dotnet-ef' }
+                'tool update --all -g' { "Tool 'dotnet-ef' was successfully updated from version '8.0.0' to version '8.0.1'." }
+            }
+        }
+        (Invoke-StepBody (Get-TestStep '.NET tools')).Note | Should -Be '1 of 1 updated'
+    }
+    It 'skips without a .NET SDK' {
+        Set-Fake dotnet { $global:LASTEXITCODE = 0 }
+        (Invoke-StepBody (Get-TestStep '.NET tools')).Note | Should -Be 'skipped (no .NET SDK)'
+    }
+}
+
+Describe 'Docker cleanup' {
+    BeforeAll { $step = Get-TestStep 'Docker cleanup' }
+    It 'skips, without failing, when Docker is not running' {
+        Set-Fake docker { $global:LASTEXITCODE = 1 }
+        $r = Invoke-StepBody $step
+        $r.Note | Should -Be 'skipped (Docker not running)'
+        $r.ExitCode | Should -Be 0
+    }
+    It 'notes how much it reclaimed' {
+        Set-Fake docker { $global:LASTEXITCODE = 0; if ($args[0] -eq 'system') { 'Total reclaimed space: 1.2GB' } }
+        (Invoke-StepBody $step).Note | Should -Be 'reclaimed 1.2GB'
+    }
+}
+
+Describe 'GitHub CLI extensions' {
+    It 'checks which extensions can be upgraded' {
+        Set-Fake gh {
+            $global:LASTEXITCODE = 0
+            if ($args[1] -eq 'list') { 'gh dash  dlvhdr/gh-dash  v4.0.0' }
+            else { '[dash]: would have upgraded from v4.0.0 to v4.1.0' }
+        }
+        (Invoke-StepBody (Get-TestStep 'GitHub CLI extensions') -Check).Note | Should -Be '1 available'
+    }
+}
+
+Describe 'Flutter' {
+    It 'checks whether a new version is out' {
+        Set-Fake flutter { 'A new version of Flutter is available on channel stable!'; $global:LASTEXITCODE = 0 }
+        (Invoke-StepBody (Get-TestStep 'Flutter') -Check).Note | Should -Be 'new version available'
+    }
+    It 'notes the version change' {
+        $global:flutterCalls = 0
+        Set-Fake flutter {
+            $global:LASTEXITCODE = 0
+            if ($args -contains '--machine') { $global:flutterCalls++; "{`"frameworkVersion`":`"3.$($global:flutterCalls).0`"}" }
+        }
+        (Invoke-StepBody (Get-TestStep 'Flutter')).Note | Should -Be '3.1.0 -> 3.2.0'
+        Remove-Variable flutterCalls -Scope Global
+    }
+}
+
+Describe 'Windows Update' {
+    BeforeAll {
+        $step = Get-TestStep 'Windows Update'
+        Mock Get-Module { [pscustomobject]@{ Name = 'PSWindowsUpdate' } } -ParameterFilter { $ListAvailable }
+        Mock Import-Module { } -ParameterFilter { $Name -eq 'PSWindowsUpdate' }
+        Mock Install-WindowsUpdate {
+            [pscustomobject]@{ Title = 'Update A'; KB = 'KB1'; Size = '1MB'; Result = 'Downloaded' }
+            [pscustomobject]@{ Title = 'Update A'; KB = 'KB1'; Size = '1MB'; Result = 'Installed' }
+            [pscustomobject]@{ Title = 'Update B'; KB = 'KB2'; Size = '2MB'; Result = 'Failed' }
+        }
+        Mock Get-WindowsUpdate { [pscustomobject]@{ Title = 'Update C'; KB = 'KB3'; Size = '3MB' } }
+    }
+    It 'reports installed and failed updates, keeping the last status of each' {
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r.Note | Should -Be '1 installed, 1 failed'
+        $r.Output | Should -Contain 'WARNING: Failed to install: Update B'
+    }
+    It 'leaves out drivers and the KBs in the settings' {
+        [void](Invoke-StepBody $step @{ Settings = (New-TestSettings @{ WindowsUpdateSkipDrivers = $true; WindowsUpdateSkipKBs = @('KB5034441') }) })
+        Should -Invoke Install-WindowsUpdate -Times 1 -Exactly -ParameterFilter { $NotCategory -eq 'Drivers' -and $NotKBArticleID -contains '5034441' }
+    }
+    It 'checks without installing' {
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings) } -Check).Note | Should -Be '1 available'
+        Should -Invoke Install-WindowsUpdate -Times 0 -Exactly
+    }
+}
+
+Describe 'System file check' {
+    BeforeAll {
+        $step = Get-TestStep 'System file check'
+        Mock Test-RestartPending { $false }
+        Mock Dism.exe { $global:LASTEXITCODE = 0 }
+        # SFC writes UTF-16, which arrives with a NUL between the letters.
+        function ConvertTo-Utf16Text([string]$Text) { $Text.ToCharArray() -join "`0" }
+    }
+    BeforeEach { Remove-Item (Join-Path $LogRoot 'state\system-file-check.txt') -ErrorAction SilentlyContinue }
+
+    It 'finds no problems' {
+        Mock sfc.exe { ConvertTo-Utf16Text 'Windows Resource Protection did not find any integrity violations.' }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings) }).Note | Should -Be 'no problems found'
+    }
+    It 'warns about files it could not repair' {
+        Mock sfc.exe { 'Windows Resource Protection found corrupt files but was unable to fix some of them.' }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r.Note | Should -Be 'damaged files left unrepaired'
+        $r.Output -match '^WARNING: SFC found damaged files' | Should -Not -BeNullOrEmpty
+    }
+    It 'waits SystemFileCheckEveryDays before checking again' {
+        Mock sfc.exe { 'did not find any integrity violations' }
+        [void](Invoke-StepBody $step @{ Settings = (New-TestSettings) })
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings) }).Note | Should -BeLike 'not due until *'
+        Should -Invoke sfc.exe -Times 1 -Exactly
+    }
+    It 'skips while a restart is pending' {
+        Mock Test-RestartPending { $true }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings) }).Note | Should -Be 'skipped (restart pending)'
+    }
+}
+
+Describe 'Driver backup' {
+    BeforeAll {
+        $step = Get-TestStep 'Driver backup'
+        $backupRoot = Join-Path $TestTemp 'driver-logs'
+        $global:driverVersion = '1.0'
+        Mock Get-WindowsDriver {
+            [pscustomobject]@{ ProviderName = 'Intel'; ClassName = 'Net'; OriginalFileName = 'C:\x\netwtw.inf'; Version = $global:driverVersion }
+            [pscustomobject]@{ ProviderName = 'NVIDIA'; ClassName = 'Display'; OriginalFileName = 'C:\x\nv.inf'; Version = '560.1' }
+        }
+        Mock Export-WindowsDriver { Set-Content (Join-Path $Destination 'oem1.inf') 'x' }
+        $vars = @{ Settings = (New-TestSettings @{ DriverBackupsToKeep = 2 }); LogRoot = $backupRoot }
+    }
+    It 'backs up the drivers' {
+        (Invoke-StepBody $step $vars).Note | Should -BeLike '2 drivers backed up*'
+        @(Get-ChildItem (Join-Path $backupRoot 'Driver backups') -Directory) | Should -HaveCount 1
+    }
+    It 'does nothing while the drivers are unchanged' {
+        (Invoke-StepBody $step $vars).Note | Should -BeLike 'unchanged since *'
+        Should -Invoke Export-WindowsDriver -Times 0 -Exactly
+    }
+    It 'backs up again when a driver changes, keeping DriverBackupsToKeep backups' {
+        $dir = Join-Path $backupRoot 'Driver backups'
+        foreach ($old in '2020-01-01_000000', '2020-02-01_000000') {
+            New-Item -ItemType Directory -Force (Join-Path $dir $old) | Out-Null
+            Set-Content (Join-Path $dir "$old\drivers.txt") 'old'
+        }
+        New-Item -ItemType Directory -Force (Join-Path $dir '2020-03-01_000000') | Out-Null   # interrupted: no drivers.txt
+        Start-Sleep -Milliseconds 1100   # backup folder names go down to the second
+        $global:driverVersion = '2.0'
+        (Invoke-StepBody $step $vars).Note | Should -BeLike '2 drivers backed up*2 old backup(s) removed'
+        $left = @(Get-ChildItem $dir -Directory | ForEach-Object Name)
+        $left | Should -HaveCount 2
+        $left | Should -Not -Contain '2020-01-01_000000'
+        $left | Should -Not -Contain '2020-03-01_000000'
+    }
+}
+
+Describe 'Disk space report' {
+    BeforeAll { $step = Get-TestStep 'Disk space report' }
+    It 'does nothing when there is plenty of space' {
+        Mock Get-PSDrive { [pscustomobject]@{ Free = 100GB } }
+        Mock Show-BiggestFolders { }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings) }).Note | Should -Be '100 GB free'
+        Should -Invoke Show-BiggestFolders -Times 0 -Exactly
+    }
+    It 'lists the biggest folders when space is low' {
+        Mock Get-PSDrive { [pscustomobject]@{ Free = 5GB } }
+        Mock Show-BiggestFolders { [pscustomobject]@{ Key = 'C:\Users'; Value = 100GB }; [pscustomobject]@{ Key = 'C:\Windows'; Value = 30GB } }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings) }).Note | Should -Be "5 GB free; biggest: Users $(Format-Size 100GB), Windows $(Format-Size 30GB)"
+    }
+}
+
+Describe 'Windows status' {
+    BeforeAll {
+        $step = Get-TestStep 'Windows status'
+        Mock Get-CimInstance { [pscustomobject]@{ LastBootUpTime = (Get-Date).AddDays(-20) } } -ParameterFilter { $ClassName -eq 'Win32_OperatingSystem' }
+        Mock Get-CimInstance { [pscustomobject]@{ LicenseStatus = 1 } } -ParameterFilter { $ClassName -eq 'SoftwareLicensingProduct' }
+        Mock Get-WinEvent { [pscustomobject]@{ Id = 1001 } } -ParameterFilter { $FilterHashtable.Id -eq 1001 }
+        Mock Get-WinEvent { } -ParameterFilter { $FilterHashtable.Id -ne 1001 }
+        Mock Get-ItemProperty { [pscustomobject]@{ HiberbootEnabled = 1; CurrentBuild = '26100'; DisplayVersion = '24H2'; EditionID = 'Core' } }
+        Mock Test-Path { $false }   # not an Insider build; no earlier run of this step
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = (Join-Path $TestTemp 'status-logs') }
+    }
+    It 'warns about a long time without a restart, mentioning Fast Startup' {
+        $r.Output | Should -Contain "WARNING: Windows hasn't restarted in 20 days. Shutting down does not count with Fast Startup on - use Restart."
+    }
+    It 'warns about blue screens' { $r.Output | Where-Object { $_ -like 'WARNING: 1 blue screen*' } | Should -Not -BeNullOrEmpty }
+    It 'notes activation and the support end date' {
+        $r.Note | Should -Be 'up 20 days, 1 blue screens, 0 app crashes since last run, activated, Windows 11 24H2 supported until 2026-10-13'
+    }
+}
+
+Describe 'Disk and battery health' {
+    It 'warns about a worn-out, unhealthy drive' {
+        Mock Get-CimInstance { }
+        # Pester can't mock the storage cmdlets in Windows PowerShell, so stand-ins take their place for this test.
+        function global:Get-PhysicalDisk { [pscustomobject]@{ FriendlyName = 'Old SSD'; HealthStatus = 'Warning'; DeviceId = '0' } }
+        function global:Get-StorageReliabilityCounter { param([Parameter(ValueFromPipeline = $true)]$Disk) process { [pscustomobject]@{ Wear = 85; Temperature = 40; ReadErrorsUncorrected = 0 } } }
+        try { $r = Invoke-StepBody (Get-TestStep 'Disk and battery health') }
+        finally { Remove-Item function:global:Get-PhysicalDisk, function:global:Get-StorageReliabilityCounter }
+        $r.Output | Should -Contain 'WARNING: Old SSD reports its health as Warning - back up its data.'
+        $r.Output | Should -Contain 'WARNING: Old SSD is 85% worn out - plan to replace it.'
+        $r.Note | Should -Be 'Old SSD needs attention'
+    }
+}

@@ -26,4 +26,13 @@
         Write-Host "Node.js is now $now."
         Set-StepNote "$current -> $now"
     }
+    Check    = {
+        $current = [version]((node -v).Trim().TrimStart('v'))
+        $lts = $null
+        foreach ($line in (winget show --id OpenJS.NodeJS.LTS --exact --accept-source-agreements --disable-interactivity)) {
+            if ($line -match '^\s*Version:\s*(\d+(\.\d+)+)') { $lts = [version]$Matches[1]; break }
+        }
+        if (-not $lts) { throw "couldn't read the latest Node.js LTS version from winget" }
+        Set-StepNote $(if ($current.Major -lt $lts.Major) { "$current -> $lts (LTS) available" } else { "$current (current LTS line)" })
+    }
 }

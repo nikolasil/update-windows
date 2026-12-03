@@ -6,6 +6,66 @@
 
 function Get-HistoryPath { Join-Path $Run.LogRoot 'history.csv' }
 
+# ----- What changed: app lists from before and after the run (Save-AppLists in lib\StepHelpers.ps1) -----
+
+# Reads one saved list as name -> version. Returns $null for files it doesn't know.
+function Read-AppList([string]$Path) {
+    $list = @{}
+    $name = Split-Path $Path -Leaf
+    switch -Regex ($name) {
+        '^installed-programs\.csv$' { Import-Csv -LiteralPath $Path | ForEach-Object { $list[$_.DisplayName] = $_.DisplayVersion } }
+        '^(store-apps|powershell-modules)\.txt$' {
+            Get-Content -LiteralPath $Path | Where-Object { $_ -match '^(.+) (\S+)$' } | ForEach-Object { $list[$Matches[1]] = $Matches[2] }
+        }
+        '^vscode-extensions\.txt$' {
+            Get-Content -LiteralPath $Path | Where-Object { $_ -match '^(.+)@(\S+)$' } | ForEach-Object { $list[$Matches[1]] = $Matches[2] }
+        }
+        '^pip-.+\.txt$' {
+            Get-Content -LiteralPath $Path | Where-Object { $_ -match '^([^=\s]+)==(\S+)$' } | ForEach-Object { $list[$Matches[1]] = $Matches[2] }
+        }
+        '^npm-global\.json$' {
+            $deps = (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json).dependencies
+            if ($deps) { $deps.PSObject.Properties | ForEach-Object { $list[$_.Name] = $_.Value.version } }
+        }
+        '^chocolatey\.config$' {
+            ([xml](Get-Content -LiteralPath $Path -Raw)).packages.package | Where-Object { $_ } | ForEach-Object { $list[$_.id] = $_.version }
+        }
+        default { return $null }
+    }
+    $list
+}
+
+# Label for a saved list in the "What changed" table.
+function Get-AppListLabel([string]$FileName) {
+    switch -Regex ($FileName) {
+        '^installed-programs' { 'Programs' }
+        '^store-apps'         { 'Store apps' }
+        '^powershell-modules' { 'PowerShell modules' }
+        '^vscode-extensions'  { 'VS Code extensions' }
+        '^pip-(.+)\.txt$'     { "pip (Python $($Matches[1]))" }
+        '^npm-global'         { 'npm' }
+        '^chocolatey'         { 'Chocolatey' }
+        default               { $FileName }
+    }
+}
+
+# Everything that was added, removed or changed version between two app list folders.
+# Lists missing from either side are skipped (e.g. a tool installed during the run).
+function Compare-AppLists([string]$BeforeDir, [string]$AfterDir) {
+    foreach ($after in @(Get-ChildItem -LiteralPath $AfterDir -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        $beforePath = Join-Path $BeforeDir $after.Name
+        if (-not (Test-Path -LiteralPath $beforePath)) { continue }
+        try { $a = Read-AppList $after.FullName; $b = Read-AppList $beforePath } catch { continue }
+        if ($null -eq $a -or $null -eq $b) { continue }
+        $label = Get-AppListLabel $after.Name
+        foreach ($n in (@($a.Keys) + @($b.Keys) | Sort-Object -Unique)) {
+            if ("$($b[$n])" -ne "$($a[$n])" -or ($b.ContainsKey($n) -ne $a.ContainsKey($n))) {
+                [pscustomobject]@{ List = $label; Name = $n; Before = $b[$n]; After = $a[$n] }
+            }
+        }
+    }
+}
+
 function Get-RunHistory {
     $path = Get-HistoryPath
     if (Test-Path -LiteralPath $path) { @(Import-Csv -LiteralPath $path) } else { @() }
@@ -108,6 +168,21 @@ function Write-RunReport([hashtable]$Info) {
               "<td>$(ConvertTo-HtmlText $Run.Notes[$name])</td><td><a href=`"$(([Uri]$log).AbsoluteUri)`">log</a></td></tr>"
     }
     $h += '</tbody></table>'
+
+    if ($null -ne $Info.Changes) {
+        $changes = @($Info.Changes)
+        $h += "<h2>What changed ($($changes.Count))</h2>"
+        if (-not $changes.Count) { $h += '<p>No installed app or package changed version.</p>' }
+        else {
+            $h += '<table><thead><tr><th>Where</th><th>Name</th><th>Before</th><th>After</th></tr></thead><tbody>'
+            foreach ($c in $changes) {
+                $h += "<tr><td>$(ConvertTo-HtmlText $c.List)</td><td>$(ConvertTo-HtmlText $c.Name)</td>" +
+                      "<td>$(if ($c.Before) { ConvertTo-HtmlText $c.Before } else { '<em>new</em>' })</td>" +
+                      "<td>$(if ($c.After) { ConvertTo-HtmlText $c.After } else { '<em>removed</em>' })</td></tr>"
+            }
+            $h += '</tbody></table>'
+        }
+    }
 
     if (@($Info.Suggestions).Count) {
         $h += '<h2>Could also be updated</h2><p>No step updates these yet. Ready-made steps are in the <code>suggested-steps</code> folder.</p><ul>'

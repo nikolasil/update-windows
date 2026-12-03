@@ -8,7 +8,9 @@
 #   Requires  commands that must exist, e.g. 'choco'; otherwise the step is left out
 #   When      scriptblock; the step is left out when it returns false (e.g. a setting is off)
 #   Timeout   minutes before the step is stopped (StepTimeouts in settings.psd1 overrides it)
-#   Variables hashtable of extra variables to pass into Run
+#   Variables hashtable of extra variables to pass into Run (and Check)
+#   Check     optional scriptblock for update.cmd -Check: finds what Run would update without
+#             changing anything, and says so with Set-StepNote (e.g. '3 available')
 # A step fails if Run throws or the last program it ran returned a non-zero exit code.
 
 $StepHelpersPath = Join-Path $PSScriptRoot 'StepHelpers.ps1'
@@ -23,6 +25,7 @@ function Get-StepDefinitions([string]$Directory) {
                 Write-Host "steps\$($file.Name): a step needs at least Name and Run - ignored." -ForegroundColor Red
                 continue
             }
+            if ($d.Check -and $d.Check -isnot [scriptblock]) { $d.Remove('Check') }
             $d.File = $file.Name
             $d
         }
@@ -58,8 +61,17 @@ function Show-StepList($Steps) {
     foreach ($s in $Steps) {
         $reason = Get-StepSkipReason $s
         if ($reason) { Write-Host ("  {0,-24} skipped: {1}" -f $s.Name, $reason) -ForegroundColor DarkGray }
-        else { Write-Host ("  {0,-24} runs  ({1}, limit {2} min)" -f $s.Name, $s.File, (Get-StepTimeout $s)) -ForegroundColor Green }
+        else { Write-Host ("  {0,-24} runs  ({1}, limit {2} min{3})" -f $s.Name, $s.File, (Get-StepTimeout $s), $(if ($s.Check) { ', can check' })) -ForegroundColor Green }
     }
+}
+
+# The step as update.cmd -Check runs it: its Check block in place of Run. $null if it has none.
+function ConvertTo-CheckStep([hashtable]$Step) {
+    if (-not $Step.Check) { return $null }
+    $check = @{}
+    foreach ($k in $Step.Keys) { $check[$k] = $Step[$k] }
+    $check.Run = $Step.Check
+    $check
 }
 
 # Kills every process this script started (and their children), except console hosts.

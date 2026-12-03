@@ -1,0 +1,60 @@
+# Shared setup for the *.Tests.ps1 files: dot-source it in each file's BeforeAll.
+# Loads every lib\ file and creates $Run, $Settings and $LogRoot like update.ps1 does, with logs in a
+# temporary folder ($TestTemp) that Remove-TestFolder deletes in AfterAll.
+
+# Mock bodies and stand-ins run in other scopes, so the state they share with the tests is global
+# (and removed again afterwards); stand-ins declare the real commands' parameters without using them.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'Shared with mocks')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Stand-ins')]
+param()
+
+$RepoRoot = Split-Path $PSScriptRoot -Parent
+foreach ($lib in 'StepHelpers', 'Session', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts') {
+    . (Join-Path $RepoRoot "lib\$lib.ps1")
+}
+
+$TestTemp = Join-Path ([IO.Path]::GetTempPath()) "update-windows-tests-$PID-$(Get-Random)"
+New-Item -ItemType Directory -Force -Path $TestTemp | Out-Null
+
+function New-TestRun {
+    @{
+        LogRoot    = Join-Path $TestTemp 'logs'
+        Started    = Get-Date
+        Today      = 'test'
+        Month      = 'test'
+        Settings   = Get-DefaultSettings
+        Only       = @()
+        Skip       = @()
+        Unattended = $true
+        Results    = [ordered]@{}
+        Notes      = @{}
+        Minutes    = @{}
+    }
+}
+$Run = New-TestRun
+$Settings = $Run.Settings
+$LogRoot = $Run.LogRoot
+
+# Every step definition in steps\, and one by name.
+$AllSteps = @(Get-StepDefinitions (Join-Path $RepoRoot 'steps'))
+function Get-TestStep([string]$Name) { $AllSteps | Where-Object { $_.Name -eq $Name } | Select-Object -First 1 }
+
+# Runs a step's Run (or Check) block right here instead of in its own runspace, so Pester mocks of
+# the programs it calls (winget, npm, ...) apply. $Vars become variables the block sees, as a step's
+# Variables would. Returns its output lines, its note (from Set-StepNote) and the final exit code.
+function Invoke-StepBody([hashtable]$Step, [hashtable]$Vars = @{}, [switch]$Check) {
+    foreach ($k in $Vars.Keys) { Set-Variable -Name $k -Value $Vars[$k] }
+    if ($global:FakeCalls) { $global:FakeCalls.Clear() }   # see Steps.Tests.ps1
+    $global:LASTEXITCODE = 0
+    $block = if ($Check) { $Step.Check } else { $Step.Run }
+    $out = @(& ([scriptblock]::Create($block.ToString())) *>&1 | ForEach-Object {
+        if ($_ -is [System.Management.Automation.WarningRecord]) { "WARNING: $($_.Message)" } else { "$_" } })
+    $notes = @($out | Where-Object { $_ -match '^##note: ' })
+    @{
+        Output   = @($out | Where-Object { $_ -notmatch '^##note: ' })
+        Note     = if ($notes.Count) { $notes[-1] -replace '^##note: ', '' } else { $null }
+        ExitCode = $global:LASTEXITCODE
+    }
+}
+
+function Remove-TestFolder { Remove-Item -LiteralPath $TestTemp -Recurse -Force -ErrorAction SilentlyContinue }

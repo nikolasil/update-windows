@@ -1,7 +1,60 @@
 # Settings for update.ps1. Delete a line to use its default.
+# For private values (PushNotifyUrl), create settings.local.psd1 next to this file with just those
+# lines inside @{ }. It overrides this file and is not committed to git.
 @{
-    # Log folders (and run history) older than this many months are deleted.
-    LogRetentionMonths       = 6
+    # ----- Schedule (run "update.cmd -Schedule" after changing these) -----
+
+    # Days and time for the weekly unattended run. It runs while you're signed in; if the PC was
+    # off at that time, it runs as soon as possible afterwards. It doesn't start on battery.
+    ScheduleDays             = @('Sunday')
+    ScheduleTime             = '03:00'
+    # Wake the PC from sleep for the scheduled run.
+    ScheduleWakePC           = $true
+
+    # ----- Restarting -----
+
+    # When updates need a restart: 'never' (just say so), 'ask' (ask at the end; scheduled runs
+    # just say so) or 'auto' (restart after RestartDelayMinutes; cancel with "shutdown /a").
+    RestartWhenNeeded        = 'ask'
+    RestartDelayMinutes      = 10
+
+    # ----- Checks before the run -----
+
+    # The run is cancelled if C: has less free space than this, in GB.
+    MinFreeSpaceGB           = 10
+    # Laptops: cancel when not plugged in at all ($true), or only when the battery is below
+    # MinBatteryPercent ($false).
+    RequireACPower           = $false
+    MinBatteryPercent        = 50
+    # Run on a metered connection (phone hotspot, capped plan)? Updates can download several GB.
+    AllowMeteredConnection   = $false
+    # Cancel when a restart from earlier updates is still pending ($false = just warn).
+    CancelIfRestartPending   = $false
+
+    # ----- What gets updated -----
+
+    # Steps to never run. Parts of names work too, e.g. @('Docker', 'Disk cleanup').
+    DisabledSteps            = @()
+
+    # Windows Update: leave out driver updates (e.g. when it keeps offering an old graphics driver),
+    # and particular updates by KB number, e.g. @('KB5034441').
+    WindowsUpdateSkipDrivers = $false
+    WindowsUpdateSkipKBs     = @()
+    # Back up the installed drivers before Windows Update (only when they changed since the last
+    # backup), keeping this many backups in update-logs\Driver backups\. 0 = no backups.
+    DriverBackupsToKeep      = 2
+
+    # winget package IDs to leave on their current version, e.g. @('Microsoft.VisualStudio.2022.Community').
+    # They are pinned only while the run upgrades; any pins of your own are left as they are.
+    WingetExclude            = @()
+
+    # Upgrade every outdated pip package (not just pip itself) for each Python.
+    UpgradeAllPipPackages    = $true
+
+    # Move Node.js to the newest LTS major version when it is on an older one.
+    UpgradeNodeToLts         = $true
+
+    # ----- Cleanup -----
 
     # Temp files, Windows Update downloads and crash dumps older than this many days are deleted
     # by "Disk cleanup".
@@ -15,16 +68,16 @@
     # Most space System Restore may use on C:, in GB. Set to 0 to skip the restore point.
     RestorePointMaxGB        = 5
 
-    # Checks before the run. The run is cancelled if C: has less free space than this, in GB.
-    MinFreeSpaceGB           = 10
-    # Laptops: cancel when not plugged in at all ($true), or only when the battery is below
-    # MinBatteryPercent ($false).
-    RequireACPower           = $false
-    MinBatteryPercent        = 50
-    # Run on a metered connection (phone hotspot, capped plan)? Updates can download several GB.
-    AllowMeteredConnection   = $false
-    # Cancel when a restart from earlier updates is still pending ($false = just warn).
-    CancelIfRestartPending   = $false
+    # ----- Health checks -----
+
+    # How often "System file check" (DISM + SFC, 10-30 minutes) runs, in days. 0 = never.
+    SystemFileCheckEveryDays = 30
+    # Warn when Windows hasn't restarted in this many days. 0 = don't check.
+    MaxDaysWithoutRestart    = 14
+    # List the biggest folders when C: has less than this many GB free. 0 = never.
+    LargeFolderReportBelowGB = 30
+
+    # ----- Time limits -----
 
     # A step is stopped if it runs longer than this many minutes, unless the step sets its own
     # limit (Windows Update: 180, Disk cleanup: 90). Run "update.cmd -List" to see each limit.
@@ -32,24 +85,31 @@
     # Your own limits for particular steps, e.g. @{ 'winget apps' = 90 }.
     StepTimeouts             = @{}
 
-    # Steps to never run. Parts of names work too, e.g. @('Docker', 'Disk cleanup').
-    DisabledSteps            = @()
+    # ----- Reports and alerts -----
 
-    # winget package IDs to leave on their current version, e.g. @('Microsoft.VisualStudio.2022.Community').
-    # They are pinned only while the run upgrades; any pins of your own are left as they are.
-    WingetExclude            = @()
+    # Log folders (and run history) older than this many months are deleted.
+    LogRetentionMonths       = 6
 
-    # Upgrade every outdated pip package (not just pip itself) for each Python.
-    UpgradeAllPipPackages    = $true
-
-    # Move Node.js to the newest LTS major version when it is on an older one.
-    UpgradeNodeToLts         = $true
-
-    # How often "System file check" (DISM + SFC, 10-30 minutes) runs, in days. 0 = never.
-    SystemFileCheckEveryDays = 30
+    # Save lists of installed apps before and after each run, to show what changed in the report.
+    SaveAppLists             = $true
 
     # Show a Windows notification when the run finishes (click it to open the run's report).
     Notifications            = $true
+
+    # Write each run's result to the Windows Event Log (Application log, source "UpdateWindows";
+    # 1000 = OK, 1001 = warnings, 1002 = a step failed, 1003 = cancelled).
+    WriteEventLog            = $true
+
+    # Push notifications to your phone. Put the URL in settings.local.psd1, not here:
+    #   ntfy     https://ntfy.sh/<a long random topic name>   (then subscribe to it in the ntfy app)
+    #   Discord  a channel webhook URL
+    #   Slack    an incoming webhook URL
+    #   Telegram https://api.telegram.org/bot<token>/sendMessage?chat_id=<your chat id>
+    PushNotifyUrl            = ''
+    # When to send one: 'problems' (a step failed or the run was cancelled), 'always' or 'never'.
+    PushNotifyWhen           = 'problems'
+
+    # ----- Suggestions -----
 
     # Look for newly installed tools that could be updated too (e.g. rustup, pipx, Scoop),
     # draft a step for each in the suggested-steps folder, and mention new ones in the notification.

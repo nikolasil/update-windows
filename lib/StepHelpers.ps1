@@ -30,6 +30,165 @@ function Get-WingetArgs {
     '--accept-source-agreements', '--accept-package-agreements', '--silent', '--disable-interactivity'
 }
 
+# Every installed Python: version -> python.exe (through the py launcher, or just 'python' without it).
+function Get-Pythons {
+    $pythons = [ordered]@{}
+    if (Test-Tool py) {
+        foreach ($line in (py -0p 2>$null)) {
+            if ($line -match '^\s*-V:(\S+)\s+\*?\s*(.+\.exe)\s*$') { $pythons[$Matches[1]] = $Matches[2].Trim() }
+        }
+    }
+    if (-not $pythons.Count -and (Test-Tool python)) {
+        $pythons[(python -c "import sys; print('%d.%d' % sys.version_info[:2])").Trim()] = (Get-Command python).Source
+    }
+    $global:LASTEXITCODE = 0
+    $pythons
+}
+
+# Splatting parameters for PSWindowsUpdate's Get-/Install-WindowsUpdate from the settings
+# (WindowsUpdateSkipDrivers, WindowsUpdateSkipKBs).
+function Get-WindowsUpdateFilter {
+    $filter = @{}
+    if ($Settings.WindowsUpdateSkipDrivers) { $filter.NotCategory = 'Drivers' }
+    $kbs = @($Settings.WindowsUpdateSkipKBs | Where-Object { $_ } | ForEach-Object { "$_" -replace '^KB', '' })
+    if ($kbs.Count) { $filter.NotKBArticleID = $kbs }
+    $filter
+}
+
+# Saves lists of what is installed into $Dir (one file per source) and returns the sources saved.
+# Compare-AppLists (lib\Report.ps1) reads them back. To reinstall apps: winget import -i winget.json
+function Save-AppLists([string]$Dir) {
+    New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+    $saved = @()
+    $file = { param($name) Join-Path $Dir $name }
+
+    if (Test-Tool winget) {
+        # Packages winget can't reinstall are listed as messages; the file still has the rest.
+        winget export -o (& $file 'winget.json') --include-versions --accept-source-agreements --disable-interactivity | Out-Null
+        if ($LASTEXITCODE -eq 0) { $saved += 'winget' }
+    }
+    if (Test-Tool choco) {
+        choco export (& $file 'chocolatey.config') --include-version-numbers | Out-Null
+        if ($LASTEXITCODE -eq 0) { $saved += 'Chocolatey' }
+    }
+    if (Test-Tool npm) {
+        npm ls -g --depth=0 --json 2>$null | Set-Content -LiteralPath (& $file 'npm-global.json') -Encoding UTF8
+        $saved += 'npm'
+    }
+    if (Test-Tool code) {
+        code --list-extensions --show-versions 2>$null | Set-Content -LiteralPath (& $file 'vscode-extensions.txt') -Encoding UTF8
+        $saved += 'VS Code'
+    }
+    $pythons = Get-Pythons
+    foreach ($v in $pythons.Keys) {
+        & $pythons[$v] -m pip list --format=freeze --disable-pip-version-check 2>$null | Set-Content -LiteralPath (& $file "pip-$v.txt") -Encoding UTF8
+    }
+    if ($pythons.Count) { $saved += 'pip' }
+    $modules = @(Get-InstalledModule -ErrorAction SilentlyContinue)
+    if ($modules.Count) {
+        $modules | ForEach-Object { "$($_.Name) $($_.Version)" } | Set-Content -LiteralPath (& $file 'powershell-modules.txt') -Encoding UTF8
+        $saved += 'PowerShell modules'
+    }
+    $appx = @(Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object { -not $_.IsFramework -and $_.SignatureKind -eq 'Store' })
+    if ($appx.Count) {
+        $appx | Sort-Object Name -Unique | ForEach-Object { "$($_.Name) $($_.Version)" } | Set-Content -LiteralPath (& $file 'store-apps.txt') -Encoding UTF8
+        $saved += 'Store apps'
+    }
+    # Every installed program Windows knows about (includes ones no package manager handles).
+    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    Get-ItemProperty $keys -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -and -not $_.SystemComponent } |
+        Sort-Object DisplayName -Unique |
+        Select-Object DisplayName, DisplayVersion, Publisher |
+        Export-Csv -LiteralPath (& $file 'installed-programs.csv') -NoTypeInformation -Encoding UTF8
+    $saved += 'installed programs'
+
+    $global:LASTEXITCODE = 0
+    $saved
+}
+
+# When Microsoft stops sending security updates for this Windows version, or $null if unknown.
+# Windows 11 yearly releases (YYH2) get 24 months (Home, Pro) or 36 months (Enterprise, Education),
+# ending on the second Tuesday of October; 23H2 was the exception, ending in November.
+# Windows 10 ended on 14 October 2025 (later only with paid Extended Security Updates).
+function Get-WindowsSupportEnd([int]$Build, [string]$DisplayVersion, [string]$EditionID) {
+    if ($Build -lt 22000) { return [datetime]'2025-10-14' }
+    if ($DisplayVersion -notmatch '^(\d{2})H2$') { return $null }
+    $released = 2000 + [int]$Matches[1]
+    $long = $EditionID -match '^(Enterprise|Education|IoTEnterprise)'
+    if ($DisplayVersion -eq '23H2') { return $(if ($long) { [datetime]'2026-11-10' } else { [datetime]'2025-11-11' }) }
+    $year = $released + $(if ($long) { 3 } else { 2 })
+    # Second Tuesday of October.
+    $first = [datetime]::new($year, 10, 1)
+    $first.AddDays((([int][DayOfWeek]::Tuesday - [int]$first.DayOfWeek + 7) % 7) + 7)
+}
+
+function Format-Size([double]$Bytes) {
+    if ($Bytes -ge 1GB) { '{0:N1} GB' -f ($Bytes / 1GB) } else { '{0:N0} MB' -f ($Bytes / 1MB) }
+}
+
+# Sizes of the folders one and two levels below $Root, in bytes: path -> size. Skips links and
+# folders it may not read. Compiled C#, because walking a whole drive in PowerShell takes far too long.
+function Get-FolderSizes([string]$Root) {
+    if (-not ('UpdateWindows.FolderSizes' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.IO;
+namespace UpdateWindows {
+    public static class FolderSizes {
+        public static Dictionary<string, long> Measure(string root) {
+            var sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            root = root.TrimEnd('\\') + "\\";
+            var stack = new Stack<string>();
+            stack.Push(root);
+            while (stack.Count > 0) {
+                string dir = stack.Pop();
+                // The level-1 and level-2 folders this one belongs to.
+                string rel = dir.Substring(root.Length);
+                string[] parts = rel.Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+                string k1 = parts.Length >= 1 ? root + parts[0] : null;
+                string k2 = parts.Length >= 2 ? k1 + "\\" + parts[1] : null;
+                try {
+                    foreach (var f in new DirectoryInfo(dir).EnumerateFileSystemInfos()) {
+                        if ((f.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                        if ((f.Attributes & FileAttributes.Directory) != 0) {
+                            // List empty level-1 and level-2 folders too.
+                            if (parts.Length <= 1 && !sizes.ContainsKey(f.FullName)) sizes[f.FullName] = 0;
+                            stack.Push(f.FullName);
+                        } else {
+                            long len = ((FileInfo)f).Length;
+                            if (k1 != null) sizes[k1] = (sizes.ContainsKey(k1) ? sizes[k1] : 0) + len;
+                            if (k2 != null) sizes[k2] = (sizes.ContainsKey(k2) ? sizes[k2] : 0) + len;
+                        }
+                    }
+                } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (System.Security.SecurityException) { }
+            }
+            return sizes;
+        }
+    }
+}
+'@
+    }
+    [UpdateWindows.FolderSizes]::Measure($Root)
+}
+
+# Prints the biggest folders on a drive: the top level-1 folders, each with its biggest subfolders.
+function Show-BiggestFolders([string]$Root = "$env:SystemDrive\", [int]$Top = 8, [int]$Sub = 3) {
+    Write-Host "Finding the biggest folders on $Root (can take a few minutes)..."
+    $sizes = Get-FolderSizes $Root
+    $rootTrim = $Root.TrimEnd('\')
+    $level1 = @($sizes.GetEnumerator() | Where-Object { ($_.Key.Substring($rootTrim.Length + 1) -split '\\').Count -eq 1 } |
+        Sort-Object Value -Descending | Select-Object -First $Top)
+    foreach ($f in $level1) {
+        Write-Host ("  {0,9}  {1}" -f (Format-Size $f.Value), $f.Key)
+        $sizes.GetEnumerator() | Where-Object { $_.Key -like "$($f.Key)\*" -and $_.Key.Substring($f.Key.Length + 1) -notmatch '\\' } |
+            Sort-Object Value -Descending | Select-Object -First $Sub |
+            ForEach-Object { Write-Host ("  {0,9}      {1}" -f (Format-Size $_.Value), $_.Key) }
+    }
+    $level1
+}
+
 # For steps that should run only every few days: the date the step last finished ($null if never).
 # Kept in update-logs\state\, which log clean-up leaves alone. Uses $LogRoot (set for every step).
 function Get-StepLastDone([string]$Key) {

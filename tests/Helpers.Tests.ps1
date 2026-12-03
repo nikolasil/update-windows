@@ -1,0 +1,113 @@
+# Functions in lib\StepHelpers.ps1.
+
+# Mock bodies and stand-ins run in other scopes, so the state they share with the tests is global
+# (and removed again afterwards); stand-ins declare the real commands' parameters without using them.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'Shared with mocks')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Stand-ins')]
+param()
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestSetup.ps1')
+}
+AfterAll { Remove-TestFolder }
+
+Describe 'Version ranges (npm''s Node.js requirement)' {
+    It '<Version> in "<Range>" is <Expected>' -ForEach @(
+        @{ Version = 'v20.18.0'; Range = '^20.17.0 || >=22.9.0'; Expected = $true }
+        @{ Version = 'v21.0.0';  Range = '^20.17.0 || >=22.9.0'; Expected = $false }
+        @{ Version = 'v22.9.0';  Range = '^20.17.0 || >=22.9.0'; Expected = $true }
+        @{ Version = 'v18.20.0'; Range = '^20.17.0 || >=22.9.0'; Expected = $false }
+        @{ Version = 'v18.5.0';  Range = '>=18 <21';             Expected = $true }
+        @{ Version = 'v21.1.0';  Range = '>=18 <21';             Expected = $false }
+        @{ Version = 'v16.3.0';  Range = '~16.2.0';              Expected = $false }
+        @{ Version = 'v16.2.9';  Range = '~16.2.0';              Expected = $true }
+        @{ Version = 'v0.2.5';   Range = '^0.2.3';               Expected = $true }
+        @{ Version = 'v0.3.0';   Range = '^0.2.3';               Expected = $false }
+        @{ Version = 'v14.0.0';  Range = '14.x || 16.x';         Expected = $true }
+        @{ Version = 'v15.0.0';  Range = '14.x || 16.x';         Expected = $false }
+        @{ Version = 'v12.0.0';  Range = '10 - 12';              Expected = $true }
+        @{ Version = 'v12.22.0'; Range = '>= 12.22';             Expected = $true }
+        @{ Version = 'v20.0.0';  Range = '*';                    Expected = $true }
+        @{ Version = 'v20.0.0';  Range = 'banana';               Expected = $null }
+    ) {
+        Test-VersionInRange $Version $Range | Should -Be $Expected
+    }
+}
+
+Describe 'Windows support end dates' {
+    It '<Name> ends on <Expected>' -ForEach @(
+        @{ Name = 'Windows 10 22H2';             Build = 19045; Version = '22H2'; Edition = 'Professional'; Expected = '2025-10-14' }
+        @{ Name = 'Windows 11 22H2 Home';        Build = 22621; Version = '22H2'; Edition = 'Core';         Expected = '2024-10-08' }
+        @{ Name = 'Windows 11 23H2 Pro';         Build = 22631; Version = '23H2'; Edition = 'Professional'; Expected = '2025-11-11' }
+        @{ Name = 'Windows 11 23H2 Enterprise';  Build = 22631; Version = '23H2'; Edition = 'Enterprise';   Expected = '2026-11-10' }
+        @{ Name = 'Windows 11 24H2 Home';        Build = 26100; Version = '24H2'; Edition = 'Core';         Expected = '2026-10-13' }
+        @{ Name = 'Windows 11 25H2 Education';   Build = 26200; Version = '25H2'; Edition = 'Education';    Expected = '2028-10-10' }
+    ) {
+        (Get-WindowsSupportEnd $Build $Version $Edition).ToString('yyyy-MM-dd') | Should -Be $Expected
+    }
+    It 'an unknown version gives no date' { Get-WindowsSupportEnd 26300 'Dev' 'Core' | Should -BeNullOrEmpty }
+}
+
+Describe 'Windows Update filter' {
+    It 'is empty by default' { (& { $Settings = Get-DefaultSettings; Get-WindowsUpdateFilter }).Count | Should -Be 0 }
+    It 'leaves out drivers and KBs (with or without "KB")' {
+        $f = & { $Settings = @{ WindowsUpdateSkipDrivers = $true; WindowsUpdateSkipKBs = @('KB5034441', '5001') }; Get-WindowsUpdateFilter }
+        $f.NotCategory | Should -Be 'Drivers'
+        $f.NotKBArticleID | Should -Be @('5034441', '5001')
+    }
+}
+
+Describe 'Steps that run every few days' {
+    It 'a step that never ran has no date' { Get-StepLastDone 'test-key' | Should -BeNullOrEmpty }
+    It 'the date a step finished is kept' {
+        Save-StepDone 'test-key'
+        ((Get-Date) - (Get-StepLastDone 'test-key')).TotalMinutes | Should -BeLessThan 1
+    }
+}
+
+Describe 'winget exclusions' {
+    BeforeAll {
+        $global:wingetCalls = @()
+        # Pinning works for A.B; C.D is already pinned (or not installed).
+        Mock winget { $global:wingetCalls += ($args -join ' '); $global:LASTEXITCODE = if ($args -contains 'C.D' -and $args -contains 'add') { 1 } else { 0 } }
+    }
+    It 'pins only what WingetExclude lists, and unpins only what it pinned' {
+        $pinned = & { $Settings = @{ WingetExclude = @('A.B', 'C.D') }; @(Add-WingetExclusions 6>$null) }
+        $pinned | Should -Be @('A.B')
+        Remove-WingetExclusions $pinned
+        $global:wingetCalls | Should -Contain 'pin remove --id A.B --exact --disable-interactivity'
+        $global:wingetCalls | Where-Object { $_ -like 'pin remove*C.D*' } | Should -BeNullOrEmpty
+    }
+    It 'keeps the exit code of the upgrade it wraps' {
+        $global:LASTEXITCODE = 5
+        Remove-WingetExclusions @('A.B')
+        $LASTEXITCODE | Should -Be 5
+    }
+}
+
+Describe 'Folder sizes' {
+    BeforeAll {
+        $tree = Join-Path $TestTemp 'tree'
+        foreach ($p in 'big\a', 'big\b', 'small', 'empty') { New-Item -ItemType Directory -Force (Join-Path $tree $p) | Out-Null }
+        [IO.File]::WriteAllBytes((Join-Path $tree 'big\a\f1'), (New-Object byte[] 3000))
+        [IO.File]::WriteAllBytes((Join-Path $tree 'big\b\f2'), (New-Object byte[] 1000))
+        [IO.File]::WriteAllBytes((Join-Path $tree 'big\f3'), (New-Object byte[] 500))
+        [IO.File]::WriteAllBytes((Join-Path $tree 'small\f4'), (New-Object byte[] 10))
+        $sizes = Get-FolderSizes $tree
+    }
+    It 'adds up first-level folders, including everything below them' { $sizes[(Join-Path $tree 'big')] | Should -Be 4500 }
+    It 'adds up second-level folders' {
+        $sizes[(Join-Path $tree 'big\a')] | Should -Be 3000
+        $sizes[(Join-Path $tree 'big\b')] | Should -Be 1000
+    }
+    It 'lists empty folders' { $sizes[(Join-Path $tree 'empty')] | Should -Be 0 }
+    It 'puts the biggest first' {
+        $top = @(Show-BiggestFolders $tree 2 1 6>$null)
+        $top[0].Key | Should -Be (Join-Path $tree 'big')
+        $top | Should -HaveCount 2
+    }
+    It 'formats sizes' {
+        Format-Size 1.5GB | Should -Be ('{0:N1} GB' -f 1.5)
+        Format-Size 300MB | Should -Be ('{0:N0} MB' -f 300)
+    }
+}

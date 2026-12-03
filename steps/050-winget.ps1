@@ -50,4 +50,12 @@
             $global:LASTEXITCODE = $code
         }
     }
+    Check    = {
+        winget upgrade --include-unknown --accept-source-agreements --disable-interactivity | Tee-Object -Variable out
+        $global:LASTEXITCODE = 0
+        $n = 0
+        foreach ($line in $out) { if ($line -match '^(\d+) upgrades? available') { $n += [int]$Matches[1] } }
+        $excluded = @($Settings.WingetExclude | Where-Object { $_ })
+        Set-StepNote "$(if ($n) { "$n available" } else { 'up to date' })$(if ($excluded.Count) { " (WingetExclude leaves out $($excluded.Count))" })"
+    }
 }

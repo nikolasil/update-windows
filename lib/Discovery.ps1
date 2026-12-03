@@ -38,9 +38,10 @@ function New-StepFileText([hashtable]$Tool) {
     $lines -join "`r`n"
 }
 
-# File names for the drafts: numbered after the last regular step (before disk cleanup at 900).
+# File names for the drafts: numbered after the last updating step (health checks are 800-899,
+# disk cleanup is 900).
 function Get-SuggestedFileNames($Steps, $Suggestions) {
-    $numbers = @($Steps | ForEach-Object { if ($_.File -match '^(\d+)-') { [int]$Matches[1] } } | Where-Object { $_ -lt 900 })
+    $numbers = @($Steps | ForEach-Object { if ($_.File -match '^(\d+)-') { [int]$Matches[1] } } | Where-Object { $_ -lt 800 })
     $next = [int](10 * [math]::Floor((($numbers | Measure-Object -Maximum).Maximum) / 10) + 10)
     foreach ($s in $Suggestions) {
         $slug = ($s.Name.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')

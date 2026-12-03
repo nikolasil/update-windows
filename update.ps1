@@ -4,17 +4,23 @@
 #   -Only winget,pip      run only the steps whose names contain one of these words
 #   -Skip "Disk cleanup"  skip the steps whose names contain one of these words
 #   -List                 show the steps and whether each would run, without running anything
+#   -Check                show what would be updated, without installing anything
 #   -History              open the page with every past run (update-logs\History.html)
-#   -Unattended           never wait for Enter (for Task Scheduler and other unattended runs)
+#   -Schedule             run every week by itself (ScheduleDays / ScheduleTime in settings.psd1)
+#   -Unschedule           stop the weekly runs
+#   -Unattended           never wait for Enter (used by the scheduled runs)
 #
 # The steps themselves live in steps\ (one file each, run in file-name order); see README.md.
-# Settings are in settings.psd1.
+# Settings are in settings.psd1 (and settings.local.psd1, if you create one).
 
 param(
     [string[]]$Only,
     [string[]]$Skip,
     [switch]$List,
+    [switch]$Check,
     [switch]$History,
+    [switch]$Schedule,
+    [switch]$Unschedule,
     [switch]$Unattended
 )
 
@@ -24,6 +30,7 @@ param(
 . (Join-Path $PSScriptRoot 'lib\Runner.ps1')
 . (Join-Path $PSScriptRoot 'lib\Discovery.ps1')
 . (Join-Path $PSScriptRoot 'lib\Report.ps1')
+. (Join-Path $PSScriptRoot 'lib\Alerts.ps1')
 
 if ($History) {
     $page = Join-Path $PSScriptRoot 'update-logs\History.html'
@@ -33,7 +40,7 @@ if ($History) {
 
 # Relaunch as administrator once, so installers don't each ask for admin rights.
 if (-not $List -and -not (Test-IsAdmin)) {
-    Restart-Elevated $PSCommandPath $Only $Skip -Unattended:$Unattended
+    Restart-Elevated $PSCommandPath $PSBoundParameters
     exit
 }
 
@@ -43,7 +50,7 @@ $Run = @{
     Started    = Get-Date
     Today      = Get-Date -Format 'yyyy-MM-dd'
     Month      = Get-Date -Format 'yyyy-MM'
-    Settings   = Read-Settings (Join-Path $PSScriptRoot 'settings.psd1')
+    Settings   = Read-Settings (Join-Path $PSScriptRoot 'settings.psd1') (Join-Path $PSScriptRoot 'settings.local.psd1')
     Only       = Split-StepPatterns $Only
     Skip       = Split-StepPatterns $Skip
     Unattended = [bool]$Unattended
@@ -54,10 +61,26 @@ $Run = @{
 $Settings = $Run.Settings   # for the steps' When conditions
 $LogRoot  = $Run.LogRoot
 
+if ($Schedule) {
+    Register-UpdateTask $PSCommandPath $Settings
+    Write-Host "Updates will run every $($Settings.ScheduleDays -join ', ') at $($Settings.ScheduleTime) (while you're signed in)." -ForegroundColor Green
+    Write-Host (Get-UpdateTaskStatus)
+    Write-Host 'Change ScheduleDays / ScheduleTime in settings.psd1, then run "update.cmd -Schedule" again.'
+    Wait-ForUser 'Press Enter to close'
+    exit
+}
+if ($Unschedule) {
+    if (Unregister-UpdateTask) { Write-Host 'The weekly runs are switched off.' -ForegroundColor Green } else { Write-Host 'There were no scheduled runs.' }
+    Wait-ForUser 'Press Enter to close'
+    exit
+}
+
 $steps = @(Get-StepDefinitions (Join-Path $PSScriptRoot 'steps'))
 
 if ($List) {
     Show-StepList $steps
+    Write-Host ""
+    Write-Host (Get-UpdateTaskStatus)
     $suggestions = @(Find-StepSuggestions $steps)
     if ($suggestions.Count) {
         Write-Host ""
@@ -75,19 +98,43 @@ if (-not (Enter-SingleRun)) {
 Start-KeepAwake
 Start-RunTranscript
 
+$info = $null
 try {
     if ($Run.Only.Count) { Write-Host "Only running steps matching: $($Run.Only -join ', ')" }
     if ($Run.Skip.Count) { Write-Host "Skipping steps matching: $($Run.Skip -join ', ')" }
 
     Remove-OldLogs $Settings.LogRetentionMonths
 
-    $preflight = Test-Preflight $Settings
+    $preflight = Test-Preflight $Settings -CheckOnly:$Check
     if ($preflight.Problems.Count) {
         Write-CancelledRun $preflight.Problems $Settings.Notifications
+        if (-not $Check) { Send-CancelAlerts $preflight.Problems }
+        if ($preflight.LowSpace) { Write-Host ""; [void](Show-BiggestFolders "$env:SystemDrive\") }
         Wait-ForUser 'Nothing was updated. Press Enter to close'
         exit 1
     }
     foreach ($w in $preflight.Warnings) { Write-Host $w -ForegroundColor Yellow }
+
+    if ($Check) {
+        Write-Host 'Checking for updates - nothing will be installed.' -ForegroundColor Cyan
+        foreach ($step in $steps) {
+            if (Get-StepSkipReason $step) { continue }
+            $checkStep = ConvertTo-CheckStep $step
+            if ($checkStep) { Invoke-Step $checkStep }
+        }
+        Write-CheckSummary $Settings.Notifications @($steps | Where-Object { -not $_.Check -and -not (Get-StepSkipReason $_) })
+        Wait-ForUser 'Nothing was installed. Press Enter to close'
+        return
+    }
+
+    # Lists of what's installed, before and after, to show what the run changed.
+    $appDir = $null
+    if ($Settings.SaveAppLists) {
+        $appDir = Join-Path $Run.LogRoot "App lists\$($Run.Month)\$($Run.Started.ToString('yyyy-MM-dd_HHmmss'))"
+        Write-Host 'Saving lists of installed apps...'
+        try { [void](Save-AppLists (Join-Path $appDir 'before')) }
+        catch { Write-Host "Couldn't save the app lists: $_" -ForegroundColor Yellow; $appDir = $null }
+    }
 
     foreach ($step in $steps) {
         if (-not (Get-StepSkipReason $step)) { Invoke-Step $step }
@@ -109,9 +156,18 @@ try {
         Suggestions    = $suggestions
         NewSuggestions = $newSuggestions
         Restart        = Test-RestartPending
+        Changes        = $null
         Slow           = @()
         Usual          = @{}
         ReportPath     = $null
+    }
+    if ($appDir) {
+        Write-Host ""
+        Write-Host 'Saving lists of installed apps again, to see what changed...'
+        try {
+            [void](Save-AppLists (Join-Path $appDir 'after'))
+            $info.Changes = @(Compare-AppLists (Join-Path $appDir 'before') (Join-Path $appDir 'after'))
+        } catch { Write-Host "Couldn't compare the app lists: $_" -ForegroundColor Yellow }
     }
     # The report is a bonus: a problem writing it mustn't hide the summary.
     try {
@@ -125,6 +181,7 @@ try {
     }
 
     Write-RunSummary $Settings.Notifications $info
+    Send-RunAlerts $info
     Write-Host ""
     Write-Host "Reports saved in $($Run.LogRoot)"
     if ($info.ReportPath) { Write-Host "This run's report: $($info.ReportPath)" }
@@ -133,4 +190,5 @@ try {
     Stop-KeepAwake
     Exit-SingleRun
 }
+if ($info) { Invoke-RestartIfNeeded $info.Restart $Settings $Run.Unattended }
 Wait-ForUser 'Done. Press Enter to close'
