@@ -1,0 +1,49 @@
+# Upgrades every app winget knows about. Packages that fail only because another
+# installation was running (exit code 1618) are retried up to 3 times, a minute apart.
+@{
+    Name     = 'winget apps'
+    Requires = 'winget'
+    Run      = {
+        $wingetArgs = Get-WingetArgs
+        winget upgrade --all --include-unknown @wingetArgs | Tee-Object -Variable out
+        $code = $LASTEXITCODE
+        $installed = Measure-Match $out 'Successfully installed'
+        if ($code -eq 0) {
+            if ($installed) { Set-StepNote "$installed updated" } else { Set-StepNote 'nothing to update' }
+            return
+        }
+
+        # Which packages failed, and which of those failed only because of 1618.
+        $failed = @(); $busy = @(); $current = $null
+        foreach ($line in $out) {
+            if ($line -match '^\(\d+/\d+\) Found .* \[(.+)\]') { $current = $Matches[1] }
+            elseif ($line -match 'Installer failed with exit code: (-?\d+)' -and $current) {
+                $failed += $current
+                if ($Matches[1] -eq '1618') { $busy += $current }
+            }
+        }
+
+        $stillFailing = @($failed | Where-Object { $busy -notcontains $_ })
+        foreach ($id in $busy) {
+            $ok = $false
+            for ($try = 1; $try -le 3 -and -not $ok; $try++) {
+                Write-Host "Another installation was in progress - retrying $id in 60 s (attempt $try of 3)..."
+                Start-Sleep -Seconds 60
+                winget upgrade --id $id --exact @wingetArgs
+                $ok = ($LASTEXITCODE -eq 0)
+            }
+            if ($ok) { $installed++ } else { $stillFailing += $id }
+        }
+
+        # Succeed only if every failure was a 1618 that a retry fixed.
+        if ($failed.Count -and -not $stillFailing.Count) {
+            Write-Host 'All retried packages installed.'
+            Set-StepNote "$installed updated"
+            $global:LASTEXITCODE = 0
+        } else {
+            if ($stillFailing.Count) { Write-Host "Still failing: $($stillFailing -join ', ')" }
+            Set-StepNote "$installed updated, failed: $(if ($stillFailing.Count) { $stillFailing -join ', ' } else { 'see log' })"
+            $global:LASTEXITCODE = $code
+        }
+    }
+}

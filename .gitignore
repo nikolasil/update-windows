@@ -1,0 +1,5 @@
+# Run history: contains this PC's username, paths and installed apps.
+update-logs/
+
+# Regenerated on every run.
+suggested-steps/
