@@ -48,34 +48,49 @@ function Write-CancelledRun([string[]]$Problems, [bool]$Notify) {
     if ($Notify) { Show-Toast 'Updates not started' ($Problems -join ' ') }
 }
 
-# Prints and logs the summary table, the restart check and step suggestions, and shows the
-# notification. $Suggestions: everything found without a step; $NewSuggestions: the ones not reported before.
-function Write-RunSummary([bool]$Notify, $Suggestions = @(), $NewSuggestions = @()) {
+# Prints and logs the summary table, warnings, the restart check, slow steps and step suggestions,
+# and shows the notification (clicking it opens the HTML report).
+# $Info: Warnings, Suggestions (everything found without a step), NewSuggestions (not reported
+# before), Restart, Slow, ReportPath.
+function Write-RunSummary([bool]$Notify, [hashtable]$Info) {
     $log = Get-LogFile 'Summary'
     Write-Log $log "===== Run finished $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ====="
     Write-Host ""
     Write-Host "=== Summary ===" -ForegroundColor Cyan
     foreach ($name in $Run.Results.Keys) {
         $status = $Run.Results[$name]
-        $line = ("{0,-24} {1,-15} {2}" -f $name, $status, $Run.Notes[$name]).TrimEnd()
+        $line = ("{0,-24} {1,-15} {2,5} min  {3}" -f $name, $status, $Run.Minutes[$name], $Run.Notes[$name]).TrimEnd()
         Write-Host $line -ForegroundColor (Get-StatusColor $status)
         Write-Log $log $line
     }
 
-    $restart = Test-RestartPending
-    if ($restart) {
+    foreach ($w in @($Info.Warnings)) {
+        Write-Host ""
+        Write-Host $w -ForegroundColor Yellow
+        Write-Log $log "WARNING (before the run): $w"
+    }
+
+    if ($Info.Restart) {
         Write-Host ""
         Write-Host "Restart required to finish installing updates." -ForegroundColor Yellow
         Write-Log $log "RESTART REQUIRED"
     }
 
-    if ($Suggestions.Count) {
-        $names = ($Suggestions | ForEach-Object { $_.Name }) -join ', '
+    foreach ($s in @($Info.Slow)) {
+        $line = "$($s.Step) took $($s.Minutes) min - usually about $([math]::Round($s.Usual, 1)) min."
+        Write-Host ""
+        Write-Host $line -ForegroundColor Yellow
+        Write-Log $log "SLOW: $line"
+    }
+
+    if (@($Info.Suggestions).Count) {
+        $names = ($Info.Suggestions | ForEach-Object { $_.Name }) -join ', '
         Write-Host ""
         Write-Host "Could also be updated (no step yet): $names" -ForegroundColor Yellow
         Write-Host "Ready-made steps are in the suggested-steps folder - see its README.md." -ForegroundColor Yellow
         Write-Log $log "Suggested new steps: $names"
     }
+    if ($Info.ReportPath) { Write-Log $log "Report: $($Info.ReportPath)" }
     Write-Log $log ""
 
     if ($Notify) {
@@ -84,10 +99,10 @@ function Write-RunSummary([bool]$Notify, $Suggestions = @(), $NewSuggestions = @
         $title = if ($failed.Count) { "Updates finished - $($failed.Count) failed" } else { 'Updates finished' }
         $body  = if ($failed.Count) { "Failed: $($failed -join ', ')." } else { 'Everything is up to date.' }
         if ($warned.Count) { $body += " Warnings: $($warned -join ', ')." }
-        if ($restart) { $body += ' Restart required.' }
-        if ($NewSuggestions.Count) {
-            $body += " New: $(($NewSuggestions | ForEach-Object { $_.Name }) -join ', ') can be added as a step (see suggested-steps folder)."
+        if ($Info.Restart) { $body += ' Restart required.' }
+        if (@($Info.NewSuggestions).Count) {
+            $body += " New: $(($Info.NewSuggestions | ForEach-Object { $_.Name }) -join ', ') can be added as a step (see suggested-steps folder)."
         }
-        Show-Toast $title $body
+        Show-Toast $title $body $Info.ReportPath
     }
 }

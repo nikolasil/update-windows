@@ -73,7 +73,7 @@ function Update-StepSuggestions([string]$Folder, $Steps, $Suggestions) {
     for ($i = 0; $i -lt $Suggestions.Count; $i++) {
         $s = $Suggestions[$i]
         Set-Content -LiteralPath (Join-Path $Folder $names[$i]) -Value (New-StepFileText $s) -Encoding UTF8
-        $readme += "| $($s.Name) | ``$($names[$i])`` | $($s.Note) |"
+        $readme += "| $($s.Name) | ``$($names[$i])`` | $($s.Note -replace '\|', '\|') |"
     }
     Set-Content -LiteralPath (Join-Path $Folder 'README.md') -Value $readme -Encoding UTF8
 

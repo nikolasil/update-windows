@@ -1,0 +1,162 @@
+# Run history and HTML reports.
+#   update-logs\history.csv                       one row per step per run (kept for LogRetentionMonths)
+#   update-logs\Report\<yyyy-MM>\<date>_<time>.html  the report of one run (the notification opens it)
+#   update-logs\History.html                      every run in one table, to spot steps getting slower
+# Uses $Run (created in update.ps1) for LogRoot, Started, Results, Notes, Minutes and Settings.
+
+function Get-HistoryPath { Join-Path $Run.LogRoot 'history.csv' }
+
+function Get-RunHistory {
+    $path = Get-HistoryPath
+    if (Test-Path -LiteralPath $path) { @(Import-Csv -LiteralPath $path) } else { @() }
+}
+
+# Appends this run's steps to history.csv and drops rows older than LogRetentionMonths.
+function Add-RunHistory {
+    $path = Get-HistoryPath
+    $runId = $Run.Started.ToString('yyyy-MM-dd HH:mm')
+    $keepFrom = (Get-Date).AddMonths(-$Run.Settings.LogRetentionMonths).ToString('yyyy-MM-dd')
+    $rows = @(Get-RunHistory | Where-Object { $_.Run -ge $keepFrom })
+    $rows += foreach ($name in $Run.Results.Keys) {
+        [pscustomobject]@{ Run = $runId; Step = $name; Status = $Run.Results[$name]; Minutes = $Run.Minutes[$name]; Note = $Run.Notes[$name] }
+    }
+    New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
+    $rows | Export-Csv -LiteralPath $path -NoTypeInformation -Encoding UTF8
+}
+
+function Get-Median([double[]]$Values) {
+    if (-not $Values.Count) { return $null }
+    $s = @($Values | Sort-Object); $m = [math]::Floor($s.Count / 2)
+    if ($s.Count % 2) { $s[$m] } else { ($s[$m - 1] + $s[$m]) / 2 }
+}
+
+# Usual minutes per step: the median of its successful runs before this one (needs 3 or more).
+function Get-UsualMinutes($History) {
+    $runId = $Run.Started.ToString('yyyy-MM-dd HH:mm')
+    $usual = @{}
+    $History | Where-Object { $_.Run -ne $runId -and $_.Status -like 'OK*' } | Group-Object Step | ForEach-Object {
+        if ($_.Count -ge 3) { $usual[$_.Name] = Get-Median @($_.Group | ForEach-Object { [double]$_.Minutes }) }
+    }
+    $usual
+}
+
+# Steps that took more than twice as long as usual (and at least 2 minutes more).
+function Get-SlowSteps($Usual) {
+    foreach ($name in $Run.Results.Keys) {
+        $now = [double]$Run.Minutes[$name]; $was = $Usual[$name]
+        if ($null -ne $was -and $now -gt 2 * $was -and $now - $was -ge 2) {
+            [pscustomobject]@{ Step = $name; Minutes = $now; Usual = $was }
+        }
+    }
+}
+
+function ConvertTo-HtmlText([string]$Text) { [System.Net.WebUtility]::HtmlEncode($Text) }
+
+function Get-StatusClass([string]$Status) {
+    if ($Status -eq 'OK') { 'ok' } elseif ($Status -like 'OK*') { 'warn' } else { 'fail' }
+}
+
+$ReportStyle = @'
+<style>
+  body { font: 14px/1.45 "Segoe UI", system-ui, sans-serif; margin: 2rem auto; max-width: 70rem; padding: 0 1rem; color: #1f2328; background: #fff; }
+  h1 { font-size: 1.5rem; margin-bottom: .25rem; } h2 { font-size: 1.1rem; margin-top: 2rem; }
+  .sub { color: #59636e; margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #d1d9e0; vertical-align: top; }
+  th { background: #f6f8fa; font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ok { color: #1a7f37; } .warn { color: #9a6700; } .fail { color: #d1242f; font-weight: 600; }
+  .cell-ok { background: #dafbe1; } .cell-warn { background: #fff8c5; } .cell-fail { background: #ffebe9; }
+  .box { border-left: 4px solid #9a6700; background: #fff8c5; padding: .5rem 1rem; margin: 1rem 0; }
+  .box.red { border-color: #d1242f; background: #ffebe9; }
+  a { color: #0969da; }
+  @media (prefers-color-scheme: dark) {
+    body { color: #e6edf3; background: #0d1117; } th { background: #161b22; } th, td { border-color: #30363d; }
+    .sub { color: #9198a1; } .ok { color: #3fb950; } .warn { color: #d29922; } .fail { color: #f85149; }
+    .cell-ok { background: #12261e; } .cell-warn { background: #272115; } .cell-fail { background: #2d1214; }
+    .box { background: #272115; } .box.red { background: #2d1214; } a { color: #4493f8; }
+  }
+</style>
+'@
+
+# Writes the HTML report of this run and returns its path.
+# $Info: Warnings (from the checks before the run), Suggestions, Restart, Slow, Usual.
+function Write-RunReport([hashtable]$Info) {
+    $dir = Join-Path (Join-Path $Run.LogRoot 'Report') $Run.Month
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $path = Join-Path $dir "$($Run.Started.ToString('yyyy-MM-dd_HHmmss')).html"
+
+    $failed = @($Run.Results.Keys | Where-Object { $Run.Results[$_] -notlike 'OK*' })
+    $total = [math]::Round((($Run.Minutes.Values | Measure-Object -Sum).Sum), 1)
+    $h = @("<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>Update run $($Run.Started.ToString('yyyy-MM-dd HH:mm'))</title>$ReportStyle</head><body>")
+    $h += "<h1>Update run - $($Run.Started.ToString('dddd d MMMM yyyy, HH:mm'))</h1>"
+    $h += "<p class=`"sub`">$($Run.Results.Count) steps, $total min on $(ConvertTo-HtmlText $env:COMPUTERNAME). " +
+          $(if ($failed.Count) { "<span class=`"fail`">$($failed.Count) failed.</span>" } else { '<span class="ok">Nothing failed.</span>' }) + '</p>'
+
+    if ($Info.Restart) { $h += '<div class="box red"><strong>Restart required</strong> to finish installing updates.</div>' }
+    foreach ($w in @($Info.Warnings)) { $h += "<div class=`"box`">$(ConvertTo-HtmlText $w)</div>" }
+
+    $h += '<table><thead><tr><th>Step</th><th>Result</th><th>Minutes</th><th>Usually</th><th>Note</th><th>Log</th></tr></thead><tbody>'
+    $slowNames = @($Info.Slow | ForEach-Object Step)
+    foreach ($name in $Run.Results.Keys) {
+        $status = $Run.Results[$name]
+        $usual = $Info.Usual[$name]
+        $mins = "$($Run.Minutes[$name])$(if ($slowNames -contains $name) { ' <span class="warn" title="more than twice as long as usual">(slow)</span>' })"
+        $log = Join-Path (Join-Path (Join-Path $Run.LogRoot $name) $Run.Month) "$($Run.Today).log"
+        $h += "<tr><td>$(ConvertTo-HtmlText $name)</td><td class=`"$(Get-StatusClass $status)`">$(ConvertTo-HtmlText $status)</td>" +
+              "<td class=`"num`">$mins</td><td class=`"num`">$(if ($null -ne $usual) { $usual })</td>" +
+              "<td>$(ConvertTo-HtmlText $Run.Notes[$name])</td><td><a href=`"$(([Uri]$log).AbsoluteUri)`">log</a></td></tr>"
+    }
+    $h += '</tbody></table>'
+
+    if (@($Info.Suggestions).Count) {
+        $h += '<h2>Could also be updated</h2><p>No step updates these yet. Ready-made steps are in the <code>suggested-steps</code> folder.</p><ul>'
+        foreach ($s in $Info.Suggestions) { $h += "<li>$(ConvertTo-HtmlText $s.Name)$(if ($s.Note) { " - $(ConvertTo-HtmlText $s.Note)" })</li>" }
+        $h += '</ul>'
+    }
+    $history = Join-Path $Run.LogRoot 'History.html'
+    $h += "<p class=`"sub`"><a href=`"$(([Uri]$history).AbsoluteUri)`">All runs</a></p></body></html>"
+    Set-Content -LiteralPath $path -Value $h -Encoding UTF8
+    $path
+}
+
+# Rewrites History.html from history.csv: one row per run (newest first), one column per step.
+function Write-HistoryPage {
+    $rows = @(Get-RunHistory)
+    $path = Join-Path $Run.LogRoot 'History.html'
+    $runs = @($rows | Group-Object Run | Sort-Object Name -Descending)
+    # Steps in the order they ran most recently, then any that only ran before.
+    $steps = @($runs | ForEach-Object { $_.Group.Step } | Select-Object -Unique)
+    $usual = @{}
+    $rows | Where-Object { $_.Status -like 'OK*' } | Group-Object Step | ForEach-Object {
+        $usual[$_.Name] = Get-Median @($_.Group | ForEach-Object { [double]$_.Minutes })
+    }
+
+    $h = @("<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>Update history</title>$ReportStyle</head><body>")
+    $h += '<h1>Update history</h1>'
+    $h += "<p class=`"sub`">$($runs.Count) runs. Each cell is the step's minutes, coloured by its result; hover for its note. " +
+          'Bold: more than twice as long as the step usually takes.</p>'
+    $h += '<div style="overflow-x:auto"><table><thead><tr><th>Run</th><th>Total min</th>'
+    foreach ($s in $steps) { $h += "<th>$(ConvertTo-HtmlText $s)</th>" }
+    $h += '</tr></thead><tbody><tr><td><em>usually</em></td><td></td>'
+    foreach ($s in $steps) { $h += "<td class=`"num`"><em>$(if ($null -ne $usual[$s]) { [math]::Round($usual[$s], 1) })</em></td>" }
+    $h += '</tr>'
+    foreach ($r in $runs) {
+        $byStep = @{}; foreach ($x in $r.Group) { $byStep[$x.Step] = $x }
+        $total = [math]::Round((($r.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1)
+        $h += "<tr><td style=`"white-space:nowrap`">$(ConvertTo-HtmlText $r.Name)</td><td class=`"num`">$total</td>"
+        foreach ($s in $steps) {
+            $x = $byStep[$s]
+            if (-not $x) { $h += '<td></td>'; continue }
+            $m = [double]$x.Minutes
+            $slow = $null -ne $usual[$s] -and $m -gt 2 * $usual[$s] -and $m - $usual[$s] -ge 2
+            $text = if ($slow) { "<strong>$m</strong>" } else { "$m" }
+            $h += "<td class=`"num cell-$(Get-StatusClass $x.Status)`" title=`"$(ConvertTo-HtmlText "$($x.Status) - $($x.Note)")`">$text</td>"
+        }
+        $h += '</tr>'
+    }
+    $h += '</tbody></table></div></body></html>'
+    New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
+    Set-Content -LiteralPath $path -Value $h -Encoding UTF8
+    $path
+}

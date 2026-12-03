@@ -1,11 +1,15 @@
 # Upgrades every app winget knows about. Packages that fail only because another
 # installation was running (exit code 1618) are retried up to 3 times, a minute apart.
+# Packages in WingetExclude (settings.psd1) are pinned for the run so they are left alone.
 @{
     Name     = 'winget apps'
     Requires = 'winget'
     Run      = {
         $wingetArgs = Get-WingetArgs
-        winget upgrade --all --include-unknown @wingetArgs | Tee-Object -Variable out
+        $pinned = @(Add-WingetExclusions)
+        try {
+            winget upgrade --all --include-unknown @wingetArgs | Tee-Object -Variable out
+        } finally { Remove-WingetExclusions $pinned }
         $code = $LASTEXITCODE
         $installed = Measure-Match $out 'Successfully installed'
         if ($code -eq 0) {

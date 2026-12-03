@@ -4,7 +4,7 @@
 # A step file returns one or more hashtables:
 #   Name      (required) shown in the summary and matched by -Only / -Skip / DisabledSteps
 #   Run       (required) scriptblock with the work. It runs in its own runspace, so it only sees
-#             $Settings, $Results, the functions in lib\StepHelpers.ps1 and its own Variables.
+#             $Settings, $Results, $LogRoot, the functions in lib\StepHelpers.ps1 and its own Variables.
 #   Requires  commands that must exist, e.g. 'choco'; otherwise the step is left out
 #   When      scriptblock; the step is left out when it returns false (e.g. a setting is off)
 #   Timeout   minutes before the step is stopped (StepTimeouts in settings.psd1 overrides it)
@@ -84,7 +84,7 @@ function Start-StepRunspace([hashtable]$Step, $Output) {
     $rs = [runspacefactory]::CreateRunspace($iss)
     $rs.ApartmentState = 'STA'
     $rs.Open()
-    $vars = @{ Settings = $Run.Settings; Results = $Run.Results }
+    $vars = @{ Settings = $Run.Settings; Results = $Run.Results; LogRoot = $Run.LogRoot }
     if ($Step.Variables) { foreach ($k in $Step.Variables.Keys) { $vars[$k] = $Step.Variables[$k] } }
     foreach ($k in $vars.Keys) { $rs.SessionStateProxy.SetVariable($k, $vars[$k]) }
 
@@ -106,7 +106,7 @@ $global:LASTEXITCODE = 0
 }
 
 # Runs one step: shows its output, writes it to the step's log for today, stops it after its
-# time limit, and records the result in $Run.Results (and its note in $Run.Notes).
+# time limit, and records the result in $Run.Results (its note in $Run.Notes, its minutes in $Run.Minutes).
 function Invoke-Step([hashtable]$Step) {
     $name    = $Step.Name
     $log     = Get-LogFile $name
@@ -165,9 +165,10 @@ function Invoke-Step([hashtable]$Step) {
     if ($cleanUp) { $exec.PowerShell.Dispose(); $exec.Runspace.Dispose() }
 
     $Run.Results[$name] = $status
+    $mins = [math]::Round(((Get-Date) - $start).TotalMinutes, 1)
+    $Run.Minutes[$name] = $mins
     if ($note) { $Run.Notes[$name] = $note; Write-Log $log "Note: $note" }
     Write-Host "$status$(if ($note) { " - $note" })" -ForegroundColor (Get-StatusColor $status)
-    $mins = [math]::Round(((Get-Date) - $start).TotalMinutes, 1)
     Write-Log $log "----- Result: $status (took $mins min) -----"
     Write-Log $log ""
 }

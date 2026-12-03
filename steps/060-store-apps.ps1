@@ -12,7 +12,10 @@
         } catch {
             Write-Host "Couldn't start the Store's own update scan ($_) - using winget instead."
             $wingetArgs = Get-WingetArgs
-            winget upgrade --all --source msstore @wingetArgs | Tee-Object -Variable out
+            $pinned = @(Add-WingetExclusions)
+            try {
+                winget upgrade --all --source msstore @wingetArgs | Tee-Object -Variable out
+            } finally { Remove-WingetExclusions $pinned }
             Set-StepNote "$(Measure-Match $out 'Successfully installed') updated via winget"
         }
     }

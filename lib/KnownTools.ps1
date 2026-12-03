@@ -89,12 +89,6 @@ composer global update
 }
 
 @{
-    Name     = 'Flutter'
-    Requires = 'flutter'
-    Run      = 'flutter upgrade'
-}
-
-@{
     Name     = 'Google Cloud CLI'
     Requires = 'gcloud'
     Run      = 'gcloud components update --quiet'
@@ -158,4 +152,69 @@ foreach ($d in $distros) {
 }
 Set-StepNote "$($distros.Count) distribution(s) updated"
 '@
+}
+
+@{
+    Name     = 'Go tools'
+    Requires = 'gup'
+    Run      = 'gup update'
+    Note     = 'Uses gup (go install github.com/nao1215/gup@latest) to update binaries installed with go install.'
+}
+
+@{
+    Name     = 'Cargo apps'
+    Requires = 'cargo-install-update'
+    Run      = 'cargo install-update -a'
+    Note     = 'Updates programs installed with cargo install (needs cargo install cargo-update).'
+}
+
+@{
+    Name     = 'Poetry'
+    Requires = 'poetry'
+    Run      = 'poetry self update'
+    Note     = 'If Poetry was installed with pipx, the pipx step already updates it - ignore this one.'
+}
+
+@{
+    Name     = 'Yarn global packages'
+    Requires = 'yarn'
+    Detect   = { (Test-Tool yarn) -and "$(yarn --version 2>$null)" -like '1.*' }
+    Run      = 'yarn global upgrade'
+    Note     = 'Yarn 1 only; newer Yarn versions have no global packages.'
+}
+
+@{
+    Name     = 'Dell drivers and BIOS'
+    Detect   = { Test-Path "$env:ProgramFiles\Dell\CommandUpdate\dcu-cli.exe" }
+    Run      = @'
+# Dell Command | Update. Exit codes: 0 = done, 1 or 5 = restart needed, 500 = nothing to install.
+& "$env:ProgramFiles\Dell\CommandUpdate\dcu-cli.exe" /applyUpdates -reboot=disable -silent
+if ($LASTEXITCODE -in 1, 5) { Set-StepNote 'updates installed - restart needed'; $global:LASTEXITCODE = 0 }
+elseif ($LASTEXITCODE -eq 500) { Set-StepNote 'nothing to install'; $global:LASTEXITCODE = 0 }
+elseif ($LASTEXITCODE -eq 0) { Set-StepNote 'updates installed' }
+'@
+    Note     = 'Dell Command | Update suspends BitLocker for BIOS updates itself.'
+}
+
+@{
+    Name     = 'Lenovo drivers and BIOS'
+    Detect   = { Test-Path "${env:ProgramFiles(x86)}\Lenovo\System Update\tvsu.exe" }
+    Run      = @'
+# Lenovo System Update: installs recommended and critical updates without restarting.
+& "${env:ProgramFiles(x86)}\Lenovo\System Update\tvsu.exe" /CM -search R -action INSTALL -noicon -includerebootpackages 1,3,4 -noreboot -nolicense
+'@
+    Note     = 'Lenovo System Update may return before it finishes installing.'
+}
+
+@{
+    Name     = 'HP drivers and BIOS'
+    Detect   = { Test-Path "$env:ProgramFiles\HP\HPIA\HPImageAssistant.exe" }
+    Run      = @'
+# HP Image Assistant: installs recommended drivers, BIOS and firmware silently.
+$report = Join-Path $LogRoot 'HP Image Assistant'
+& "$env:ProgramFiles\HP\HPIA\HPImageAssistant.exe" /Operation:Analyze /Action:Install /Selection:All /Category:Drivers,BIOS,Firmware /Silent /ReportFolder:"$report"
+# 256 = nothing to install, 3010 = restart needed.
+if ($LASTEXITCODE -in 256, 3010) { $global:LASTEXITCODE = 0 }
+'@
+    Note     = 'Expects HP Image Assistant extracted to Program Files\HP\HPIA (it has no installer).'
 }

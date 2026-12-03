@@ -8,25 +8,31 @@ $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $root 'lib\Logging.ps1')
 . (Join-Path $root 'lib\Runner.ps1')
 . (Join-Path $root 'lib\Discovery.ps1')
+. (Join-Path $root 'lib\Report.ps1')
 
 $failures = 0
-function Assert([bool]$Condition, [string]$What) {
+# $Condition counts as passed when PowerShell treats it as true (e.g. a non-empty list of matches).
+function Assert($Condition, [string]$What) {
     if ($Condition) { Write-Host "  pass  $What" -ForegroundColor Green }
     else { Write-Host "  FAIL  $What" -ForegroundColor Red; $script:failures++ }
 }
 
 $temp = Join-Path ([IO.Path]::GetTempPath()) "update-windows-tests-$PID"
 $Run = @{
-    LogRoot  = Join-Path $temp 'logs'
-    Today    = 'test'
-    Month    = 'test'
-    Settings = Read-Settings (Join-Path $root 'settings.psd1')
-    Only     = @()
-    Skip     = @()
-    Results  = [ordered]@{}
-    Notes    = @{}
+    LogRoot    = Join-Path $temp 'logs'
+    Started    = Get-Date
+    Today      = 'test'
+    Month      = 'test'
+    Settings   = Read-Settings (Join-Path $root 'settings.psd1')
+    Only       = @()
+    Skip       = @()
+    Unattended = $true
+    Results    = [ordered]@{}
+    Notes      = @{}
+    Minutes    = @{}
 }
 $Settings = $Run.Settings
+$LogRoot  = $Run.LogRoot
 $Run.Settings.StepTimeouts = @{ 'Hang' = 0.1 }
 
 Write-Host "`nSyntax of every .ps1 file"
@@ -37,7 +43,9 @@ foreach ($f in Get-ChildItem $root -Recurse -Filter *.ps1) {
 }
 
 Write-Host "`nSettings and step files"
-Assert ($Settings.Count -eq (Get-DefaultSettings).Count) 'settings.psd1 has no unknown settings'
+$defaults = Get-DefaultSettings
+$unknown = @((Import-PowerShellDataFile (Join-Path $root 'settings.psd1')).Keys | Where-Object { -not $defaults.ContainsKey($_) })
+Assert (-not $unknown.Count) "settings.psd1 has no unknown settings $(if ($unknown) { "(unknown: $($unknown -join ', '))" })"
 $steps = @(Get-StepDefinitions (Join-Path $root 'steps'))
 Assert ($steps.Count -ge 15) "step files load ($($steps.Count) steps)"
 $names = @($steps | ForEach-Object Name)
@@ -115,6 +123,71 @@ Assert ($Run.Results['Fake present'] -eq 'OK' -and $Run.Notes['Fake present'] -e
 [void](Update-StepSuggestions $folder $steps @())
 Assert (-not (Test-Path $folder)) 'the folder is removed when nothing is left to suggest'
 $KnownToolsPath = $realCatalog
+
+Write-Host "`nVersion ranges (npm's Node.js requirement)"
+$cases = @(
+    @('v20.18.0', '^20.17.0 || >=22.9.0', $true),  @('v21.0.0', '^20.17.0 || >=22.9.0', $false),
+    @('v22.9.0',  '^20.17.0 || >=22.9.0', $true),  @('v18.20.0', '^20.17.0 || >=22.9.0', $false),
+    @('v18.5.0',  '>=18 <21', $true),              @('v21.1.0', '>=18 <21', $false),
+    @('v16.3.0',  '~16.2.0', $false),              @('v16.2.9', '~16.2.0', $true),
+    @('v14.0.0',  '14.x || 16.x', $true),          @('v15.0.0', '14.x || 16.x', $false),
+    @('v12.0.0',  '10 - 12', $true),               @('v12.22.0', '>= 12.22', $true),
+    @('v20.0.0',  '*', $true),                     @('v20.0.0', 'banana', $null)
+)
+$wrong = @($cases | Where-Object { (Test-VersionInRange $_[0] $_[1]) -ne $_[2] } | ForEach-Object { "$($_[0]) in '$($_[1])'" })
+Assert (-not $wrong.Count) "version range checks ($($cases.Count) cases) $(if ($wrong) { "(wrong: $($wrong -join '; '))" })"
+
+Write-Host "`nChecks before the run"
+$fine = @{ Internet = $null; FreeGB = 100; HasBattery = $false; OnBattery = $false; BatteryPercent = 100; Metered = $false; RestartPending = $false; UpdateServiceOff = $false; InstallerRunning = $false }
+$pf = { param($change, $settingChange = @{}) $st = $fine.Clone(); $change.Keys | ForEach-Object { $st[$_] = $change[$_] }; $se = (Get-DefaultSettings); $settingChange.Keys | ForEach-Object { $se[$_] = $settingChange[$_] }; Test-Preflight $se $st }
+$r0 = & $pf @{}
+Assert (-not $r0.Problems.Count -and -not $r0.Warnings.Count) 'a PC in good shape passes with no warnings'
+Assert ((& $pf @{ Internet = 'timed out' }).Problems -like '*No internet*') 'no internet cancels the run'
+Assert ((& $pf @{ FreeGB = 2 }).Problems -like '*GB free*') 'too little free space cancels the run'
+Assert ((& $pf @{ HasBattery = $true; OnBattery = $true; BatteryPercent = 20 }).Problems -like '*Battery at 20%*') 'a low battery cancels the run'
+$r = & $pf @{ HasBattery = $true; OnBattery = $true; BatteryPercent = 90 }
+Assert (-not $r.Problems.Count -and $r.Warnings -like '*on battery*') 'a full battery only warns'
+Assert ((& $pf @{ HasBattery = $true; OnBattery = $true; BatteryPercent = 90 } @{ RequireACPower = $true }).Problems -like '*battery*') 'RequireACPower cancels on battery'
+Assert ((& $pf @{ Metered = $true }).Problems -like '*metered*') 'a metered connection cancels the run'
+Assert ((& $pf @{ Metered = $true } @{ AllowMeteredConnection = $true }).Warnings -like '*metered*') 'AllowMeteredConnection turns that into a warning'
+Assert ((& $pf @{ RestartPending = $true }).Warnings -like '*restart*') 'a pending restart warns'
+Assert ((& $pf @{ RestartPending = $true } @{ CancelIfRestartPending = $true }).Problems -like '*restart*') 'CancelIfRestartPending cancels instead'
+Assert ((& $pf @{ UpdateServiceOff = $true; InstallerRunning = $true }).Warnings.Count -eq 2) 'disabled Windows Update and a running installer warn'
+
+Write-Host "`nNotifications and unattended runs"
+$xml = [xml](New-ToastXml 'T & co' 'Body <b>' 'C:\some folder\report.html')
+Assert ($xml.toast.launch -eq 'file:///C:/some%20folder/report.html' -and $xml.toast.actions.action.arguments -eq $xml.toast.launch) 'clicking the notification opens the report'
+Assert ($xml.toast.visual.binding.text[0] -eq 'T & co') 'notification text is escaped'
+Assert ($null -eq ([xml](New-ToastXml 'a' 'b' $null)).toast.launch) 'a notification without a report has no click action'
+$job = Start-Job { $Run = @{ Unattended = $true }; . (Join-Path $using:root 'lib\Session.ps1'); Wait-ForUser 'x'; 'done' }
+Assert ((Wait-Job $job -Timeout 20) -and (Receive-Job $job) -eq 'done') '-Unattended never waits for Enter'
+Remove-Job $job -Force
+
+Write-Host "`nSteps that run every few days"
+Assert ($null -eq (Get-StepLastDone 'test-key')) 'a step that never ran has no date'
+Save-StepDone 'test-key'
+Assert (((Get-Date) - (Get-StepLastDone 'test-key')).TotalMinutes -lt 1) 'the date a step finished is kept'
+
+Write-Host "`nReports and history"
+$hist = Get-HistoryPath
+@(foreach ($d in 1..3) { foreach ($s in 'Ok', 'Exit') { [pscustomobject]@{ Run = "2026-01-0$d 10:00"; Step = $s; Status = 'OK'; Minutes = 1; Note = '' } } }) |
+    Export-Csv -LiteralPath $hist -NoTypeInformation -Encoding UTF8
+$Run.Settings.LogRetentionMonths = 1200
+$Run.Minutes['Ok'] = 5; $Run.Minutes['Exit'] = 1.5
+Add-RunHistory
+$rows = @(Get-RunHistory)
+Assert ($rows.Count -eq 6 + $Run.Results.Count) "history.csv gets one row per step ($($rows.Count) rows)"
+$usual = Get-UsualMinutes $rows
+$slow = @(Get-SlowSteps $usual)
+Assert ($usual['Ok'] -eq 1 -and $slow.Count -eq 1 -and $slow[0].Step -eq 'Ok') 'a step taking much longer than usual is flagged slow'
+$report = Write-RunReport @{ Warnings = @('Running on battery & stuff'); Suggestions = @(@{ Name = 'Fake <tool>'; Note = 'n' }); Restart = $true; Slow = $slow; Usual = $usual }
+$html = Get-Content -LiteralPath $report -Raw
+Assert ($html -match 'Restart required' -and $html -match 'battery &amp; stuff' -and $html -match 'Fake &lt;tool&gt;' -and $html -match '\(slow\)') 'the HTML report shows results, warnings, restart, slow steps and suggestions'
+$page = Get-Content -LiteralPath (Write-HistoryPage) -Raw
+Assert ($page -match '2026-01-01 10:00' -and $page -match 'cell-fail') 'History.html lists past runs with coloured results'
+$Run.Settings.LogRetentionMonths = 1
+Add-RunHistory
+Assert (-not (Get-RunHistory | Where-Object { $_.Run -like '2026-01-0*' })) 'history older than LogRetentionMonths is dropped'
 
 Remove-Item -Recurse -Force $temp -ErrorAction SilentlyContinue
 Write-Host ""
