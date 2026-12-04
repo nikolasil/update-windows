@@ -222,12 +222,22 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
     $bar =New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Bottom'; FlowDirection = 'RightToLeft'; Height = 44; Padding = '8,6,8,6' }
     $cancel = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Width = 90; DialogResult = 'Cancel' }
     $save = New-Object Windows.Forms.Button -Property @{ Text = 'Save'; Width = 90 }
-    $note = New-Object Windows.Forms.Label -Property @{ Text = 'Saved to settings.local.psd1 (this PC only). "default" goes back to settings.psd1.'; AutoSize = $true; Padding = '0,7,12,0'; ForeColor = [Drawing.Color]::DimGray }
-    $bar.Controls.AddRange(@($cancel, $save, $note))
+    $note = New-Object Windows.Forms.Label -Property @{ Text = 'Saved to settings.local.psd1 (this PC only).'; AutoSize = $true; Padding = '0,7,12,0'; ForeColor = [Drawing.Color]::DimGray }
+    # Every setting back to settings.psd1's value, in the window only: Save keeps it, Cancel doesn't.
+    $defaults = New-Object Windows.Forms.Button -Property @{ Text = 'Restore all defaults'; Width = 150 }
+    $all = $editors; $baseValues = $Base
+    $restoreDefaults = {
+        foreach ($n in @($all.Keys)) { & $all[$n].Set $baseValues[$n] }
+        $note.Text = 'All back to the defaults: Save keeps that, Cancel doesn''t.'
+        $note.ForeColor = [Drawing.Color]::FromArgb(154, 103, 0)
+    }.GetNewClosure()
+    $defaults.add_Click($restoreDefaults)
+    $bar.Controls.AddRange(@($cancel, $save, $note, $defaults))
     $form.Controls.Add($tabs); $form.Controls.Add($bar)
     $form.AcceptButton = $save; $form.CancelButton = $cancel
 
-    @{ Form = $form; Editors = $editors; SaveButton = $save; CleanupButton = $cleanup; CleanupTotal = $cleanupTotal }
+    @{ Form = $form; Editors = $editors; SaveButton = $save; CleanupButton = $cleanup; CleanupTotal = $cleanupTotal
+       DefaultsButton = $defaults; RestoreDefaults = $restoreDefaults; Note = $note }
 }
 
 # The settings whose values in the window ($Values) differ from $Saved.

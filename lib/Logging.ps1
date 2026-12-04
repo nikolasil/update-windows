@@ -26,6 +26,43 @@ function Remove-OldLogs([int]$KeepMonths) {
     }
 }
 
+# ----- Clearing all runs (the menu's "Clear all runs and history") -----
+
+# Kept: the driver backups, what the checks compare with next time (state\: security, startup apps,
+# folder sizes) and the suggestions already shown.
+$KeptLogItems = @('Driver backups', 'state', 'suggestions-seen.txt')
+
+# What clearing removes: everything else in the logs folder (reports, History.html, history.csv,
+# trends.csv, disk-space.csv, step logs, full-run transcripts, app lists).
+function Get-RunDataItems([string]$LogRoot) {
+    if (-not (Test-Path -LiteralPath $LogRoot)) { return @() }
+    @(Get-ChildItem -LiteralPath $LogRoot -Force | Where-Object { $KeptLogItems -notcontains $_.Name })
+}
+
+# Bytes in those items.
+function Get-RunDataSize($Items) {
+    $sum = 0
+    foreach ($i in @($Items)) {
+        if ($i.PSIsContainer) { $sum += (Get-ChildItem -LiteralPath $i.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum }
+        else { $sum += $i.Length }
+    }
+    [double]$sum
+}
+
+# Moves the items to the Recycle Bin, so they can be restored from there. Returns how many it
+# couldn't move (a file in use).
+function Clear-RunData($Items) {
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    $failed = 0
+    foreach ($i in @($Items)) {
+        try {
+            if ($i.PSIsContainer) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($i.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+            else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($i.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin') }
+        } catch { $failed++ }
+    }
+    $failed
+}
+
 function Start-RunTranscript {
     $dir = Join-Path (Join-Path $Run.LogRoot 'Full run') $Run.Month
     New-Item -ItemType Directory -Force -Path $dir | Out-Null

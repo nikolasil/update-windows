@@ -186,3 +186,15 @@ Describe 'Console QuickEdit' {
         $script:savedConsoleMode | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Clearing all runs' {
+    It 'clears everything but the driver backups, the state and the suggestions seen' {
+        $logs = Join-Path $TestTemp 'clear-test'
+        foreach ($f in 'history.csv', 'History.html', 'trends.csv', 'suggestions-seen.txt') { Set-Content -LiteralPath (Join-Path (New-Item -ItemType Directory -Force -Path $logs) $f) -Value 'abc' }
+        foreach ($d in 'Report', 'winget apps', 'Full run', 'Driver backups', 'state') { Set-Content -LiteralPath (Join-Path (New-Item -ItemType Directory -Force -Path (Join-Path $logs $d)) 'f.txt') -Value 'abcdef' }
+        $items = @(Get-RunDataItems $logs)
+        @($items.Name | Sort-Object) | Should -Be @(@('Full run', 'History.html', 'history.csv', 'Report', 'trends.csv', 'winget apps') | Sort-Object)
+        Get-RunDataSize $items | Should -BeGreaterThan 20
+        Get-RunDataItems (Join-Path $TestTemp 'nothing-here') | Should -BeNullOrEmpty
+    }
+}

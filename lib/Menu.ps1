@@ -19,6 +19,10 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = "The last run's results, what changed, warnings, and how long each step took." }
         @{ Key = 'history'; Tab = 'Reports'; Label = 'Open the history'; Action = 'History'
            Help = 'Every run in one table, with charts of free space, crashes, startup time and drive health.' }
+        @{ Key = 'restore'; Tab = 'Reports'; Label = 'Show the restore points'; Action = 'RestorePoints'
+           Help = 'The points System Restore can take Windows back to, and the space they use. The Restore point step makes one before a run (at most one a day).' }
+        @{ Key = 'clear'; Tab = 'Reports'; Label = 'Clear all runs and history'; Action = 'ClearHistory'
+           Help = "Moves every run's report and logs, the history and its charts to the Recycle Bin (asks first). The driver backups are kept." }
         @{ Key = 'list'; Tab = 'Reports'; Label = 'Show the steps'; Args = @('-List'); Wait = $true
            Help = "Every step, whether it would run, and its time limit; and tools found that aren't updated yet." }
         @{ Key = 'settings'; Tab = 'Setup'; Label = 'Settings'; Args = @('-Settings')
@@ -70,8 +74,9 @@ function Start-UpdateScript([string]$Script, [string[]]$Arguments, [bool]$Wait) 
 }
 
 # Does what a menu entry says. $Steps: the steps ticked for "Update only the ticked steps".
-# Returns a message to show, or $null.
-function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps) {
+# $AskYesNo: asks a yes/no question (the window shows a message box), true for yes; without it,
+# nothing that asks first is done. Returns a message to show, or $null.
+function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scriptblock]$AskYesNo = { $false }) {
     $script = Join-Path $Root 'update.ps1'
     if ($Item.ContainsKey('Args')) { Start-UpdateScript $script $Item.Args ([bool]$Item.Wait); return $null }
     switch ($Item.Action) {
@@ -87,6 +92,18 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps) {
         'History' {
             $page = Join-Path $Run.LogRoot 'History.html'
             if (Test-Path -LiteralPath $page) { Start-Process $page } else { return 'No runs recorded yet.' }
+        }
+        'RestorePoints' { Show-RestorePoints }
+        'ClearHistory' {
+            if (Test-RunInProgress) { return 'A run is going on. Clear the runs once it has finished.' }
+            $items = @(Get-RunDataItems $Run.LogRoot)
+            if (-not $items.Count) { return 'There are no runs to clear.' }
+            $question = "Move every run's report and logs, the history and its charts ($(Format-Size (Get-RunDataSize $items))) to the Recycle Bin?`n`n" +
+                        'The driver backups are kept, and so is what the checks compare with next time (the state folder).'
+            if (-not (& $AskYesNo $question)) { return $null }
+            $failed = Clear-RunData $items
+            if ($failed) { return "Moved to the Recycle Bin, except $failed item(s) in use." }
+            return 'All runs and the history are in the Recycle Bin; restore them from there if you need them.'
         }
         'Desktop' { Set-Shortcut 'Desktop' $Root }
         'NoDesktop' { Set-Shortcut 'Desktop' $Root -Remove }
@@ -192,6 +209,70 @@ function Update-MenuForm($Ui) {
     Update-MenuCleanup $Ui ($tray.Color -eq 'blue')
 }
 
+# ----- Restore points -----
+
+# System Restore's restore points, newest first: Created, Description, Type. Needs admin rights (the
+# menu has them).
+function Get-RestorePoints {
+    $types = @{ 0 = 'App installed'; 1 = 'App removed'; 10 = 'Driver installed'; 12 = 'Settings changed'; 13 = 'Cancelled' }
+    @(Get-ComputerRestorePoint -ErrorAction Stop | ForEach-Object {
+        [pscustomobject]@{
+            Created     = [Management.ManagementDateTimeConverter]::ToDateTime($_.CreationTime)
+            Description = $_.Description
+            Type        = $(if ($types.ContainsKey([int]$_.RestorePointType)) { $types[[int]$_.RestorePointType] } else { 'Other' })
+        }
+    } | Sort-Object Created -Descending)
+}
+
+# How much space restore points use on the Windows drive and may use: "1.2 GB of at most 5 GB", or
+# $null when Windows doesn't say. (From vssadmin; its "(1%)" parts are left out.)
+function Get-RestorePointSpace([string[]]$VssadminOutput = @(vssadmin list shadowstorage "/for=$env:SystemDrive" 2>$null)) {
+    $used = $null; $max = $null
+    foreach ($line in $VssadminOutput) {
+        if ($line -match 'Used Shadow Copy Storage space:\s*(.+?)\s*(\(.*\))?\s*$') { $used = $Matches[1] }
+        elseif ($line -match 'Maximum Shadow Copy Storage space:\s*(.+?)\s*(\(.*\))?\s*$') { $max = $Matches[1] }
+    }
+    if (-not $used) { return $null }
+    "$used$(if ($max) { " of at most $max" })"
+}
+
+# The restore points window: @{ Form; List; Summary; OpenButton }.
+function New-RestorePointsForm($Points, [string]$Space) {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $points = @($Points)
+    $form = New-Object Windows.Forms.Form -Property @{
+        Text = 'Update Windows - restore points'; Width = 680; Height = 420; StartPosition = 'CenterParent'
+        Font = New-Object Drawing.Font('Segoe UI', 9); MinimumSize = New-Object Drawing.Size(500, 300)
+    }
+    $summary = New-Object Windows.Forms.Label -Property @{ Dock = 'Top'; AutoSize = $false; Height = 52; Padding = '12,10,12,4' }
+    $summary.Text = $(if ($points.Count) { "$($points.Count) restore point(s); the newest is from $($points[0].Created.ToString('dddd d MMMM yyyy, HH:mm'))." }
+                      else { 'No restore points. (System Restore may be off for the Windows drive; the Restore point step turns it on.)' }) +
+                    $(if ($Space) { "`nThey use $Space on $env:SystemDrive (RestorePointMaxGB in the settings)." })
+    $list = New-Object Windows.Forms.ListView -Property @{ Dock = 'Fill'; View = 'Details'; FullRowSelect = $true; GridLines = $true; HeaderStyle = 'Nonclickable' }
+    [void]$list.Columns.Add('Created', 170); [void]$list.Columns.Add('What', 130); [void]$list.Columns.Add('Description', 340)
+    foreach ($p in $points) {
+        $row = New-Object Windows.Forms.ListViewItem($p.Created.ToString('yyyy-MM-dd HH:mm'))
+        [void]$row.SubItems.Add("$($p.Type)"); [void]$row.SubItems.Add("$($p.Description)")
+        [void]$list.Items.Add($row)
+    }
+    $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Bottom'; FlowDirection = 'RightToLeft'; Height = 44; Padding = '8,6,8,6' }
+    $close = New-Object Windows.Forms.Button -Property @{ Text = 'Close'; Width = 90; DialogResult = 'Cancel' }
+    $open = New-Object Windows.Forms.Button -Property @{ Text = 'Open System Restore'; Width = 160 }
+    $note = New-Object Windows.Forms.Label -Property @{ Text = 'System Restore takes Windows back to one of these.'; AutoSize = $true; Padding = '0,7,12,0'; ForeColor = [Drawing.Color]::DimGray }
+    $bar.Controls.AddRange(@($close, $open, $note))
+    $form.Controls.Add($list); $form.Controls.Add($summary); $form.Controls.Add($bar)
+    $form.CancelButton = $close
+    @{ Form = $form; List = $list; Summary = $summary; OpenButton = $open }
+}
+
+function Show-RestorePoints {
+    try { $points = Get-RestorePoints }
+    catch { [void][Windows.Forms.MessageBox]::Show("Couldn't read the restore points: $_", 'Update Windows', 'OK', 'Warning'); return }
+    $ui = New-RestorePointsForm $points (Get-RestorePointSpace)
+    $ui.OpenButton.add_Click({ Start-Process rstrui.exe })
+    try { [void]$ui.Form.ShowDialog() } finally { $ui.Form.Dispose() }
+}
+
 # Hides (or shows again) this PowerShell's console window: an empty window behind the menu.
 function Set-ConsoleVisible([bool]$Visible) {
     try {
@@ -218,7 +299,8 @@ function Show-Menu([string]$Root) {
             param($button)
             $scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
             $item = Get-MenuItems $scheduled (Test-Shortcut 'Desktop') (Test-Shortcut 'Tray') | Where-Object { $_.Key -eq $button.Tag }
-            try { $message = Invoke-MenuItem $item $Root ([string[]]@($steps.CheckedItems | ForEach-Object { "$_" })) }
+            $ask = { param($Question) [Windows.Forms.MessageBox]::Show($form, $Question, 'Update Windows', 'YesNo', 'Warning') -eq 'Yes' }
+            try { $message = Invoke-MenuItem $item $Root ([string[]]@($steps.CheckedItems | ForEach-Object { "$_" })) $ask }
             catch { $message = "That didn't work: $_" }
             if ($message) { [void][Windows.Forms.MessageBox]::Show($form, $message, 'Update Windows', 'OK', 'Information') }
             Update-MenuForm $ui

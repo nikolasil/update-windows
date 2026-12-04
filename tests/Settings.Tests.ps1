@@ -177,6 +177,15 @@ Describe 'Settings window' {
         $v['Old step'] | Should -Be 30
         $v['winget apps'] | Should -Be 90
     }
+    It '"Restore all defaults" puts every setting back to settings.psd1, in the window only' {
+        & $ui.Editors.MinFreeSpaceGB.Set 99
+        & $ui.Editors.DisabledSteps.Set @('winget apps')
+        & $ui.RestoreDefaults
+        $r = Get-SettingsFormValues $ui.Editors
+        @($r.Values.Keys | Where-Object { (ConvertTo-SettingText $r.Values[$_]) -ne (ConvertTo-SettingText $base[$_]) }) | Should -BeNullOrEmpty
+        $ui.Note.Text | Should -BeLike 'All back to the defaults*'
+        $ui.DefaultsButton.Text | Should -Be 'Restore all defaults'
+    }
     It 'has a "Clean up now" button at the end of the Cleanup tab' {
         $ui.CleanupButton.Text | Should -Be 'Clean up now'
         $page = $ui.CleanupButton; while ($page -isnot [Windows.Forms.TabPage]) { $page = $page.Parent }
@@ -302,6 +311,27 @@ Describe 'Menu' {
             [void](Invoke-MenuItem (Get-TestMenuItem 'cleanup') $RepoRoot @())
             Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ' ') -like "*update.ps1' -Only 'Disk cleanup'" }
         }
+        It '"Clear all runs and history" asks first, then moves the runs to the Recycle Bin' {
+            Mock Test-RunInProgress { $false }
+            Mock Clear-RunData { 0 }
+            $logs = Join-Path $TestTemp 'clear-logs'
+            foreach ($f in 'history.csv', 'Report\2026-12\r.html', 'Driver backups\x\d.inf', 'state\security.json') { New-Item -ItemType File -Force -Path (Join-Path $logs $f) | Out-Null }
+            $Run = @{ LogRoot = $logs }
+            Invoke-MenuItem (Get-TestMenuItem 'clear') $RepoRoot @() { $false } | Should -BeNullOrEmpty
+            Should -Invoke Clear-RunData -Times 0 -Exactly
+            Invoke-MenuItem (Get-TestMenuItem 'clear') $RepoRoot @() { $true } | Should -BeLike 'All runs and the history are in the Recycle Bin*'
+            Should -Invoke Clear-RunData -Times 1 -Exactly -ParameterFilter { @($Items | ForEach-Object Name | Sort-Object) -join ',' -eq 'history.csv,Report' }
+            Mock Test-RunInProgress { $true }
+            Invoke-MenuItem (Get-TestMenuItem 'clear') $RepoRoot @() { $true } | Should -BeLike 'A run is going on*'
+            $Run = @{ LogRoot = Join-Path $TestTemp 'no-such-logs' }
+            Mock Test-RunInProgress { $false }
+            Invoke-MenuItem (Get-TestMenuItem 'clear') $RepoRoot @() { $true } | Should -Be 'There are no runs to clear.'
+        }
+        It '"Show the restore points" opens their window' {
+            Mock Show-RestorePoints { }
+            [void](Invoke-MenuItem (Get-TestMenuItem 'restore') $RepoRoot @())
+            Should -Invoke Show-RestorePoints -Times 1 -Exactly
+        }
         It 'runs update.ps1 with the entry''s options, in a window of its own' {
             Invoke-MenuItem (Get-TestMenuItem 'check') $RepoRoot '' | Should -BeNullOrEmpty
             Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'powershell.exe' -and ($ArgumentList -join ' ') -like "*update.ps1' -Check" }
@@ -341,6 +371,31 @@ Describe 'Menu' {
             Should -Invoke Set-Shortcut -Times 1 -Exactly -ParameterFilter { $Which -eq 'Tray' -and -not $Remove }
             Should -Invoke Start-Process -Times 0 -Exactly
         }
+    }
+    It 'lists the restore points, newest first' {
+        Mock Get-ComputerRestorePoint {
+            [pscustomobject]@{ CreationTime = '20261201030000.000000-000'; Description = 'Before updates'; RestorePointType = 12 }
+            [pscustomobject]@{ CreationTime = '20261203030000.000000-000'; Description = 'Installed X'; RestorePointType = 0 }
+        }
+        $p = @(Get-RestorePoints)
+        $p.Count | Should -Be 2
+        $p[0].Description | Should -Be 'Installed X'
+        $p[0].Type | Should -Be 'App installed'
+        $p[1].Type | Should -Be 'Settings changed'
+        $ui = New-RestorePointsForm $p '1.2 GB of at most 5 GB'
+        $ui.List.Items.Count | Should -Be 2
+        $ui.List.Items[0].SubItems[2].Text | Should -Be 'Installed X'
+        $ui.Summary.Text | Should -BeLike "2 restore point(s)*`nThey use 1.2 GB of at most 5 GB on*"
+        $ui.Form.Dispose()
+        $none = New-RestorePointsForm @() $null
+        $none.Summary.Text | Should -BeLike 'No restore points*'
+        $none.Form.Dispose()
+    }
+    It 'reads the space restore points use from vssadmin' {
+        $out = @('Shadow Copy Storage association', '   Used Shadow Copy Storage space: 1.23 GB (0%)',
+                 '   Allocated Shadow Copy Storage space: 1.5 GB (0%)', '   Maximum Shadow Copy Storage space: 5 GB (1%)')
+        Get-RestorePointSpace $out | Should -Be '1.23 GB of at most 5 GB'
+        Get-RestorePointSpace @('Error: You do not have the correct permissions') | Should -BeNullOrEmpty
     }
     It 'finds the newest report' {
         $logs = Join-Path $TestTemp 'menu-logs2'

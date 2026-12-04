@@ -18,9 +18,12 @@ shows a summary and a Windows notification (click it to open the run's report), 
 `update-logs\`.
 
 Or double-click **`menu.cmd`** for a window with everything, on three tabs like the settings
-window: **Update** (everything, check what would update, only the steps you tick), **Reports** (the last
-report, the history, the steps) and **Setup** (settings, the scheduled runs, the desktop shortcut,
-the tray icon). Its top line says how the last run went (green, yellow or red) and whether runs
+window: **Update** (everything, check what would update, clean up now with the space the cleanup
+items take up, only the steps you tick), **Reports** (the last report, the history, the restore
+points with the space they use, clearing all runs and the history, the steps) and **Setup**
+(settings, the scheduled runs, the desktop shortcut, the tray icon). Clearing asks first and moves
+everything to the Recycle Bin, except the driver backups and the `state` folder the checks compare
+with. Its top line says how the last run went (green, yellow or red) and whether runs
 are scheduled, and stays current. Runs open in a window of their own; the menu stays open. In the
 settings window too, steps are picked from a list: tick the ones to never run (Disabled steps), and
 choose a step from a drop-down to give it its own time limit (Step timeouts).
@@ -57,7 +60,8 @@ on, to undo it.
 Double-click `settings.cmd`: a window with every setting on tabs (Schedule, Restarting, Checks
 before the run, ...), each with its explanation. **Save** writes the settings you changed to
 `settings.local.psd1` (this PC only, not committed); `settings.psd1` keeps the defaults, and
-"default" next to a setting goes back to its value there. When the schedule changed, it offers to
+"default" next to a setting goes back to its value there; **Restore all defaults** does that for
+every setting (Save keeps it, Cancel doesn't). When the schedule changed, it offers to
 apply it (Windows asks for admin rights). On the Cleanup tab, **Clean up now** runs the Disk
 cleanup step right away with those settings, in a window of its own (it offers to save your
 changes first).
