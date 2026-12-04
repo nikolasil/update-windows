@@ -17,6 +17,8 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = "Runs the Disk cleanup step only (what it removes is on the Cleanup tab of the settings). $CleanupTotal" }
         @{ Key = 'unused'; Tab = 'Update'; Label = 'Show the unused apps'; Action = 'UnusedApps'
            Help = "Apps you haven't opened in a while and the space they take (as of the last run). Tick some to uninstall them, or to leave them out of the list." }
+        @{ Key = 'olddrivers'; Tab = 'Update'; Label = 'Remove old driver versions'; Action = 'OldDrivers'
+           Help = "Old versions of drivers Windows keeps after installing newer ones (graphics drivers leave a gigabyte or more each time). Tick the ones to remove." }
         @{ Key = 'only'; Tab = 'Update'; Label = 'Update only the ticked steps'; Action = 'Only'
            Help = 'Tick the steps to run below, then click. Point at a step for when it last ran and how it went.' }
         @{ Key = 'skip'; Tab = 'Update'; Label = 'Update all but the ticked steps'; Action = 'Skip'
@@ -29,6 +31,8 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = "What a run updated (winget, npm, pip, VS Code, Chocolatey, PowerShell modules). Pick one to put back the version from before, and keep it there if you like." }
         @{ Key = 'compare'; Tab = 'Reports'; Label = 'Compare two runs'; Action = 'Compare'
            Help = 'Pick two runs to see side by side how each step went, the measurements, and the apps and packages that differ.' }
+        @{ Key = 'logs'; Tab = 'Reports'; Label = "Open a step's log"; Action = 'Logs'
+           Help = "Every step's log, day by day, with a box to show only the lines with a word in them." }
         @{ Key = 'restore'; Tab = 'Reports'; Label = 'Show the restore points'; Action = 'RestorePoints'
            Help = 'The points System Restore can take Windows back to, and the space they use. The Restore point step makes one before a run (at most one a day).' }
         @{ Key = 'clear'; Tab = 'Reports'; Label = 'Clear all runs and history'; Action = 'ClearHistory'
@@ -37,6 +41,10 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = "Every step, whether it would run, and its time limit; and tools found that aren't updated yet." }
         @{ Key = 'settings'; Tab = 'Setup'; Label = 'Settings'; Args = @('-Settings')
            Help = 'Change the settings in a window: schedule, restarting, checks, what gets updated, alerts.' }
+        @{ Key = 'startup'; Tab = 'Setup'; Label = 'Choose what starts with Windows'; Action = 'Startup'
+           Help = 'Everything that starts with Windows, each with a switch (like Task Manager > Startup apps).' }
+        @{ Key = 'reinstall'; Tab = 'Setup'; Label = "Install apps from a run's lists"; Action = 'Reinstall'
+           Help = "Installs what was installed at a run (winget, Chocolatey, npm, pip, VS Code, PowerShell modules): for a new PC, or to get back what went missing." }
         if ($Scheduled) { @{ Key = 'schedule'; Tab = 'Setup'; Label = 'Turn the scheduled runs off'; Args = @('-Unschedule')
            Help = 'Stop updating by itself (the settings keep the schedule for later).' } }
         else { @{ Key = 'schedule'; Tab = 'Setup'; Label = 'Turn the scheduled runs on'; Args = @('-Schedule')
@@ -120,6 +128,10 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
         'UnusedApps' { return Show-UnusedApps $Root }
         'Undo' { return Show-UndoWindow $Root }
         'Compare' { return Show-CompareRuns }
+        'OldDrivers' { return Show-OldDrivers }
+        'Logs' { return Show-LogWindow }
+        'Startup' { return Show-StartupApps }
+        'Reinstall' { return Show-ReinstallWindow }
         'ClearHistory' {
             if (Test-RunInProgress) { return 'A run is going on. Clear the runs once it has finished.' }
             $items = @(Get-RunDataItems $Run.LogRoot)

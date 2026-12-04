@@ -2,7 +2,8 @@
 # - TrackFolderGrowth: measures the folders on every local drive (two levels deep) and lists those
 #   that grew by FolderGrowthMinGB or more since the last run. A drop in free space then says
 #   where the space went. The sizes are kept in update-logs\state\folder-sizes.json.
-# - When C: has less than LargeFolderReportBelowGB free (0 = never), lists its biggest folders.
+# - When C: has less than LargeFolderReportBelowGB free (0 = never), lists its biggest folders, and
+#   the big games on it that would fit on another drive, with how to move them.
 @{
     Name    = 'Disk space report'
     Timeout = 30
@@ -44,6 +45,12 @@
                 Write-Warning "Only $freeGB GB free on $drive."
                 $top = @(Show-BiggestFolders "$drive\" -Sizes $sizes)
                 $notes += "$drive $freeGB GB free; biggest: $(($top | Select-Object -First 3 | ForEach-Object { "$(Split-Path $_.Key -Leaf) $(Format-Size $_.Value)" }) -join ', ')"
+                $games = @(Select-GamesToMove @(Get-InstalledProgramFolders) @($drives | ForEach-Object { [pscustomobject]@{ Drive = $_.DeviceID; FreeBytes = [double]$_.FreeSpace } }))
+                if ($games.Count) {
+                    Write-Host "Games on $drive that would fit on another drive:"
+                    foreach ($g in $games) { Write-Host ("  {0,-40} {1,9} -> {2}  ({3})" -f $g.Name, (Format-Size $g.Bytes), $g.To, $g.How) }
+                    $notes += "$($games.Count) game(s) could move, $(Format-Size ($games | Measure-Object Bytes -Sum).Sum)"
+                }
             }
             if ($Settings.TrackFolderGrowth -and $old.ContainsKey($drive)) {
                 $g = @(Compare-FolderSizes $old[$drive] $map ([double]$Settings.FolderGrowthMinGB * 1GB))

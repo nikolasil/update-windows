@@ -16,8 +16,13 @@ Chrome, Edge and Firefox are current (starting Chrome's and Edge's own updaters 
 `UpdateBrowsers`), which folders grew, which apps you haven't opened in `UnusedAppDays` (90) days
 and how much space they take (runtimes, shell extensions and anti-cheat services left out, and
 whatever `UnusedAppsIgnore` names), what in Downloads could go (installers of apps that are
-installed now, and files of 100 MB or more untouched for `DownloadsOldDays` (90) days), and
-(monthly) repairs Windows' own system files. Store apps are updated through winget's `msstore`
+installed now, and files of 100 MB or more untouched for `DownloadsOldDays` (90) days), old
+versions of drivers left in Windows' driver store (removed too with `RemoveOldDrivers`), big files
+stored more than once (every `DuplicateFilesEveryDays` (7) days), whether your files are backed up
+(OneDrive folder backup, File History, or a system image newer than `BackupMaxAgeDays` (30) days),
+the optional updates and drivers Windows Update has waiting (`ListOptionalUpdates`), the big games
+on C: that would fit on another drive when C: runs low, and (monthly) repairs Windows' own system
+files. Every `DefenderScanEveryDays` (7) days it runs a Defender quick scan. Store apps are updated through winget's `msstore`
 source as well as by the Store's own background scan, which can take hours to get to them.
 
 `KeepPackages` keeps packages on the version they have, whatever installed them: winget IDs, npm,
@@ -32,18 +37,24 @@ shows a summary and a Windows notification (click it to open the run's report), 
 
 Or double-click **`menu.cmd`** for a window with everything, on three tabs like the settings
 window: **Update** (everything, check what would update, stop the run going on, clean up now with
-the space the cleanup items take up, the unused apps, only the steps you tick, or all but those),
-**Reports** (the last report, the history, going back to an older version, comparing two runs,
-the restore points with the space they use and a button to make one now, clearing all runs and the
-history, the steps) and **Setup** (settings, the scheduled runs, the desktop shortcut, the tray
-icon). **Show the unused apps** lists what the last run found: tick apps to uninstall them (each
+the space the cleanup items take up, the unused apps, removing old driver versions, only the
+steps you tick, or all but those), **Reports** (the last report, the history, going back to an
+older version, comparing two runs, each step's logs, the restore points with the space they use and
+a button to make one now, clearing all runs and the history, the steps) and **Setup** (settings,
+what starts with Windows, installing apps from a run's lists, the scheduled runs, the desktop
+shortcut, the tray icon). **Show the unused apps** lists what the last run found: tick apps to uninstall them (each
 one's own uninstaller opens, after you say yes to each; Steam and other launchers finish it there)
 or to leave them out of the list from now on (`UnusedAppsIgnore`). **Go back to an older version**
 lists what a run changed: pick a winget, npm, pip, VS Code, Chocolatey or PowerShell module update
 to put the version from before back (the command runs in a window of its own), and to keep it there
 (`KeepPackages`). **Compare two runs** opens a page with both runs side by side: each step's result,
 note and minutes (the ones that differ first), the measurements and free space, and the apps and
-packages installed at the end of each that differ. Clearing asks first and moves everything to the Recycle Bin,
+packages installed at the end of each that differ. **Choose what starts with Windows** switches
+startup apps on and off like Task Manager does. **Install apps from a run's lists** installs what
+was installed at a run (winget, Chocolatey, npm, pip, VS Code, PowerShell modules; the newest
+versions or the same ones), for a new PC or to get back what went missing. **Open a step's log**
+shows each step's log by day, with a box to show only the lines with a word in them. **Remove old
+driver versions** lists the old ones in the driver store, ticked, to remove. Clearing asks first and moves everything to the Recycle Bin,
 except the driver backups and the `state` folder the checks compare with. Its top line says how
 the last run went (green, yellow or red), or while a run is going on which step it's on and for
 how long; below it, whether runs are scheduled and how much space the driver backups take. It
@@ -191,8 +202,10 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
   Code, PowerShell module, Store app and installed-program lists. `winget import -i winget.json`
   reinstalls the apps.
 - `update-logs\Driver backups\<date>\`: the drivers from before Windows Update, at most
-  `DriverBackupsToKeep` (2) of them and `DriverBackupsMaxGB` (10) in all, the oldest going first. To
-  put them back: `pnputil /add-driver "update-logs\Driver backups\<date>\*.inf" /subdirs /install`.
+  `DriverBackupsToKeep` (2) of them and `DriverBackupsMaxGB` (10) in all, the oldest going first;
+  zipped as `drivers.zip` (`DriverBackupsCompress`), and without the graphics driver with
+  `DriverBackupsSkipGraphics`. To put them back, unzip `drivers.zip` there first, then:
+  `pnputil /add-driver "update-logs\Driver backups\<date>\*.inf" /subdirs /install`.
 - Windows Event Log: Application log, source `UpdateWindows` (1000 OK, 1001 warnings, 1002 a step
   failed, 1003 cancelled), for Event Viewer or any monitoring tool.
 - Push notifications (`PushNotifyUrl`): ntfy, Discord, Slack or Telegram; by default only when a
@@ -210,7 +223,7 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 | `lib\Settings.ps1` | Checks setting values, reads the help text from `settings.psd1`, writes `settings.local.psd1`. |
 | `lib\SettingsWindow.ps1` | The settings window. |
 | `lib\Menu.ps1` | The menu. |
-| `lib\MenuWindows.ps1` | The menu's windows for the unused apps, going back to an older version and comparing two runs. |
+| `lib\MenuWindows.ps1` | The menu's windows: unused apps, going back to an older version, comparing two runs, startup apps, installing from a run's lists, step logs, old driver versions. |
 | `steps\` | One file per step, run in file-name order: updates up to `799`, health checks `800`-`899`, disk cleanup `900`. |
 | `lib\Runner.ps1` | Loads step files and runs each step (own runspace, time limit, log, result). |
 | `lib\StepHelpers.ps1` | Functions you can use inside steps (`Set-StepNote`, `Test-Tool`, ...). |

@@ -1,7 +1,9 @@
 # Backs up the installed third-party drivers before Windows Update can replace them, so a bad driver
 # update can be undone. Only when the drivers changed since the last backup; keeps the newest
 # DriverBackupsToKeep backups (0 = no backups), at most DriverBackupsMaxGB of them, in update-logs\Driver backups\<date>\.
-# To put the drivers from a backup back:
+# DriverBackupsCompress keeps each one as drivers.zip (about half the size); DriverBackupsSkipGraphics
+# leaves out the graphics driver and its add-ons (the biggest part, and easy to download again).
+# To put the drivers from a backup back (first unzip drivers.zip into that folder, if it's there):
 #   pnputil /add-driver "update-logs\Driver backups\<date>\*.inf" /subdirs /install
 @{
     Name    = 'Driver backup'
@@ -9,8 +11,8 @@
     When    = { $Settings.DriverBackupsToKeep -gt 0 }
     Run     = {
         $root = Join-Path $LogRoot 'Driver backups'
-        $drivers = @(Get-WindowsDriver -Online -ErrorAction Stop |
-            ForEach-Object { "$($_.ProviderName) | $($_.ClassName) | $(Split-Path $_.OriginalFileName -Leaf) | $($_.Version)" } | Sort-Object)
+        $installed = @(Get-WindowsDriver -Online -ErrorAction Stop)
+        $drivers = @($installed | ForEach-Object { "$($_.ProviderName) | $($_.ClassName) | $(Split-Path $_.OriginalFileName -Leaf) | $($_.Version)" } | Sort-Object)
 
         $last = Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
         $lastList = if ($last) { @(Get-Content -LiteralPath (Join-Path $last.FullName 'drivers.txt') -ErrorAction SilentlyContinue) }
@@ -21,7 +23,20 @@
             $dir = Join-Path $root (Get-Date -Format 'yyyy-MM-dd_HHmmss')
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
             Write-Host "Backing up $($drivers.Count) drivers to $dir ..."
-            Export-WindowsDriver -Online -Destination $dir -ErrorAction Stop | Out-Null
+            $export = Join-Path $dir 'drivers'
+            New-Item -ItemType Directory -Force -Path $export | Out-Null
+            Export-WindowsDriver -Online -Destination $export -ErrorAction Stop | Out-Null
+            if ($Settings.DriverBackupsSkipGraphics) {
+                $skip = @(Get-GraphicsDriverFolders $installed)
+                foreach ($s in $skip) { Remove-Item -LiteralPath (Join-Path $export $s) -Recurse -Force -ErrorAction SilentlyContinue }
+                if ($skip.Count) { Write-Host "Left out the graphics driver ($($skip.Count) folder(s); DriverBackupsSkipGraphics)." }
+            }
+            if ($Settings.DriverBackupsCompress) {
+                Write-Host 'Compressing the backup...'
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                [IO.Compression.ZipFile]::CreateFromDirectory($export, (Join-Path $dir 'drivers.zip'), [IO.Compression.CompressionLevel]::Optimal, $false)
+                Remove-Item -LiteralPath $export -Recurse -Force
+            }
             # Written last, so an interrupted backup isn't taken for a complete one.
             Set-Content -LiteralPath (Join-Path $dir 'drivers.txt') -Value $drivers -Encoding UTF8
             $note = "$($drivers.Count) drivers backed up"

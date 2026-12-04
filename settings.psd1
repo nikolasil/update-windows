@@ -54,6 +54,14 @@
     DriverBackupsToKeep      = 2
     # And at most this many GB of them: the oldest go first, the newest is always kept. 0 = no limit.
     DriverBackupsMaxGB       = 10
+    # Keep each backup as one zip file, about half the size (unzip it before putting drivers back).
+    DriverBackupsCompress    = $true
+    # Leave the graphics driver and its add-ons out of the backups: often most of their size, and
+    # easy to download again from the maker.
+    DriverBackupsSkipGraphics = $false
+    # Remove the old versions of drivers that Windows keeps after installing newer ones ($false =
+    # only list them; the menu's "Remove old driver versions" removes the ones you tick).
+    RemoveOldDrivers         = $false
 
     # winget package IDs to leave on their current version, e.g. @('Microsoft.VisualStudio.2022.Community').
     # They are pinned only while the run upgrades; any pins of your own are left as they are.
@@ -118,6 +126,16 @@
     # List the installers in Downloads for apps that are installed now, and files of 100 MB or more
     # there not changed in this many days. 0 = don't check.
     DownloadsOldDays         = 90
+    # Every this many days, look for big files (100 MB or more) stored more than once on your drives.
+    # 0 = never.
+    DuplicateFilesEveryDays  = 7
+    # Warn when nothing backs up your documents: OneDrive folder backup, File History, or a system
+    # image newer than this many days. 0 = don't check.
+    BackupMaxAgeDays         = 30
+    # List the updates Windows Update has but didn't install (optional drivers and previews).
+    ListOptionalUpdates      = $true
+    # Every this many days, a Microsoft Defender quick scan. 0 = never.
+    DefenderScanEveryDays    = 7
     # Warn when the graphics driver is older than this many days, with where to get a new one.
     # 0 = don't check.
     GraphicsDriverMaxAgeDays = 365

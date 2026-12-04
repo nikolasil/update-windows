@@ -550,3 +550,72 @@ Describe 'Menu' {
         Get-LastReportPath (Join-Path $TestTemp 'nothing') | Should -BeNullOrEmpty
     }
 }
+
+Describe 'More menu windows' {
+    It 'shows what starts with Windows, ticked when on, and finds what was switched' {
+        $apps = @(
+            [pscustomobject]@{ Name = 'Steam'; Where = 'Run (you)'; Command = 'steam.exe'; Enabled = $true }
+            [pscustomobject]@{ Name = 'OneDrive'; Where = 'Run (you)'; Command = 'onedrive.exe'; Enabled = $false }
+        )
+        $ui = New-StartupAppsForm $apps
+        $ui.Summary.Text | Should -BeLike '1 of 2 start with Windows*'
+        @($ui.List.Items | ForEach-Object Checked) | Should -Be @($true, $false)
+        Get-StartupChanges $ui.List.Items | Should -BeNullOrEmpty
+        $ui.List.Items[0].Checked = $false
+        $c = @(Get-StartupChanges $ui.List.Items)
+        $c | Should -HaveCount 1
+        $c[0].App.Name | Should -Be 'Steam'
+        $c[0].Enabled | Should -BeFalse
+        $ui.Form.Dispose()
+    }
+    It "offers a run's lists to install from, all ticked, and only runs the ticked ones" {
+        $logs = Join-Path $TestTemp 'reinstall-logs'
+        $dir = Join-Path $logs 'App lists\2026-12\2026-12-04_030000\after'
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        Set-Content "$dir\npm-global.json" '{"dependencies":{"typescript":{"version":"5.3.0"}}}'
+        Set-Content "$dir\pip-3.12.txt" 'requests==2.31.0'
+        $runs = @(Get-AppListRuns $logs)
+        $ui = New-ReinstallForm $runs
+        Set-ReinstallView $ui $runs[0]
+        @($ui.Sources.Items) | Should -Be @('npm (1)', 'pip (Python 3.12) (1)')
+        Get-ReinstallScript $ui | Should -Be "# npm`r`nnpm install -g typescript`r`n# pip (Python 3.12)`r`npy -3.12 -m pip install requests"
+        $ui.Sources.SetItemChecked(0, $false)
+        Get-ReinstallScript $ui | Should -Be "# pip (Python 3.12)`r`npy -3.12 -m pip install requests"
+        $ui.SameBox.Checked = $true
+        Set-ReinstallView $ui $runs[0]
+        $ui.Preview.Text | Should -BeLike '*npm install -g typescript@5.3.0*'
+        $ui.Form.Dispose()
+    }
+    It "shows a step's log by day, filtered" {
+        $root = Join-Path $TestTemp 'viewer-logs'
+        New-Item -ItemType Directory -Force "$root\npm\2026-12" | Out-Null
+        Set-Content "$root\npm\2026-12\2026-12-04.log" "one`nWARNING: two`nthree"
+        Set-Content "$root\npm\2026-12\2026-12-03.log" 'older'
+        $ui = New-LogForm @(Get-StepLogs $root)
+        $ui.Steps.SelectedIndex = 0
+        Set-LogFiles $ui
+        @($ui.Files.Items) | Should -Be @('2026-12-04', '2026-12-03')
+        Set-LogText $ui
+        $ui.Count.Text | Should -Be '3 lines'
+        $ui.Filter.Text = 'warning'
+        Set-LogText $ui
+        $ui.Text.Text | Should -Be 'WARNING: two'
+        $ui.Count.Text | Should -Be '1 of 3 lines'
+        $ui.Form.Dispose()
+    }
+    It 'lists the old driver versions, all ticked' {
+        $d = @([pscustomobject]@{ Published = 'oem1.inf'; Name = 'amd.inf'; Version = '31.0'; Date = (Get-Date '2025-01-01'); Class = 'Display'; Provider = 'AMD'; Bytes = 2GB })
+        $ui = New-OldDriversForm $d
+        $ui.List.Items[0].Checked | Should -BeTrue
+        $ui.List.Items[0].SubItems[2].Text | Should -Be '2025-01-01'
+        $ui.Summary.Text | Should -BeLike "1 old version(s)*$(Format-Size 2GB)*"
+        Set-OldDriversView $ui @()
+        $ui.Summary.Text | Should -BeLike 'No old driver versions*'
+        $ui.Form.Dispose()
+    }
+    It 'says when there is nothing to show yet' {
+        $Run = @{ LogRoot = Join-Path $TestTemp 'empty-logs-2' }
+        Show-ReinstallWindow | Should -BeLike 'No run has saved*'
+        Show-LogWindow | Should -Be 'No logs yet.'
+    }
+}

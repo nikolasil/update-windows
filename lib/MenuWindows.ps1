@@ -243,3 +243,234 @@ function Show-CompareRuns {
     try { [void]$form.ShowDialog() } finally { $form.Dispose() }
     $null
 }
+
+# ----- What starts with Windows -----
+
+# The startup apps window: @{ Form; Summary; List; ApplyButton } - each item ticked when it's on;
+# the item's Tag is the app (from Get-StartupApps).
+function New-StartupAppsForm($Apps) {
+    $ui = New-ListWindow 'what starts with Windows' 820 520 -CheckBoxes
+    foreach ($c in @(@('Name', 220), @('Where', 170), @('Command', 400))) { [void]$ui.List.Columns.Add($c[0], $c[1]) }
+    $ui.ApplyButton = New-Object Windows.Forms.Button -Property @{ Text = 'Apply'; Width = 100 }
+    $ui.Bar.Controls.Add($ui.ApplyButton)
+    Set-StartupAppsView $ui $Apps
+    $ui
+}
+
+function Set-StartupAppsView($Ui, $Apps) {
+    $apps = @($Apps | Sort-Object { -not $_.Enabled }, { $_.Where }, { $_.Name })
+    $on = @($apps | Where-Object Enabled).Count
+    $Ui.Summary.Text = "$on of $($apps.Count) start with Windows. Untick what doesn't need to (it stays installed and still works when you open it), then Apply.`n" +
+                       'The same switch as in Task Manager > Startup apps; scheduled tasks are switched on or off themselves.'
+    $Ui.List.Items.Clear()
+    foreach ($a in $apps) {
+        $row = New-Object Windows.Forms.ListViewItem("$($a.Name)")
+        $row.Tag = $a; $row.Checked = [bool]$a.Enabled
+        [void]$row.SubItems.Add("$($a.Where)"); [void]$row.SubItems.Add("$($a.Command)")
+        [void]$Ui.List.Items.Add($row)
+    }
+}
+
+# The items whose tick differs from whether they're on: @{ App; Enabled (what it should become) }.
+function Get-StartupChanges($Items) {
+    @(foreach ($i in @($Items)) { if ([bool]$i.Checked -ne [bool]$i.Tag.Enabled) { @{ App = $i.Tag; Enabled = [bool]$i.Checked } } })
+}
+
+function Show-StartupApps {
+    $ui = New-StartupAppsForm @(Get-StartupApps)
+    $form = $ui.Form
+    $ui.ApplyButton.add_Click({
+        $changes = @(Get-StartupChanges $ui.List.Items)
+        if (-not $changes.Count) { Show-MenuMessage $form 'Nothing changed.'; return }
+        $failed = @()
+        foreach ($c in $changes) {
+            try { Set-StartupAppEnabled $c.App $c.Enabled } catch { $failed += "$($c.App.Name): $_" }
+        }
+        Set-StartupAppsView $ui @(Get-StartupApps)
+        $done = $changes.Count - $failed.Count
+        Show-MenuMessage $form ("Switched $done item(s) $(if ($done) { 'from the next sign-in' })." + $(if ($failed.Count) { "`n`nCouldn't switch:`n$($failed -join "`n")" }))
+    })
+    try { [void]$form.ShowDialog() } finally { $form.Dispose() }
+    $null
+}
+
+# ----- Reinstalling apps from a run's lists -----
+
+# The reinstall window: @{ Form; Summary; RunBox; SameBox; Sources (CheckedListBox); Preview; InstallButton }.
+function New-ReinstallForm($Runs) {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $form = New-Object Windows.Forms.Form -Property @{
+        Text = "Update Windows - install apps from a run's lists"; Width = 820; Height = 560; StartPosition = 'CenterParent'
+        Font = New-Object Drawing.Font('Segoe UI', 9); MinimumSize = New-Object Drawing.Size(600, 400)
+    }
+    $summary = New-Object Windows.Forms.Label -Property @{ Dock = 'Top'; AutoSize = $false; Height = 58; Padding = '12,10,12,4'
+        Text = "Installs what was installed at a run: on a new PC (copy this folder there first), or to get back what went missing. Tick the lists to install from; the commands run in a window of their own." }
+    $top = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Top'; Height = 34; Padding = '10,4,10,0' }
+    $runBox = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle = 'DropDownList'; Width = 160 }
+    foreach ($r in @($Runs)) { [void]$runBox.Items.Add($r.Run) }
+    $same = New-Object Windows.Forms.CheckBox -Property @{ Text = 'the same versions as then (otherwise the newest)'; AutoSize = $true; Padding = '12,4,0,0' }
+    $top.Controls.AddRange(@((New-Object Windows.Forms.Label -Property @{ Text = 'Run:'; AutoSize = $true; Padding = '0,6,0,0' }), $runBox, $same))
+    $split = New-Object Windows.Forms.SplitContainer -Property @{ Dock = 'Fill'; FixedPanel = 'Panel1' }
+    $form.add_Load({ $split.SplitterDistance = 260 }.GetNewClosure())
+    $sources = New-Object Windows.Forms.CheckedListBox -Property @{ Dock = 'Fill'; CheckOnClick = $true }
+    $preview = New-Object Windows.Forms.TextBox -Property @{ Dock = 'Fill'; Multiline = $true; ReadOnly = $true; ScrollBars = 'Both'; WordWrap = $false; Font = New-Object Drawing.Font('Consolas', 9) }
+    $split.Panel1.Controls.Add($sources); $split.Panel2.Controls.Add($preview)
+    $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Bottom'; FlowDirection = 'RightToLeft'; Height = 44; Padding = '8,6,8,6' }
+    $close = New-Object Windows.Forms.Button -Property @{ Text = 'Close'; Width = 90; DialogResult = 'Cancel' }
+    $install = New-Object Windows.Forms.Button -Property @{ Text = 'Install ticked...'; Width = 130 }
+    $bar.Controls.AddRange(@($close, $install))
+    $form.Controls.Add($split); $form.Controls.Add($top); $form.Controls.Add($summary); $form.Controls.Add($bar)
+    $form.CancelButton = $close
+    @{ Form = $form; Summary = $summary; RunBox = $runBox; SameBox = $same; Sources = $sources; Preview = $preview; InstallButton = $install; Commands = @() }
+}
+
+# Fills the lists to tick from the run $Entry (Get-AppListRuns: its after lists, or else its before
+# ones), all ticked, and the commands they'd run.
+function Set-ReinstallView($Ui, $Entry) {
+    $dir = if ($Entry.After) { $Entry.After } else { $Entry.Before }
+    $Ui.Commands = @(Get-ReinstallCommands $dir $Ui.SameBox.Checked)
+    $Ui.Sources.Items.Clear()
+    foreach ($c in $Ui.Commands) { [void]$Ui.Sources.Items.Add("$($c.Source) ($($c.Count))", $true) }
+    Update-ReinstallPreview $Ui
+}
+
+# The commands of the ticked lists, as one script.
+function Get-ReinstallScript($Ui) {
+    @(for ($i = 0; $i -lt $Ui.Commands.Count; $i++) { if ($Ui.Sources.GetItemChecked($i)) { "# $($Ui.Commands[$i].Source)"; $Ui.Commands[$i].Command -replace "`r?`n", "`r`n" } }) -join "`r`n"
+}
+
+function Update-ReinstallPreview($Ui) { $Ui.Preview.Text = Get-ReinstallScript $Ui }
+
+function Show-ReinstallWindow {
+    $runs = @(Get-AppListRuns $Run.LogRoot | Where-Object { $_.Before -or $_.After })
+    if (-not $runs.Count) { return 'No run has saved its lists of installed apps yet (SaveAppLists in the settings).' }
+    $ui = New-ReinstallForm $runs
+    $form = $ui.Form
+    $ui.RunBox.add_SelectedIndexChanged({ Set-ReinstallView $ui $runs[$ui.RunBox.SelectedIndex] })
+    $ui.SameBox.add_CheckedChanged({ if ($ui.RunBox.SelectedIndex -ge 0) { Set-ReinstallView $ui $runs[$ui.RunBox.SelectedIndex] } })
+    # The tick changes after this event: look again once it has.
+    $ui.Sources.add_ItemCheck({ $form.BeginInvoke([Action]{ Update-ReinstallPreview $ui }) | Out-Null })
+    $ui.RunBox.SelectedIndex = 0
+    $ui.InstallButton.add_Click({
+        $script = Get-ReinstallScript $ui
+        if (-not $script.Trim()) { Show-MenuMessage $form 'Tick the lists to install from first.'; return }
+        if ((Show-MenuQuestion $form "Install everything in the ticked lists?`n`nIt runs in a window of its own and can take a while; what's installed already is skipped or updated." 'YesNo' 'Question') -ne 'Yes') { return }
+        Start-CommandWindow ($script -replace "`r`n", "`n")
+    })
+    try { [void]$form.ShowDialog() } finally { $form.Dispose() }
+    $null
+}
+
+# ----- Step logs -----
+
+# The log window: @{ Form; Steps (ListBox); Files (ComboBox); Filter; Text; Count }.
+function New-LogForm($Logs) {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $form = New-Object Windows.Forms.Form -Property @{
+        Text = 'Update Windows - step logs'; Width = 1000; Height = 640; StartPosition = 'CenterParent'
+        Font = New-Object Drawing.Font('Segoe UI', 9); MinimumSize = New-Object Drawing.Size(700, 400)
+    }
+    $split = New-Object Windows.Forms.SplitContainer -Property @{ Dock = 'Fill'; FixedPanel = 'Panel1' }
+    $form.add_Load({ $split.SplitterDistance = 220 }.GetNewClosure())
+    $steps = New-Object Windows.Forms.ListBox -Property @{ Dock = 'Fill'; IntegralHeight = $false }
+    foreach ($l in @($Logs)) { [void]$steps.Items.Add($l.Step) }
+    $split.Panel1.Controls.Add($steps)
+    $top = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Top'; Height = 34; Padding = '6,4,6,0' }
+    $files = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle = 'DropDownList'; Width = 160 }
+    $filter = New-Object Windows.Forms.TextBox -Property @{ Width = 240 }
+    $count = New-Object Windows.Forms.Label -Property @{ AutoSize = $true; Padding = '8,6,0,0'; ForeColor = [Drawing.Color]::DimGray }
+    $top.Controls.AddRange(@((New-Object Windows.Forms.Label -Property @{ Text = 'Day:'; AutoSize = $true; Padding = '0,6,0,0' }), $files,
+                             (New-Object Windows.Forms.Label -Property @{ Text = 'Only lines with:'; AutoSize = $true; Padding = '12,6,0,0' }), $filter, $count))
+    $text = New-Object Windows.Forms.TextBox -Property @{ Dock = 'Fill'; Multiline = $true; ReadOnly = $true; ScrollBars = 'Both'; WordWrap = $false; Font = New-Object Drawing.Font('Consolas', 9) }
+    $split.Panel2.Controls.Add($text); $split.Panel2.Controls.Add($top)
+    $close = New-Object Windows.Forms.Button -Property @{ Text = 'Close'; DialogResult = 'Cancel' }
+    $form.Controls.Add($split); $form.CancelButton = $close
+    @{ Form = $form; Steps = $steps; Files = $files; Filter = $filter; Text = $text; Count = $count; Logs = @($Logs) }
+}
+
+# Lists the days of the step picked; then shows the log of the day picked, filtered.
+function Set-LogFiles($Ui) {
+    $Ui.Files.Items.Clear()
+    $log = $Ui.Logs[$Ui.Steps.SelectedIndex]
+    foreach ($f in $log.Files) { [void]$Ui.Files.Items.Add([IO.Path]::GetFileNameWithoutExtension($f)) }
+    if ($Ui.Files.Items.Count) { $Ui.Files.SelectedIndex = 0 }
+}
+
+function Set-LogText($Ui) {
+    if ($Ui.Steps.SelectedIndex -lt 0 -or $Ui.Files.SelectedIndex -lt 0) { $Ui.Text.Text = ''; return }
+    $path = $Ui.Logs[$Ui.Steps.SelectedIndex].Files[$Ui.Files.SelectedIndex]
+    $all = @(Get-Content -LiteralPath $path -ErrorAction SilentlyContinue)
+    $shown = @(Select-LogLines $all $Ui.Filter.Text)
+    $Ui.Text.Text = $shown -join "`r`n"
+    $Ui.Count.Text = if ($Ui.Filter.Text.Trim()) { "$($shown.Count) of $($all.Count) lines" } else { "$($all.Count) lines" }
+}
+
+function Show-LogWindow {
+    $logs = @(Get-StepLogs $Run.LogRoot)
+    if (-not $logs.Count) { return 'No logs yet.' }
+    $ui = New-LogForm $logs
+    $ui.Steps.add_SelectedIndexChanged({ Set-LogFiles $ui; Set-LogText $ui })
+    $ui.Files.add_SelectedIndexChanged({ Set-LogText $ui })
+    $ui.Filter.add_TextChanged({ Set-LogText $ui })
+    $ui.Steps.SelectedIndex = 0
+    try { [void]$ui.Form.ShowDialog() } finally { $ui.Form.Dispose() }
+    $null
+}
+
+# ----- Old driver versions -----
+
+# The old drivers window: @{ Form; Summary; List; RemoveButton }; each item's Tag is the driver.
+function New-OldDriversForm($Drivers) {
+    $ui = New-ListWindow 'old driver versions' 820 460 -CheckBoxes
+    foreach ($c in @(@('Driver', 230), @('Version', 130), @('Date', 90), @('Class', 120), @('Size', 80, 'Right'), @('Maker', 150))) {
+        if ($c.Count -gt 2) { [void]$ui.List.Columns.Add($c[0], $c[1], $c[2]) } else { [void]$ui.List.Columns.Add($c[0], $c[1]) }
+    }
+    $ui.RemoveButton = New-Object Windows.Forms.Button -Property @{ Text = 'Remove ticked...'; Width = 130 }
+    $ui.Bar.Controls.Add($ui.RemoveButton)
+    Set-OldDriversView $ui $Drivers
+    $ui
+}
+
+function Set-OldDriversView($Ui, $Drivers) {
+    $d = @($Drivers)
+    $Ui.Summary.Text = $(if ($d.Count) { "$($d.Count) old version(s) of drivers that have a newer one installed, $(Format-Size ($d | Measure-Object Bytes -Sum).Sum) in Windows' driver store. All ticked: Remove takes them out of the store." }
+                         else { 'No old driver versions in the driver store.' }) +
+                       "`nWindows refuses to remove one a device still uses. The driver backups (update-logs) aren't affected."
+    $Ui.List.Items.Clear()
+    foreach ($x in $d) {
+        $row = New-Object Windows.Forms.ListViewItem("$($x.Name)")
+        $row.Tag = $x; $row.Checked = $true
+        foreach ($v in @($x.Version, $(if ($x.Date) { ([datetime]$x.Date).ToString('yyyy-MM-dd') }), $x.Class, (Format-Size $x.Bytes), $x.Provider)) { [void]$row.SubItems.Add("$v") }
+        [void]$Ui.List.Items.Add($row)
+    }
+}
+
+function Show-OldDrivers {
+    Add-Type -AssemblyName System.Windows.Forms
+    [Windows.Forms.Cursor]::Current = [Windows.Forms.Cursors]::WaitCursor
+    try { $old = @(Select-OldDrivers @(Get-WindowsDriver -Online -ErrorAction Stop)) }
+    catch { return "Couldn't read the driver store: $_" }
+    finally { [Windows.Forms.Cursor]::Current = [Windows.Forms.Cursors]::Default }
+    $box = @{ Drivers = $old }
+    $ui = New-OldDriversForm $old
+    $form = $ui.Form
+    $ui.RemoveButton.add_Click({
+        $picked = @($ui.List.CheckedItems | ForEach-Object Tag)
+        if (-not $picked.Count) { Show-MenuMessage $form 'Tick the drivers to remove first.'; return }
+        $size = Format-Size ($picked | Measure-Object Bytes -Sum).Sum
+        if ((Show-MenuQuestion $form "Remove $($picked.Count) old driver version(s) ($size) from Windows' driver store?`n`nThis can't be undone from here, but a newer version of each stays installed." 'YesNo' 'Warning') -ne 'Yes') { return }
+        $form.UseWaitCursor = $true
+        $removed = @(); $kept = @()
+        foreach ($d in $picked) {
+            [Windows.Forms.Application]::DoEvents()
+            $why = Remove-DriverPackage $d.Published
+            if ($why) { $kept += "$($d.Name) $($d.Version): $why" } else { $removed += $d }
+        }
+        $form.UseWaitCursor = $false
+        $box.Drivers = @($box.Drivers | Where-Object { $removed -notcontains $_ })
+        Set-OldDriversView $ui $box.Drivers
+        Show-MenuMessage $form ("Removed $($removed.Count), freeing $(Format-Size ($removed | Measure-Object Bytes -Sum).Sum)." + $(if ($kept.Count) { "`n`nKept (still in use, or refused):`n$($kept -join "`n")" }))
+    })
+    try { [void]$form.ShowDialog() } finally { $form.Dispose() }
+    $null
+}

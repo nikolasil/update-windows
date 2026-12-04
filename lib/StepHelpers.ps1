@@ -376,7 +376,8 @@ function Get-StartupApps {
         $props = Get-ItemProperty $k.Path -ErrorAction SilentlyContinue
         if (-not $props) { continue }
         foreach ($p in $props.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' }) {
-            @{ Key = "$($k.Where)|$($p.Name)"; Name = $p.Name; Where = $k.Where; Command = "$($p.Value)"; Enabled = -not (& $isOff $k.Hive $k.Sub $p.Name) }
+            @{ Key = "$($k.Where)|$($p.Name)"; Name = $p.Name; Where = $k.Where; Command = "$($p.Value)"; Enabled = -not (& $isOff $k.Hive $k.Sub $p.Name)
+               Switch = @{ Hive = $k.Hive; Sub = $k.Sub; Value = $p.Name } }
         }
     }
     foreach ($f in @(@{ Folder = 'Startup'; Hive = 'HKCU'; Where = 'Startup folder (you)' }, @{ Folder = 'CommonStartup'; Hive = 'HKLM'; Where = 'Startup folder (all users)' })) {
@@ -387,15 +388,40 @@ function Get-StartupApps {
             if ($item.Extension -eq '.lnk') {
                 try { $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($item.FullName); $target = "$($lnk.TargetPath) $($lnk.Arguments)".Trim() } catch { }
             }
-            @{ Key = "$($f.Where)|$($item.Name)"; Name = $item.BaseName; Where = $f.Where; Command = $target; Enabled = -not (& $isOff $f.Hive 'StartupFolder' $item.Name) }
+            @{ Key = "$($f.Where)|$($item.Name)"; Name = $item.BaseName; Where = $f.Where; Command = $target; Enabled = -not (& $isOff $f.Hive 'StartupFolder' $item.Name)
+               Switch = @{ Hive = $f.Hive; Sub = 'StartupFolder'; Value = $item.Name } }
         }
     }
     foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\Microsoft\*' })) {
         $atStart = @($t.Triggers | Where-Object { $_.CimClass.CimClassName -in 'MSFT_TaskLogonTrigger', 'MSFT_TaskBootTrigger' })
         if (-not $atStart.Count) { continue }
         $cmd = (@($t.Actions) | ForEach-Object { "$($_.Execute) $($_.Arguments)".Trim() }) -join '; '
-        @{ Key = "Task|$($t.TaskPath)$($t.TaskName)"; Name = $t.TaskName; Where = 'Scheduled task'; Command = $cmd; Enabled = "$($t.State)" -ne 'Disabled' }
+        @{ Key = "Task|$($t.TaskPath)$($t.TaskName)"; Name = $t.TaskName; Where = 'Scheduled task'; Command = $cmd; Enabled = "$($t.State)" -ne 'Disabled'
+           Switch = @{ TaskPath = $t.TaskPath; TaskName = $t.TaskName } }
     }
+}
+
+# The value Task Manager writes to StartupApproved to switch a startup item on (2) or off (3,
+# followed by when it was switched off).
+function Get-StartupApprovedBytes([bool]$Enabled, [datetime]$When = (Get-Date)) {
+    $bytes = New-Object byte[] 12
+    $bytes[0] = if ($Enabled) { 2 } else { 3 }
+    if (-not $Enabled) { [BitConverter]::GetBytes($When.ToFileTimeUtc()).CopyTo($bytes, 4) }
+    , $bytes
+}
+
+# Switches a startup item (from Get-StartupApps) on or off, the way Task Manager's Startup apps does:
+# its StartupApproved value, or for a scheduled task the task itself. HKLM ones need admin rights.
+function Set-StartupAppEnabled($App, [bool]$Enabled) {
+    $s = $App.Switch
+    if ($s.TaskName) {
+        if ($Enabled) { [void](Enable-ScheduledTask -TaskPath $s.TaskPath -TaskName $s.TaskName -ErrorAction Stop) }
+        else { [void](Disable-ScheduledTask -TaskPath $s.TaskPath -TaskName $s.TaskName -ErrorAction Stop) }
+        return
+    }
+    $key = "$($s.Hive):\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\$($s.Sub)"
+    if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force -ErrorAction Stop | Out-Null }
+    Set-ItemProperty -LiteralPath $key -Name $s.Value -Value (Get-StartupApprovedBytes $Enabled) -Type Binary -ErrorAction Stop
 }
 
 # Members of the local Administrators group (found by its SID, whatever the language of Windows).
@@ -791,6 +817,264 @@ function ConvertTo-UninstallCommand([string]$Text) {
     if ($t -match '^"([^"]+)"\s*(.*)$') { return @{ File = $Matches[1]; Arguments = $Matches[2] } }
     if ($t -match '(?i)^(.+?\.exe)(\s+(.*))?$') { return @{ File = $Matches[1]; Arguments = "$($Matches[3])" } }
     @{ File = $t; Arguments = '' }
+}
+
+# ----- Old driver versions (steps\817-old-drivers.ps1) -----
+
+# The third-party drivers in Windows' driver store (Get-WindowsDriver -Online objects) of which a
+# newer version of the same driver is there too: Published (oemNN.inf, for pnputil), Name (its
+# .inf), Provider, Class, Version, Date, Folder (in the store), Bytes. Oldest first per driver.
+function Select-OldDrivers($Drivers) {
+    $groups = @($Drivers | Where-Object { $_.OriginalFileName } |
+        Group-Object { "$($_.ProviderName)|$($_.ClassName)|$(Split-Path $_.OriginalFileName -Leaf)" })
+    foreach ($g in $groups) {
+        if ($g.Count -lt 2) { continue }
+        $sorted = @($g.Group | Sort-Object { ConvertTo-Version "$($_.Version)" }, { $_.Date })
+        foreach ($d in $sorted[0..($sorted.Count - 2)]) {
+            $folder = Split-Path $d.OriginalFileName
+            [pscustomobject]@{
+                Published = "$($d.Driver)"; Name = Split-Path $d.OriginalFileName -Leaf; Provider = "$($d.ProviderName)"; Class = "$($d.ClassName)"
+                Version = "$($d.Version)"; Date = $d.Date; Folder = $folder
+                Bytes = [double]$(if ($d.PSObject.Properties['Bytes'] -and $null -ne $d.Bytes) { $d.Bytes } else { (Get-ChildItem -LiteralPath $folder -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum })
+            }
+        }
+    }
+}
+
+# Removes a driver package from the store ('oemNN.inf'); Windows refuses while a device uses it.
+# Returns $null when it worked, or why not.
+function Remove-DriverPackage([string]$Published) {
+    $out = @(pnputil /delete-driver $Published 2>&1 | ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+    $global:LASTEXITCODE = 0
+    if ($code -eq 0) { return $null }
+    $why = @($out | Where-Object { $_ -match '\S' -and $_ -notmatch '^Microsoft PnP Utility' }) -join ' '
+    if ($why) { $why } else { "pnputil exit code $code" }
+}
+
+# The folders of the drivers to leave out of a driver backup with DriverBackupsSkipGraphics: the
+# graphics drivers (class Display) and the add-on parts their makers install with them (software
+# components and extensions from the same provider), as Get-WindowsDriver objects' folder names.
+function Get-GraphicsDriverFolders($Drivers) {
+    $makers = @($Drivers | Where-Object ClassName -eq 'Display' | ForEach-Object ProviderName | Select-Object -Unique)
+    @($Drivers | Where-Object { $_.OriginalFileName -and ($_.ClassName -eq 'Display' -or ($_.ClassName -in 'SoftwareComponent', 'Extension' -and $makers -contains $_.ProviderName)) } |
+        ForEach-Object { Split-Path (Split-Path $_.OriginalFileName) -Leaf } | Select-Object -Unique)
+}
+
+# ----- Duplicate files (steps\848-duplicate-files.ps1) -----
+
+# Every file of $MinBytes or more under $Root: Path, Bytes. Skips Windows' own folders, the Recycle
+# Bin, app packages and folders it can't read, and doesn't follow links. -SkipApps also skips where
+# programs and games are installed (Program Files, ProgramData, Steam, Xbox, Epic, ...): they ship
+# identical files on purpose, and those can't be deleted.
+function Get-LargeFiles([string]$Root, [double]$MinBytes, [string[]]$Skip = @(), [switch]$SkipApps) {
+    $skipNames = '^(Windows|\$Recycle\.Bin|System Volume Information|\$WinREAgent|\$SysReset|\$Windows\.~BT|\$Windows\.~WS|Recovery|WindowsApps|WinSxS|Config\.Msi)$'
+    if ($SkipApps) { $skipNames = $skipNames.TrimEnd(')$'.ToCharArray()) + '|Program Files|Program Files \(x86\)|ProgramData|steamapps|SteamLibrary|XboxGames|Epic Games|Riot Games|GOG Games|GOG Galaxy|EA Games|Ubisoft Game Launcher|Battle\.net|ModifiableWindowsApps)$' }
+    $stack = New-Object System.Collections.Generic.Stack[IO.DirectoryInfo]
+    $stack.Push((New-Object IO.DirectoryInfo $Root))
+    while ($stack.Count) {
+        $dir = $stack.Pop()
+        try { $items = $dir.GetFileSystemInfos() } catch { continue }
+        foreach ($i in $items) {
+            if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            if ($i -is [IO.DirectoryInfo]) {
+                if ($i.Name -match $skipNames) { continue }
+                if (@($Skip | Where-Object { $i.FullName -like "$_*" }).Count) { continue }
+                $stack.Push($i)
+            } elseif ($i.Length -ge $MinBytes) {
+                [pscustomobject]@{ Path = $i.FullName; Bytes = [double]$i.Length }
+            }
+        }
+    }
+}
+
+# A fingerprint of a file from its size and 1 MB from its start, middle and end: files with the same
+# one are, in practice, the same (comparing every byte of big files would take too long).
+function Get-FileFingerprint([string]$Path) {
+    $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $chunk = 1MB; $buffer = New-Object byte[] $chunk
+        $len = $stream.Length
+        foreach ($at in @(0, [math]::Max(0, [math]::Floor($len / 2) - $chunk / 2), [math]::Max(0, $len - $chunk)) | Select-Object -Unique) {
+            [void]$stream.Seek([long]$at, 'Begin')
+            $n = $stream.Read($buffer, 0, $chunk)
+            [void]$sha.TransformBlock($buffer, 0, $n, $null, 0)
+        }
+        [void]$sha.TransformFinalBlock((New-Object byte[] 0), 0, 0)
+        "$len-" + [BitConverter]::ToString($sha.Hash).Replace('-', '')
+    } finally { $stream.Dispose() }
+}
+
+# Groups of identical files ($Files: Path, Bytes), the most space wasted first: Bytes (each), Count,
+# Wasted (all copies but one), Paths. $Fingerprint: how to fingerprint a path (Get-FileFingerprint).
+function Find-DuplicateFiles($Files, [scriptblock]$Fingerprint = { param($p) Get-FileFingerprint $p }) {
+    @(foreach ($sameSize in @($Files | Group-Object Bytes | Where-Object Count -gt 1)) {
+        $prints = @($sameSize.Group | ForEach-Object {
+            $print = try { & $Fingerprint $_.Path } catch { $null }
+            if ($print) { [pscustomobject]@{ Path = $_.Path; Bytes = $_.Bytes; Print = $print } }
+        })
+        foreach ($same in @($prints | Group-Object Print | Where-Object Count -gt 1)) {
+            $bytes = [double]$same.Group[0].Bytes
+            [pscustomobject]@{ Bytes = $bytes; Count = $same.Count; Wasted = $bytes * ($same.Count - 1); Paths = @($same.Group | ForEach-Object Path | Sort-Object) }
+        }
+    }) | Sort-Object Wasted -Descending
+}
+
+# ----- Backups (steps\838-backups.ps1) -----
+
+# What backs up this PC: @{ OneDriveFolders (Desktop, Documents, Pictures when OneDrive backs them
+# up); FileHistory (on or not); SystemImage (when the newest Windows Backup image was made, or $null) }.
+function Get-BackupState {
+    $oneDrive = "$env:OneDrive"
+    if (-not $oneDrive) { $oneDrive = (Get-ItemProperty 'HKCU:\Software\Microsoft\OneDrive\Accounts\Personal' -ErrorAction SilentlyContinue).UserFolder }
+    $shell = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction SilentlyContinue
+    $folders = @(foreach ($f in @(@('Desktop', 'Desktop'), @('Personal', 'Documents'), @('My Pictures', 'Pictures'))) {
+        $p = [Environment]::ExpandEnvironmentVariables("$($shell.($f[0]))")
+        if ($oneDrive -and $p -like "$oneDrive*") { $f[1] }
+    })
+    $fh = Test-Path (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\FileHistory\Configuration\Config1.xml')
+    $image = $null
+    try {
+        foreach ($line in @(wbadmin get versions 2>$null)) {
+            if ($line -match '^\s*Backup time:\s*(.+)$') {
+                $t = [datetime]::MinValue
+                if ([datetime]::TryParse($Matches[1].Trim(), [ref]$t) -and (-not $image -or $t -gt $image)) { $image = $t }
+            }
+        }
+    } catch { }
+    $global:LASTEXITCODE = 0
+    @{ OneDriveFolders = $folders; FileHistory = $fh; SystemImage = $image }
+}
+
+# What to say about the backups (Get-BackupState): @{ Lines; Warning ($null when your files are
+# backed up somehow) }. A system image older than $MaxAgeDays doesn't count.
+function Get-BackupFindings([hashtable]$State, [int]$MaxAgeDays, [datetime]$Now = (Get-Date)) {
+    $lines = @(); $covered = $false
+    $od = @($State.OneDriveFolders)
+    if ($od.Count) { $lines += "OneDrive backs up: $($od -join ', ')."; if ($od -contains 'Documents') { $covered = $true } }
+    else { $lines += "OneDrive doesn't back up Desktop, Documents or Pictures." }
+    if ($State.FileHistory) { $lines += 'File History is set up.'; $covered = $true } else { $lines += "File History isn't set up." }
+    if ($State.SystemImage) {
+        $age = [math]::Floor(($Now - $State.SystemImage).TotalDays)
+        $lines += "The newest system image is from $($State.SystemImage.ToString('yyyy-MM-dd')) ($age days ago)."
+        if ($age -le $MaxAgeDays) { $covered = $true }
+    } else { $lines += 'No system image (Windows Backup) found.' }
+    $warning = if (-not $covered) {
+        if ($State.SystemImage) { "The only backup is a system image from $($State.SystemImage.ToString('yyyy-MM-dd')), more than $MaxAgeDays days old. Make a new one, or turn on OneDrive folder backup or File History (Settings > Accounts > Windows backup)." }
+        else { 'Your files are not backed up: turn on OneDrive folder backup (Settings > Accounts > Windows backup) or File History, or copy them to another drive regularly.' }
+    }
+    @{ Lines = $lines; Warning = $warning }
+}
+
+# ----- Optional updates (steps\832-optional-updates.ps1) -----
+
+# The updates Windows Update offers but hasn't installed: Title, Kind ('driver' or 'software'),
+# Optional (Windows only installs it when you ask), Bytes.
+function Get-WaitingUpdates {
+    $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+    $result = $searcher.Search('IsInstalled=0 and IsHidden=0')
+    @(foreach ($u in @($result.Updates)) {
+        [pscustomobject]@{ Title = "$($u.Title)"; Kind = $(if ($u.Type -eq 2) { 'driver' } else { 'software' }); Optional = [bool]$u.BrowseOnly; Bytes = [double]$u.MaxDownloadSize }
+    })
+}
+
+# ----- Games on the Windows drive (steps\840-disk-space.ps1) -----
+
+# Whether an installed program (Get-InstalledProgramFolders) is a game, from where it's installed
+# or how it's uninstalled; the launcher ('Steam', 'Epic', 'Xbox', ...) or $null.
+function Get-GameLauncher($Program) {
+    $f = "$($Program.Folder)"; $u = "$($Program.Uninstall)"
+    if ($u -like 'steam://*' -or $f -match '\\steamapps\\common\\') { return 'Steam' }
+    if ($f -match '\\XboxGames\\') { return 'Xbox' }
+    if ($f -match '\\Epic Games\\' -or $u -match 'EpicGamesLauncher') { return 'Epic' }
+    if ($u -match 'Battle\.net') { return 'Battle.net' }
+    if ($f -match '\\EA Games\\' -or $u -match 'EADesktop|EA Desktop') { return 'EA' }
+    if ($f -match '\\Ubisoft Game Launcher\\' -or $u -match 'uplay|Ubisoft') { return 'Ubisoft' }
+    if ($f -match '\\GOG Galaxy\\Games\\|\\GOG Games\\') { return 'GOG' }
+    if ($f -match '\\Riot Games\\') { return 'Riot' }
+    $null
+}
+
+# Games of $MinBytes or more on the Windows drive that would fit on another drive ($Drives: Drive,
+# FreeBytes): Name, Bytes, Launcher, To (the drive with the most free space), How. Biggest first.
+function Select-GamesToMove($Programs, $Drives, [double]$MinBytes = 5GB, [string]$SystemDrive = $env:SystemDrive) {
+    $how = @{
+        Steam = 'Steam > Settings > Storage: pick the game, then Move'
+        Xbox = 'Xbox app > the game > Manage > Files > Move'
+        Epic = 'Epic: uninstall it, install it on the other drive (or move its folder there and choose Verify)'
+        'Battle.net' = 'Battle.net: uninstall it and install it on the other drive'
+    }
+    $others = @($Drives | Where-Object { $_.Drive -ne $SystemDrive } | Sort-Object FreeBytes -Descending)
+    @(foreach ($p in @($Programs)) {
+        if ("$($p.Folder)" -notlike "$SystemDrive\*" -or [double]$p.Bytes -lt $MinBytes) { continue }
+        $launcher = Get-GameLauncher $p
+        if (-not $launcher) { continue }
+        $to = $others | Where-Object { $_.FreeBytes -gt [double]$p.Bytes * 1.1 } | Select-Object -First 1
+        if (-not $to) { continue }
+        [pscustomobject]@{ Name = $p.Name; Bytes = [double]$p.Bytes; Launcher = $launcher; To = $to.Drive
+                           How = $(if ($how[$launcher]) { $how[$launcher] } else { "uninstall it in $launcher and install it on $($to.Drive)" }) }
+    }) | Sort-Object Bytes -Descending
+}
+
+# ----- Reinstalling from a run's app lists (the menu) -----
+
+# The commands that install what a saved app list folder ($Dir, before or after) holds: @{ Source;
+# Count; Command } per list. $SameVersions: the versions from then; otherwise the newest.
+function Get-ReinstallCommands([string]$Dir, [bool]$SameVersions) {
+    $file = { param($n) Join-Path $Dir $n }
+    $q = { param($s) "'$($s -replace "'", "''")'" }
+    if (Test-Path -LiteralPath (& $file 'winget.json')) {
+        $n = @((Read-AppList (& $file 'winget.json')).Keys).Count
+        @{ Source = 'winget'; Count = $n; Command = "winget import -i $(& $q (& $file 'winget.json')) --ignore-unavailable --accept-package-agreements --accept-source-agreements$(if (-not $SameVersions) { ' --ignore-versions' })" }
+    }
+    if (Test-Path -LiteralPath (& $file 'chocolatey.config')) {
+        $list = Read-AppList (& $file 'chocolatey.config')
+        $cmd = if ($SameVersions) { "choco install $(& $q (& $file 'chocolatey.config')) -y" } else { "choco install $(@($list.Keys | Sort-Object) -join ' ') -y" }
+        if ($list.Count) { @{ Source = 'Chocolatey'; Count = $list.Count; Command = $cmd } }
+    }
+    if (Test-Path -LiteralPath (& $file 'npm-global.json')) {
+        $list = Read-AppList (& $file 'npm-global.json')
+        $names = @($list.Keys | Where-Object { $_ -notin 'npm', 'corepack' } | Sort-Object)
+        if ($names.Count) { @{ Source = 'npm'; Count = $names.Count; Command = 'npm install -g ' + (@($names | ForEach-Object { if ($SameVersions) { "$_@$($list[$_])" } else { $_ } }) -join ' ') } }
+    }
+    if (Test-Path -LiteralPath (& $file 'vscode-extensions.txt')) {
+        $list = Read-AppList (& $file 'vscode-extensions.txt')
+        $ids = @($list.Keys | Sort-Object)
+        if ($ids.Count) { @{ Source = 'VS Code extensions'; Count = $ids.Count; Command = (@($ids | ForEach-Object { "code --install-extension $(if ($SameVersions) { "$_@$($list[$_])" } else { $_ }) --force" }) -join "`n") } }
+    }
+    foreach ($pip in @(Get-ChildItem -LiteralPath $Dir -Filter 'pip-*.txt' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        $version = $pip.BaseName -replace '^pip-', ''
+        $list = Read-AppList $pip.FullName
+        $names = @($list.Keys | Where-Object { $_ -notin 'pip', 'setuptools', 'wheel' } | Sort-Object)
+        if (-not $names.Count) { continue }
+        $cmd = if ($SameVersions) { "py -$version -m pip install -r $(& $q $pip.FullName)" } else { "py -$version -m pip install $($names -join ' ')" }
+        @{ Source = "pip (Python $version)"; Count = $names.Count; Command = $cmd }
+    }
+    if (Test-Path -LiteralPath (& $file 'powershell-modules.txt')) {
+        $list = Read-AppList (& $file 'powershell-modules.txt')
+        $names = @($list.Keys | Sort-Object)
+        if ($names.Count) { @{ Source = 'PowerShell modules'; Count = $names.Count; Command = (@($names | ForEach-Object { "Install-Module $_$(if ($SameVersions) { " -RequiredVersion $($list[$_])" }) -Force -AllowClobber" }) -join "`n") } }
+    }
+}
+
+# ----- Step logs (the menu) -----
+
+# The steps with logs in $LogRoot, by name: @{ Step; Files (newest first) }. Report, app list,
+# backup and state folders aren't steps.
+function Get-StepLogs([string]$LogRoot) {
+    $notSteps = 'Report', 'App lists', 'Driver backups', 'state', 'Summary'
+    @(Get-ChildItem -LiteralPath $LogRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $notSteps -notcontains $_.Name } | Sort-Object Name | ForEach-Object {
+        $files = @(Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+        if ($files.Count) { @{ Step = $_.Name; Files = @($files | ForEach-Object FullName) } }
+    })
+}
+
+# The lines of a log that contain $Filter (case ignored; all of them without one).
+function Select-LogLines([string[]]$Lines, [string]$Filter) {
+    if (-not "$Filter".Trim()) { return @($Lines) }
+    $f = $Filter.Trim()
+    @($Lines | Where-Object { "$_".IndexOf($f, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
 }
 
 # ----- Downloads folder (steps\842-downloads.ps1) -----

@@ -255,3 +255,119 @@ Describe 'What the cleanup cleans' {
         @($sizes | ForEach-Object Name) | Should -Contain 'Recycle Bin'
     }
 }
+
+Describe 'Drivers, duplicates, backups, games, reinstalling and logs' {
+    It 'switches a startup app off with the date, the way Task Manager does' {
+        $when = Get-Date '2026-12-04T10:00:00Z'
+        $off = Get-StartupApprovedBytes $false $when
+        $off.Count | Should -Be 12
+        $off[0] | Should -Be 3
+        [DateTime]::FromFileTimeUtc([BitConverter]::ToInt64($off, 4)) | Should -Be $when.ToUniversalTime()
+        $on = Get-StartupApprovedBytes $true
+        $on[0] | Should -Be 2
+        @($on[1..11] | Where-Object { $_ }) | Should -BeNullOrEmpty
+    }
+    It 'finds the old versions of each driver, keeping the newest' {
+        $d = @(
+            [pscustomobject]@{ Driver = 'oem1.inf'; OriginalFileName = 'C:\s\u1\amd.inf'; ProviderName = 'AMD'; ClassName = 'Display'; Version = '31.0.1'; Date = (Get-Date '2025-01-01'); Bytes = 1GB }
+            [pscustomobject]@{ Driver = 'oem2.inf'; OriginalFileName = 'C:\s\u2\amd.inf'; ProviderName = 'AMD'; ClassName = 'Display'; Version = '32.0.10'; Date = (Get-Date '2026-01-01'); Bytes = 1GB }
+            [pscustomobject]@{ Driver = 'oem3.inf'; OriginalFileName = 'C:\s\u3\amd.inf'; ProviderName = 'AMD'; ClassName = 'Display'; Version = '32.0.9'; Date = (Get-Date '2025-06-01'); Bytes = 2GB }
+            [pscustomobject]@{ Driver = 'oem4.inf'; OriginalFileName = 'C:\s\u4\net.inf'; ProviderName = 'Intel'; ClassName = 'Net'; Version = '1.0'; Date = (Get-Date '2025-01-01'); Bytes = 1MB }
+        )
+        $old = @(Select-OldDrivers $d | Sort-Object Published)
+        @($old | ForEach-Object Published) | Should -Be @('oem1.inf', 'oem3.inf')
+        $old[1].Bytes | Should -Be 2GB
+        $old[1].Name | Should -Be 'amd.inf'
+    }
+    It 'leaves the graphics driver and its add-ons out of a driver backup' {
+        $d = @(
+            [pscustomobject]@{ OriginalFileName = 'C:\s\u0123.inf_amd64_aa\u0123.inf'; ProviderName = 'AMD'; ClassName = 'Display' }
+            [pscustomobject]@{ OriginalFileName = 'C:\s\amdsc.inf_amd64_bb\amdsc.inf'; ProviderName = 'AMD'; ClassName = 'SoftwareComponent' }
+            [pscustomobject]@{ OriginalFileName = 'C:\s\other.inf_amd64_cc\other.inf'; ProviderName = 'Realtek'; ClassName = 'SoftwareComponent' }
+            [pscustomobject]@{ OriginalFileName = 'C:\s\net.inf_amd64_dd\net.inf'; ProviderName = 'AMD'; ClassName = 'Net' }
+        )
+        Get-GraphicsDriverFolders $d | Should -Be @('u0123.inf_amd64_aa', 'amdsc.inf_amd64_bb')
+    }
+    It 'finds big files stored more than once' {
+        $dir = Join-Path $TestTemp 'dupes'
+        New-Item -ItemType Directory -Force "$dir\a", "$dir\b", "$dir\Windows" | Out-Null
+        $same = [byte[]](1..200 | ForEach-Object { $_ % 7 })
+        $other = [byte[]](1..200 | ForEach-Object { $_ % 5 })
+        foreach ($p in "$dir\a\x.bin", "$dir\b\x copy.bin", "$dir\Windows\x.bin") { [IO.File]::WriteAllBytes($p, $same) }
+        [IO.File]::WriteAllBytes("$dir\b\y.bin", $other)
+        [IO.File]::WriteAllBytes("$dir\a\small.bin", [byte[]](1..10))
+        $files = @(Get-LargeFiles $dir 100)
+        $files | Should -HaveCount 3   # Windows is left out, small.bin is too small
+        (Get-FileFingerprint "$dir\a\x.bin") | Should -Be (Get-FileFingerprint "$dir\b\x copy.bin")
+        (Get-FileFingerprint "$dir\a\x.bin") | Should -Not -Be (Get-FileFingerprint "$dir\b\y.bin")
+        $d = @(Find-DuplicateFiles $files)
+        $d | Should -HaveCount 1
+        $d[0].Count | Should -Be 2
+        $d[0].Wasted | Should -Be 200
+        @(Get-LargeFiles $dir 100 @("$dir\b")) | Should -HaveCount 1
+        New-Item -ItemType Directory -Force "$dir\SteamLibrary\steamapps\common\G" | Out-Null
+        [IO.File]::WriteAllBytes("$dir\SteamLibrary\steamapps\common\G\x.bin", $same)
+        New-Item -ItemType Directory -Force "$dir\Program Files (x86)\App" | Out-Null
+        [IO.File]::WriteAllBytes("$dir\Program Files (x86)\App\x.bin", $same)
+        @(Get-LargeFiles $dir 100) | Should -HaveCount 5
+        @(Get-LargeFiles $dir 100 -SkipApps) | Should -HaveCount 3
+    }
+    It 'says whether the files are backed up: <Case>' -ForEach @(
+        @{ Case = 'nothing'; State = @{ OneDriveFolders = @(); FileHistory = $false; SystemImage = $null }; Warn = 'Your files are not backed up*' }
+        @{ Case = 'OneDrive Documents'; State = @{ OneDriveFolders = @('Desktop', 'Documents'); FileHistory = $false; SystemImage = $null }; Warn = $null }
+        @{ Case = 'only Desktop on OneDrive'; State = @{ OneDriveFolders = @('Desktop'); FileHistory = $false; SystemImage = $null }; Warn = 'Your files are not backed up*' }
+        @{ Case = 'File History'; State = @{ OneDriveFolders = @(); FileHistory = $true; SystemImage = $null }; Warn = $null }
+        @{ Case = 'a recent image'; State = @{ OneDriveFolders = @(); FileHistory = $false; SystemImage = (Get-Date '2026-11-20') }; Warn = $null }
+        @{ Case = 'an old image'; State = @{ OneDriveFolders = @(); FileHistory = $false; SystemImage = (Get-Date '2026-01-20') }; Warn = 'The only backup is a system image from 2026-01-20*' }
+    ) {
+        $f = Get-BackupFindings $State 30 (Get-Date '2026-12-04')
+        if ($Warn) { $f.Warning | Should -BeLike $Warn } else { $f.Warning | Should -BeNullOrEmpty }
+        $f.Lines.Count | Should -Be 3
+    }
+    It 'finds the big games on C: that would fit on another drive' {
+        $p = @(
+            [pscustomobject]@{ Name = 'Big'; Folder = 'C:\Program Files (x86)\Steam\steamapps\common\Big'; Bytes = 80GB }
+            [pscustomobject]@{ Name = 'Huge'; Folder = 'C:\XboxGames\Huge'; Bytes = 300GB }
+            [pscustomobject]@{ Name = 'Epic one'; Folder = 'C:\Program Files\Epic Games\One'; Bytes = 20GB }
+            [pscustomobject]@{ Name = 'Small'; Folder = 'C:\Program Files\Epic Games\Small'; Bytes = 1GB }
+            [pscustomobject]@{ Name = 'Not a game'; Folder = 'C:\Program Files\Office'; Bytes = 20GB }
+            [pscustomobject]@{ Name = 'On D'; Folder = 'D:\SteamLibrary\steamapps\common\X'; Bytes = 50GB }
+        )
+        $drives = @([pscustomobject]@{ Drive = 'C:'; FreeBytes = 5GB }, [pscustomobject]@{ Drive = 'D:'; FreeBytes = 200GB }, [pscustomobject]@{ Drive = 'E:'; FreeBytes = 50GB })
+        $g = @(Select-GamesToMove $p $drives -SystemDrive 'C:')
+        @($g | ForEach-Object Name) | Should -Be @('Big', 'Epic one')
+        $g[0].Launcher | Should -Be 'Steam'
+        $g[0].To | Should -Be 'D:'
+        $g[0].How | Should -BeLike 'Steam > Settings > Storage*'
+        Get-GameLauncher ([pscustomobject]@{ Folder = 'C:\Games\X'; Uninstall = 'steam://uninstall/123' }) | Should -Be 'Steam'
+    }
+    It 'makes the commands that install what a run had' {
+        $dir = Join-Path $TestTemp 'reinstall\after'
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        Set-Content "$dir\npm-global.json" '{"dependencies":{"typescript":{"version":"5.3.0"},"npm":{"version":"10.0.0"}}}'
+        Set-Content "$dir\pip-3.12.txt" "requests==2.31.0`npip==24.0"
+        Set-Content "$dir\vscode-extensions.txt" 'ms-python.python@2024.1.0'
+        Set-Content "$dir\powershell-modules.txt" 'Pester 5.5.0'
+        $newest = @(Get-ReinstallCommands $dir $false)
+        @($newest | ForEach-Object Source) | Should -Be @('npm', 'VS Code extensions', 'pip (Python 3.12)', 'PowerShell modules')
+        $newest[0].Command | Should -Be 'npm install -g typescript'
+        $newest[2].Command | Should -Be 'py -3.12 -m pip install requests'
+        $same = @(Get-ReinstallCommands $dir $true)
+        $same[0].Command | Should -Be 'npm install -g typescript@5.3.0'
+        $same[1].Command | Should -Be 'code --install-extension ms-python.python@2024.1.0 --force'
+        $same[3].Command | Should -Be 'Install-Module Pester -RequiredVersion 5.5.0 -Force -AllowClobber'
+    }
+    It "lists the steps' logs and filters their lines" {
+        $root = Join-Path $TestTemp 'log-root'
+        foreach ($f in 'npm\2026-12\2026-12-03.log', 'npm\2026-12\2026-12-04.log', 'Report\2026-12-04.log', 'pip\2026-12\2026-12-04.log') {
+            New-Item -ItemType File -Force (Join-Path $root $f) | Out-Null
+        }
+        New-Item -ItemType Directory -Force (Join-Path $root 'Empty') | Out-Null
+        $logs = @(Get-StepLogs $root)
+        @($logs | ForEach-Object Step) | Should -Be @('npm', 'pip')
+        Split-Path $logs[0].Files[0] -Leaf | Should -Be '2026-12-04.log'
+        Select-LogLines @('Updated [x]', 'ok', 'WARNING: y') 'warning' | Should -Be @('WARNING: y')
+        Select-LogLines @('Updated [x]', 'ok') '[x]' | Should -Be @('Updated [x]')
+        Select-LogLines @('a', 'b') ' ' | Should -Be @('a', 'b')
+    }
+}

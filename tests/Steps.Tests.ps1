@@ -504,7 +504,9 @@ Describe 'Driver backup' {
     }
     It 'backs up the drivers' {
         (Invoke-StepBody $step $vars).Note | Should -BeLike '2 drivers backed up*'
-        @(Get-ChildItem (Join-Path $backupRoot 'Driver backups') -Directory) | Should -HaveCount 1
+        $made = @(Get-ChildItem (Join-Path $backupRoot 'Driver backups') -Directory)
+        $made | Should -HaveCount 1
+        @(Get-ChildItem $made[0].FullName | ForEach-Object Name) | Should -Be @('drivers.txt', 'drivers.zip')   # zipped (DriverBackupsCompress)
     }
     It 'does nothing while the drivers are unchanged' {
         (Invoke-StepBody $step $vars).Note | Should -BeLike 'unchanged since *'
@@ -877,5 +879,97 @@ Describe 'Security status' {
         $r = Invoke-StepBody $step @{ LogRoot = $logs }
         $r.Output | Should -Contain 'WARNING: New administrator account: PC\helper'
         $r.Output | Should -Contain 'WARNING: New unsigned driver: Odd device (Nobody)'
+    }
+}
+
+Describe 'Old driver versions' {
+    BeforeAll {
+        $step = Get-TestStep 'Old driver versions'
+        Mock Get-WindowsDriver { }
+        Mock Select-OldDrivers {
+            [pscustomobject]@{ Published = 'oem1.inf'; Name = 'amd.inf'; Version = '31.0'; Class = 'Display'; Provider = 'AMD'; Bytes = 2GB }
+            [pscustomobject]@{ Published = 'oem2.inf'; Name = 'net.inf'; Version = '1.0'; Class = 'Net'; Provider = 'Intel'; Bytes = 1GB }
+        }
+        Mock Remove-DriverPackage { if ($Published -eq 'oem2.inf') { 'in use' } }
+    }
+    It 'lists them, removing nothing, without RemoveOldDrivers' {
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings @{ RemoveOldDrivers = $false }) }).Note | Should -Be "2 old driver version(s), $(Format-Size 3GB)"
+        Should -Invoke Remove-DriverPackage -Times 0 -Exactly
+    }
+    It 'removes them with RemoveOldDrivers, keeping those in use' {
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings @{ RemoveOldDrivers = $true }) }).Note | Should -Be "removed 1 old driver version(s), freed $(Format-Size 2GB); 1 still in use"
+    }
+}
+
+Describe 'Duplicate files' {
+    BeforeAll {
+        $step = Get-TestStep 'Duplicate files'
+        $logs = Join-Path $TestTemp 'dupe-logs'
+        Mock Get-CimInstance { [pscustomobject]@{ DeviceID = 'C:'; Size = 100GB } } -ParameterFilter { $ClassName -eq 'Win32_LogicalDisk' }
+        Mock Get-LargeFiles { }
+        Mock Find-DuplicateFiles { [pscustomobject]@{ Bytes = 1GB; Count = 3; Wasted = 2GB; Paths = @('C:\a', 'C:\b', 'C:\c') } }
+    }
+    It 'lists the files stored more than once, then waits DuplicateFilesEveryDays' {
+        $vars = @{ Settings = (New-TestSettings @{ DuplicateFilesEveryDays = 7 }); LogRoot = $logs }
+        $r = Invoke-StepBody $step $vars
+        $r.Note | Should -Be "1 file(s) stored more than once, $(Format-Size 2GB) in extra copies"
+        $r.Output | Should -Contain '      C:\b'
+        (Invoke-StepBody $step $vars).Note | Should -BeLike 'not due until *'
+    }
+}
+
+Describe 'Backups' {
+    It 'warns when nothing backs up the files' {
+        Mock Get-BackupState { @{ OneDriveFolders = @(); FileHistory = $false; SystemImage = $null } }
+        $r = Invoke-StepBody (Get-TestStep 'Backups') @{ Settings = (New-TestSettings @{}) }
+        $r.Note | Should -Be 'no backups found'
+        @($r.Output -like 'WARNING: Your files are not backed up*').Count | Should -Be 1
+    }
+    It 'sums up what backs them up' {
+        Mock Get-BackupState { @{ OneDriveFolders = @('Desktop', 'Documents'); FileHistory = $true; SystemImage = $null } }
+        $r = Invoke-StepBody (Get-TestStep 'Backups') @{ Settings = (New-TestSettings @{}) }
+        $r.Note | Should -Be 'OneDrive: Desktop, Documents, File History on'
+        @($r.Output -like 'WARNING*').Count | Should -Be 0
+    }
+}
+
+Describe 'Optional updates' {
+    It 'lists what Windows Update has waiting' {
+        Mock Get-WaitingUpdates {
+            [pscustomobject]@{ Title = 'AMD - Display - 32.0'; Kind = 'driver'; Optional = $true; Bytes = 900MB }
+            [pscustomobject]@{ Title = '2026-12 Preview update'; Kind = 'software'; Optional = $true; Bytes = 300MB }
+            [pscustomobject]@{ Title = 'Defender update'; Kind = 'software'; Optional = $false; Bytes = 1MB }
+        }
+        $r = Invoke-StepBody (Get-TestStep 'Optional updates') @{ Settings = (New-TestSettings @{}) }
+        $r.Note | Should -Be '3 waiting (1 driver(s), 2 optional)'
+        @($r.Output -like '*AMD - Display - 32.0 (optional)').Count | Should -Be 1
+    }
+    It 'says when none are waiting' {
+        Mock Get-WaitingUpdates { }
+        (Invoke-StepBody (Get-TestStep 'Optional updates') @{ Settings = (New-TestSettings @{}) }).Note | Should -Be 'none waiting'
+    }
+}
+
+Describe 'Defender scan' {
+    BeforeAll {
+        $step = Get-TestStep 'Defender scan'
+        Mock Start-MpScan { }
+        Mock Get-MpThreat { [pscustomobject]@{ ThreatID = 7; ThreatName = 'Trojan:Win32/Test' } }
+    }
+    It 'runs a quick scan and says what it found' {
+        Mock Get-MpComputerStatus { [pscustomobject]@{ AntivirusEnabled = $true; AMRunningMode = 'Normal' } }
+        Mock Get-MpThreatDetection { [pscustomobject]@{ ThreatID = 7; InitialDetectionTime = (Get-Date); Resources = @('file:_C:\x.exe'); ActionSuccess = $true } }
+        $vars = @{ Settings = (New-TestSettings @{ DefenderScanEveryDays = 7 }); LogRoot = (Join-Path $TestTemp 'scan-logs') }
+        $r = Invoke-StepBody $step $vars
+        $r.Note | Should -Be 'quick scan found 1 threat(s)'
+        $r.Output | Should -Contain 'WARNING: Defender found Trojan:Win32/Test in file:_C:\x.exe - dealt with.'
+        Should -Invoke Start-MpScan -Times 1 -Exactly
+        (Invoke-StepBody $step $vars).Note | Should -BeLike 'not due until *'
+    }
+    It 'leaves it to another antivirus' {
+        Mock Get-MpComputerStatus { [pscustomobject]@{ AntivirusEnabled = $true; AMRunningMode = 'Passive Mode' } }
+        $vars = @{ Settings = (New-TestSettings @{ DefenderScanEveryDays = 7 }); LogRoot = (Join-Path $TestTemp 'scan-logs-2') }
+        (Invoke-StepBody $step $vars).Note | Should -BeLike "Defender isn't the antivirus in charge (Passive Mode)*"
+        Should -Invoke Start-MpScan -Times 0 -Exactly
     }
 }
