@@ -10,10 +10,19 @@ from the next run). Before changing anything it makes a restore point, saves lis
 installed, and backs up the drivers. Afterwards it shows what changed, checks security settings
 (new administrators, unsigned drivers, tamper protection, the Guest account, SMBv1), what starts
 with Windows, drive and battery health, whether the graphics driver or the BIOS is old (with where
-to get a newer one), crashes, startup time, activation, Windows' support end date and whether
-Chrome, Edge and Firefox are current, which folders grew, which apps you haven't opened in
-`UnusedAppDays` (90) days and how much space they take, and (monthly) repairs Windows' own system
-files.
+to get a newer one), crashes, startup time, activation, Windows' support end date, what is waiting
+for a restart, Windows updates that keep failing (with what usually fixes the error), whether
+Chrome, Edge and Firefox are current (starting Chrome's and Edge's own updaters when one is behind,
+`UpdateBrowsers`), which folders grew, which apps you haven't opened in `UnusedAppDays` (90) days
+and how much space they take (runtimes, shell extensions and anti-cheat services left out, and
+whatever `UnusedAppsIgnore` names), what in Downloads could go (installers of apps that are
+installed now, and files of 100 MB or more untouched for `DownloadsOldDays` (90) days), and
+(monthly) repairs Windows' own system files. Store apps are updated through winget's `msstore`
+source as well as by the Store's own background scan, which can take hours to get to them.
+
+`KeepPackages` keeps packages on the version they have, whatever installed them: winget IDs, npm,
+pip, Chocolatey and PowerShell Gallery package names, and VS Code extension IDs (VS Code can only
+update all its extensions, so the kept ones are put back afterwards).
 
 ## Running it
 
@@ -23,10 +32,18 @@ shows a summary and a Windows notification (click it to open the run's report), 
 
 Or double-click **`menu.cmd`** for a window with everything, on three tabs like the settings
 window: **Update** (everything, check what would update, stop the run going on, clean up now with
-the space the cleanup items take up, only the steps you tick, or all but those), **Reports** (the
-last report, the history, the restore points with the space they use and a button to make one
-now, clearing all runs and the history, the steps) and **Setup** (settings, the scheduled runs,
-the desktop shortcut, the tray icon). Clearing asks first and moves everything to the Recycle Bin,
+the space the cleanup items take up, the unused apps, only the steps you tick, or all but those),
+**Reports** (the last report, the history, going back to an older version, comparing two runs,
+the restore points with the space they use and a button to make one now, clearing all runs and the
+history, the steps) and **Setup** (settings, the scheduled runs, the desktop shortcut, the tray
+icon). **Show the unused apps** lists what the last run found: tick apps to uninstall them (each
+one's own uninstaller opens, after you say yes to each; Steam and other launchers finish it there)
+or to leave them out of the list from now on (`UnusedAppsIgnore`). **Go back to an older version**
+lists what a run changed: pick a winget, npm, pip, VS Code, Chocolatey or PowerShell module update
+to put the version from before back (the command runs in a window of its own), and to keep it there
+(`KeepPackages`). **Compare two runs** opens a page with both runs side by side: each step's result,
+note and minutes (the ones that differ first), the measurements and free space, and the apps and
+packages installed at the end of each that differ. Clearing asks first and moves everything to the Recycle Bin,
 except the driver backups and the `state` folder the checks compare with. Its top line says how
 the last run went (green, yellow or red), or while a run is going on which step it's on and for
 how long; below it, whether runs are scheduled and how much space the driver backups take. It
@@ -130,7 +147,9 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 
 - `update-logs\Report\<month>\<date>_<time>.html`: this run's report, with a bar of links at the
   top that stays in view:
-  - warnings, and which steps got worse or better **since the last run**;
+  - warnings, whether a **restart** is needed and why (Windows Update, half-installed Windows
+    components, an installer, a rename, files waiting to be replaced), and which steps got worse
+    or better **since the last run**;
   - each step's result, how long it took against how long it usually takes, its note and its log;
   - **what changed**: every app and package that was updated, added or removed, with old and new
     versions, and for winget, npm, pip, VS Code, Chocolatey and PowerShell modules the command that
@@ -164,7 +183,7 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
   shutdowns, app crashes and hangs, and apps updated. A drive wearing 5% or more within 30 days
   gets a warning.
 - `update-logs\state\`: what some steps saw last time, to point out what's new - startup apps,
-  administrator accounts, unsigned drivers, folder sizes.
+  administrator accounts, unsigned drivers, folder sizes; and the unused apps, for the menu.
 - Weekly digest (`WeeklyDigest`, Monday by default): on the first run on or after that day, a
   notification (and a push, with `PushNotifyUrl`) summing up the past week - runs, apps updated,
   free space change per drive, crashes, average startup time.
@@ -191,6 +210,7 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 | `lib\Settings.ps1` | Checks setting values, reads the help text from `settings.psd1`, writes `settings.local.psd1`. |
 | `lib\SettingsWindow.ps1` | The settings window. |
 | `lib\Menu.ps1` | The menu. |
+| `lib\MenuWindows.ps1` | The menu's windows for the unused apps, going back to an older version and comparing two runs. |
 | `steps\` | One file per step, run in file-name order: updates up to `799`, health checks `800`-`899`, disk cleanup `900`. |
 | `lib\Runner.ps1` | Loads step files and runs each step (own runspace, time limit, log, result). |
 | `lib\StepHelpers.ps1` | Functions you can use inside steps (`Set-StepNote`, `Test-Tool`, ...). |

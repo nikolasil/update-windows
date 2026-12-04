@@ -179,6 +179,7 @@ function Write-RunSummary([bool]$Notify, [hashtable]$Info) {
         Write-Host ""
         Write-Host "Restart required to finish installing updates." -ForegroundColor Yellow
         Write-Log $log "RESTART REQUIRED"
+        foreach ($r in @($Info.RestartReasons)) { Write-Host "  - $r" -ForegroundColor Yellow; Write-Log $log "  - $r" }
     }
 
     foreach ($s in @($Info.Slow)) {

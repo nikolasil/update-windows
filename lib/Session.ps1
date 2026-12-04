@@ -56,12 +56,16 @@ function Get-DefaultSettings {
         NetworkRetryDelaySeconds = 60
         DisabledSteps            = @()
         WingetExclude            = @()
+        KeepPackages             = @()
+        UpdateBrowsers           = $true
         WindowsUpdateSkipDrivers = $false
         WindowsUpdateSkipKBs     = @()
         DriverBackupsToKeep      = 2
         DriverBackupsMaxGB       = 10
         SelfUpdate               = 'pull'
         UnusedAppDays            = 90
+        UnusedAppsIgnore         = @()
+        DownloadsOldDays         = 90
         GraphicsDriverMaxAgeDays = 365
         BiosMaxAgeDays           = 730
         UpgradeAllPipPackages    = $true

@@ -133,6 +133,18 @@ function ConvertTo-SettingText($Value) {
     "'$("$Value" -replace "'", "''")'"
 }
 
+# Adds $Items to the list setting $Name in settings.local.psd1 (in the folder $Root), keeping
+# everything else; the menu uses it for KeepPackages and UnusedAppsIgnore. Returns the new list.
+function Add-LocalSettingItems([string]$Root, [string]$Name, [string[]]$Items) {
+    $mainPath = Join-Path $Root 'settings.psd1'; $localPath = Join-Path $Root 'settings.local.psd1'
+    $base = Read-Settings $mainPath $null
+    $values = Read-Settings $mainPath $localPath
+    $list = @(@($values[$Name]) + @($Items) | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim() } | Select-Object -Unique)
+    $values[$Name] = [string[]]$list
+    [void](Save-LocalSettings $localPath $values $base)
+    $list
+}
+
 # Writes settings.local.psd1 with the settings in $Values that differ from $Base (settings.psd1 and
 # the defaults); the rest keep following settings.psd1. Returns the names written. $Comment: the
 # lines at the top (the settings window's Export writes its own).

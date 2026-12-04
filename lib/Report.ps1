@@ -71,6 +71,23 @@ function Get-UndoCommand($Change) {
     }
 }
 
+# The runs whose app lists were saved (update-logs\App lists\<month>\<date>_<time>\before and after),
+# newest first: Run ('yyyy-MM-dd HH:mm'), Before, After (folders; After is $null when the run didn't
+# get that far).
+function Get-AppListRuns([string]$LogRoot) {
+    @(Get-ChildItem -LiteralPath (Join-Path $LogRoot 'App lists') -Directory -ErrorAction SilentlyContinue |
+        Get-ChildItem -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})' } |
+        Sort-Object Name -Descending | ForEach-Object {
+            $null = $_.Name -match '^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})'
+            $before = Join-Path $_.FullName 'before'; $after = Join-Path $_.FullName 'after'
+            [pscustomobject]@{
+                Run    = "$($Matches[1]) $($Matches[2]):$($Matches[3])"
+                Before = $(if (Test-Path -LiteralPath $before) { $before })
+                After  = $(if (Test-Path -LiteralPath $after) { $after })
+            }
+        })
+}
+
 # Everything that was added, removed or changed version between two app list folders.
 # Lists missing from either side are skipped (e.g. a tool installed during the run).
 function Compare-AppLists([string]$BeforeDir, [string]$AfterDir) {
@@ -296,7 +313,11 @@ function Write-RunReport([hashtable]$Info) {
     $nav = [ordered]@{ steps = 'Steps' }
     $b = @()
 
-    if ($Info.Restart) { $b += '<div class="box red"><strong>Restart required</strong> to finish installing updates.</div>' }
+    if ($Info.Restart) {
+        $why = @($Info.RestartReasons | Where-Object { $_ })
+        $b += '<div class="box red"><strong>Restart required</strong> to finish installing updates.' +
+              $(if ($why.Count) { '<ul>' + (($why | ForEach-Object { "<li>$(ConvertTo-HtmlText $_)</li>" }) -join '') + '</ul>' }) + '</div>'
+    }
     foreach ($w in @($Info.Warnings)) { $b += "<div class=`"box`">$(ConvertTo-HtmlText $w)</div>" }
 
     # What got better or worse since the run before.
@@ -461,6 +482,93 @@ function Write-RunReport([hashtable]$Info) {
           $(if ($failed.Count) { "<span class=`"fail`">$($failed.Count) failed.</span>" } else { '<span class="ok">Nothing failed.</span>' }) + '</p>'
     $h += $b
     $h += "<p class=`"sub`">$($links -join ' &middot; ')</p>$OpenDetailsScript</body></html>"
+    Set-Content -LiteralPath $path -Value $h -Encoding UTF8
+    $path
+}
+
+# A page comparing two runs ($RunA older, $RunB newer; 'yyyy-MM-dd HH:mm'): each step's result, note
+# and minutes in both, the measurements and free space of both, and the installed apps and packages
+# that differ between them (from the app lists saved at the end of each run). Writes
+# update-logs\Compare.html and returns its path.
+function Write-RunComparePage([string]$RunA, [string]$RunB) {
+    if ($RunA -gt $RunB) { $RunA, $RunB = $RunB, $RunA }
+    $history = @(Get-RunHistory)
+    $reports = Get-ReportLinks
+    $link = { param($r) $t = ConvertTo-HtmlText $r; if ($reports[$r]) { "<a href=`"$($reports[$r])`">$t</a>" } else { $t } }
+    $b = @()
+
+    # Steps.
+    $a = @{}; $bb = @{}
+    foreach ($r in @($history | Where-Object Run -eq $RunA)) { $a[$r.Step] = $r }
+    foreach ($r in @($history | Where-Object Run -eq $RunB)) { $bb[$r.Step] = $r }
+    $steps = @(@($history | Where-Object { $_.Run -in $RunA, $RunB }) | ForEach-Object Step | Select-Object -Unique)
+    $differ = @($steps | Where-Object { "$($a[$_].Status)|$($a[$_].Note)" -ne "$($bb[$_].Status)|$($bb[$_].Note)" })
+    $b += "<h2 id=`"steps`">Steps</h2><p class=`"sub`">$($differ.Count) of $($steps.Count) steps went differently. Rows that differ are first.</p>"
+    $b += "<table><thead><tr><th>Step</th><th>$(& $link $RunA)</th><th>Note</th><th>Min</th><th>$(& $link $RunB)</th><th>Note</th><th>Min</th></tr></thead><tbody>"
+    foreach ($s in @($differ) + @($steps | Where-Object { $differ -notcontains $_ })) {
+        $cell = {
+            param($row)
+            if (-not $row) { return '<td class="sub">not run</td><td></td><td></td>' }
+            "<td class=`"$(Get-StatusClass $row.Status)`">$(ConvertTo-HtmlText $row.Status)</td><td>$(ConvertTo-HtmlText $row.Note)</td><td class=`"num`">$($row.Minutes)</td>"
+        }
+        $b += "<tr><td>$(if ($differ -contains $s) { "<strong>$(ConvertTo-HtmlText $s)</strong>" } else { ConvertTo-HtmlText $s })</td>$(& $cell $a[$s])$(& $cell $bb[$s])</tr>"
+    }
+    $b += '</tbody></table>'
+
+    # Measurements and free space.
+    $trends = @(Get-TrendRows)
+    $rows = @(foreach ($m in @($trends | Where-Object { $_.Run -in $RunA, $RunB } | ForEach-Object { "$($_.Measure)|$($_.Item)" } | Select-Object -Unique)) {
+        $measure, $item = $m -split '\|', 2
+        $va = @($trends | Where-Object { $_.Run -eq $RunA -and $_.Measure -eq $measure -and $_.Item -eq $item })
+        $vb = @($trends | Where-Object { $_.Run -eq $RunB -and $_.Measure -eq $measure -and $_.Item -eq $item })
+        [pscustomobject]@{ What = $measure; Of = $item; A = $(if ($va.Count) { [double]$va[0].Value }); B = $(if ($vb.Count) { [double]$vb[0].Value }) }
+    })
+    $disk = @(Get-DiskSpaceRows)
+    foreach ($d in @($disk | Where-Object { $_.Run -in $RunA, $RunB } | ForEach-Object Drive | Select-Object -Unique)) {
+        $da = @($disk | Where-Object { $_.Run -eq $RunA -and $_.Drive -eq $d }); $db = @($disk | Where-Object { $_.Run -eq $RunB -and $_.Drive -eq $d })
+        $rows += [pscustomobject]@{ What = 'Free GB'; Of = $d; A = $(if ($da.Count) { [double]$da[0].FreeGB }); B = $(if ($db.Count) { [double]$db[0].FreeGB }) }
+    }
+    if ($rows.Count) {
+        $b += '<h2 id="measurements">Measurements</h2>'
+        $b += "<table><thead><tr><th>What</th><th>Of</th><th>$(ConvertTo-HtmlText $RunA)</th><th>$(ConvertTo-HtmlText $RunB)</th><th>Change</th></tr></thead><tbody>"
+        foreach ($r in $rows) {
+            $change = if ($null -ne $r.A -and $null -ne $r.B) { Format-Change ([math]::Round($r.B - $r.A, 1)) }
+            $b += "<tr><td>$(ConvertTo-HtmlText $r.What)</td><td>$(ConvertTo-HtmlText $r.Of)</td><td class=`"num`">$($r.A)</td><td class=`"num`">$($r.B)</td><td class=`"num`">$change</td></tr>"
+        }
+        $b += '</tbody></table>'
+    }
+
+    # Installed apps and packages.
+    $lists = @(Get-AppListRuns $Run.LogRoot)
+    $la = $lists | Where-Object Run -eq $RunA | Select-Object -First 1
+    $lb = $lists | Where-Object Run -eq $RunB | Select-Object -First 1
+    $b += '<h2 id="apps">Installed apps and packages</h2>'
+    $dirA = if ($la) { if ($la.After) { $la.After } else { $la.Before } }
+    $dirB = if ($lb) { if ($lb.After) { $lb.After } else { $lb.Before } }
+    if (-not $dirA -or -not $dirB) {
+        $b += "<p>The lists of installed apps of $(if (-not $dirA) { ConvertTo-HtmlText $RunA } else { ConvertTo-HtmlText $RunB }) weren't saved (SaveAppLists), or were cleared.</p>"
+    } else {
+        $changes = @(Compare-AppLists $dirA $dirB)
+        if (-not $changes.Count) { $b += '<p>The same apps and packages, at the same versions.</p>' }
+        else {
+            $b += "<p class=`"sub`">$($changes.Count) differ, as installed at the end of each run.</p>"
+            $b += "<table><thead><tr><th>Where</th><th>Name</th><th>$(ConvertTo-HtmlText $RunA)</th><th>$(ConvertTo-HtmlText $RunB)</th></tr></thead><tbody>"
+            foreach ($c in $changes) {
+                $b += "<tr><td>$(ConvertTo-HtmlText $c.List)</td><td>$(ConvertTo-HtmlText $c.Name)</td>" +
+                      "<td>$(if ($c.Before) { ConvertTo-HtmlText $c.Before } else { '<em>not installed</em>' })</td>" +
+                      "<td>$(if ($c.After) { ConvertTo-HtmlText $c.After } else { '<em>not installed</em>' })</td></tr>"
+            }
+            $b += '</tbody></table>'
+        }
+    }
+
+    $path = Join-Path $Run.LogRoot 'Compare.html'
+    $h = @("<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>Runs $RunA and $RunB</title>$ReportStyle</head><body>")
+    $h += '<nav class="top"><a class="home" href="#">Two runs</a><a href="#steps">Steps</a><a href="#measurements">Measurements</a><a href="#apps">Apps</a><a href="History.html">All runs</a></nav>'
+    $h += "<h1>$(ConvertTo-HtmlText $RunA) and $(ConvertTo-HtmlText $RunB)</h1>"
+    $h += $b
+    $h += '</body></html>'
+    New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
     Set-Content -LiteralPath $path -Value $h -Encoding UTF8
     $path
 }

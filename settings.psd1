@@ -58,6 +58,14 @@
     # winget package IDs to leave on their current version, e.g. @('Microsoft.VisualStudio.2022.Community').
     # They are pinned only while the run upgrades; any pins of your own are left as they are.
     WingetExclude            = @()
+    # Packages to keep on the version they have now, of any kind: winget IDs, npm, pip, Chocolatey
+    # and PowerShell Gallery package names, VS Code extension IDs, e.g. @('typescript', 'requests').
+    # The menu's "Go back to an older version" can add one when it puts an older version back.
+    KeepPackages             = @()
+
+    # Start Chrome's and Edge's own updaters when one is behind (they update without opening; the new
+    # version is used once the browser restarts). $false = only say it's behind.
+    UpdateBrowsers           = $true
 
     # Upgrade every outdated pip package (not just pip itself) for each Python.
     UpgradeAllPipPackages    = $true
@@ -104,6 +112,12 @@
     # List the apps not used in this many days, biggest first (from the times Windows last started
     # their programs). 0 = don't check.
     UnusedAppDays            = 90
+    # Apps to leave out of that list, whole names or parts, e.g. @('7-Zip'). (Runtimes, shell
+    # extensions and anti-cheat services are always left out.) The menu's list can add them.
+    UnusedAppsIgnore         = @()
+    # List the installers in Downloads for apps that are installed now, and files of 100 MB or more
+    # there not changed in this many days. 0 = don't check.
+    DownloadsOldDays         = 90
     # Warn when the graphics driver is older than this many days, with where to get a new one.
     # 0 = don't check.
     GraphicsDriverMaxAgeDays = 365

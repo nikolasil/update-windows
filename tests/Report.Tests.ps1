@@ -23,7 +23,7 @@ Describe 'Run history and reports' {
         $slow = @(Get-SlowSteps $usual)
         $changes = @([pscustomobject]@{ List = 'Programs'; Name = 'Firefox <x>'; Before = '133.0'; After = '134.0' })
         $report = Write-RunReport @{ Warnings = @('Running on battery & stuff'); Suggestions = @(@{ Name = 'Fake <tool>'; Note = 'n' })
-                                     Restart = $true; Slow = $slow; Usual = $usual; Changes = $changes
+                                     Restart = $true; RestartReasons = @('Windows Update installed updates <x>'); Slow = $slow; Usual = $usual; Changes = $changes
                                      Drives = @(@{ Drive = 'C:'; Label = ''; FreeGB = 40; SizeGB = 500 })
                                      DrivesBefore = @([pscustomobject]@{ Run = '2026-01-01 10:00'; Drive = 'C:'; FreeGB = '45.5'; SizeGB = '500' })
                                      Grown = @([pscustomobject]@{ Path = 'C:\Users\me\Downloads'; Bytes = 3GB })
@@ -40,7 +40,7 @@ Describe 'Run history and reports' {
         $slow[0].Step | Should -Be 'Ok'
     }
     It 'the report shows results, warnings and the restart' {
-        $html | Should -Match 'Restart required'
+        $html | Should -Match 'Restart required</strong> to finish installing updates\.<ul><li>Windows Update installed updates &lt;x&gt;</li></ul>'
         $html | Should -Match 'battery &amp; stuff'
         $html | Should -Match 'FAILED \(exit code 3\)'
         $html | Should -Match '\(slow\)'
@@ -205,6 +205,34 @@ Describe 'What changed (app lists)' {
     It 'has no command to go back for programs, or for new ones' {
         Get-UndoCommand $byName['Firefox'] | Should -BeNullOrEmpty
         Get-UndoCommand $byName['New App'] | Should -BeNullOrEmpty
+    }
+    It 'finds the runs whose lists were saved, and compares two runs on a page' {
+        $logs = Join-Path $TestTemp 'compare-logs'
+        $Run = @{ LogRoot = $logs }
+        $a = Join-Path $logs 'App lists\2026-12\2026-12-01_030000'; $b = Join-Path $logs 'App lists\2026-12\2026-12-02_030000'
+        foreach ($d in "$a\before", "$a\after", "$b\before") { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+        Set-Content -LiteralPath "$a\after\pip-3.12.txt" -Value 'requests==2.31.0'
+        Set-Content -LiteralPath "$b\before\pip-3.12.txt" -Value "requests==2.32.0`nrich==14.0"
+        $runs = @(Get-AppListRuns $logs)
+        @($runs | ForEach-Object Run) | Should -Be @('2026-12-02 03:00', '2026-12-01 03:00')
+        $runs[0].After | Should -BeNullOrEmpty
+        $runs[1].After | Should -Be "$a\after"
+
+        @([pscustomobject]@{ Run = '2026-12-01 03:00'; Step = 'pip'; Status = 'OK'; Minutes = 1; Note = 'nothing to update' }
+          [pscustomobject]@{ Run = '2026-12-01 03:00'; Step = 'WSL'; Status = 'OK'; Minutes = 1; Note = 'same' }
+          [pscustomobject]@{ Run = '2026-12-02 03:00'; Step = 'pip'; Status = 'FAILED (exit code 1)'; Minutes = 2; Note = '' }
+          [pscustomobject]@{ Run = '2026-12-02 03:00'; Step = 'WSL'; Status = 'OK'; Minutes = 1; Note = 'same' }) |
+            Export-Csv -LiteralPath (Join-Path $logs 'history.csv') -NoTypeInformation -Encoding UTF8
+        @([pscustomobject]@{ Run = '2026-12-01 03:00'; Drive = 'C:'; Label = ''; FreeGB = '50'; SizeGB = '500' }
+          [pscustomobject]@{ Run = '2026-12-02 03:00'; Drive = 'C:'; Label = ''; FreeGB = '42.5'; SizeGB = '500' }) |
+            Export-Csv -LiteralPath (Join-Path $logs 'disk-space.csv') -NoTypeInformation -Encoding UTF8
+        $page = Get-Content -LiteralPath (Write-RunComparePage '2026-12-02 03:00' '2026-12-01 03:00') -Raw
+        $page | Should -Match '<h1>2026-12-01 03:00 and 2026-12-02 03:00</h1>'
+        $page | Should -Match '1 of 2 steps went differently'
+        $page | Should -Match '(?s)<tbody>\s*<tr><td><strong>pip</strong></td><td class="ok">OK</td>.*<td class="fail">FAILED \(exit code 1\)</td>'
+        $page | Should -Match '<td>Free GB</td><td>C:</td><td class="num">50</td><td class="num">42.5</td><td class="num">-7.5</td>'
+        $page | Should -Match '<td>requests</td><td>2.31.0</td><td>2.32.0</td>'
+        $page | Should -Match '<td>rich</td><td><em>not installed</em></td><td>14.0</td>'
     }
     It 'saves real app lists from this PC' {
         $dir = Join-Path $TestTemp 'apps\real'

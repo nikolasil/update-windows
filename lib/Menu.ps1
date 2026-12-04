@@ -15,6 +15,8 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = 'While a run is going on: stops the step running now, and the rest are not run. The report says what was done.' }
         @{ Key = 'cleanup'; Tab = 'Update'; Label = 'Clean up now'; Args = @('-Only', 'Disk cleanup')
            Help = "Runs the Disk cleanup step only (what it removes is on the Cleanup tab of the settings). $CleanupTotal" }
+        @{ Key = 'unused'; Tab = 'Update'; Label = 'Show the unused apps'; Action = 'UnusedApps'
+           Help = "Apps you haven't opened in a while and the space they take (as of the last run). Tick some to uninstall them, or to leave them out of the list." }
         @{ Key = 'only'; Tab = 'Update'; Label = 'Update only the ticked steps'; Action = 'Only'
            Help = 'Tick the steps to run below, then click. Point at a step for when it last ran and how it went.' }
         @{ Key = 'skip'; Tab = 'Update'; Label = 'Update all but the ticked steps'; Action = 'Skip'
@@ -23,6 +25,10 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = "The last run's results, what changed, warnings, and how long each step took." }
         @{ Key = 'history'; Tab = 'Reports'; Label = 'Open the history'; Action = 'History'
            Help = 'Every run in one table, with charts of free space, crashes, startup time and drive health.' }
+        @{ Key = 'undo'; Tab = 'Reports'; Label = 'Go back to an older version'; Action = 'Undo'
+           Help = "What a run updated (winget, npm, pip, VS Code, Chocolatey, PowerShell modules). Pick one to put back the version from before, and keep it there if you like." }
+        @{ Key = 'compare'; Tab = 'Reports'; Label = 'Compare two runs'; Action = 'Compare'
+           Help = 'Pick two runs to see side by side how each step went, the measurements, and the apps and packages that differ.' }
         @{ Key = 'restore'; Tab = 'Reports'; Label = 'Show the restore points'; Action = 'RestorePoints'
            Help = 'The points System Restore can take Windows back to, and the space they use. The Restore point step makes one before a run (at most one a day).' }
         @{ Key = 'clear'; Tab = 'Reports'; Label = 'Clear all runs and history'; Action = 'ClearHistory'
@@ -111,6 +117,9 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
             if (Test-Path -LiteralPath $page) { Start-Process $page } else { return 'No runs recorded yet.' }
         }
         'RestorePoints' { Show-RestorePoints }
+        'UnusedApps' { return Show-UnusedApps $Root }
+        'Undo' { return Show-UndoWindow $Root }
+        'Compare' { return Show-CompareRuns }
         'ClearHistory' {
             if (Test-RunInProgress) { return 'A run is going on. Clear the runs once it has finished.' }
             $items = @(Get-RunDataItems $Run.LogRoot)

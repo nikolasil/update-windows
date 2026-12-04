@@ -1,9 +1,11 @@
-# Upgrades all Chocolatey packages.
+# Upgrades all Chocolatey packages, except those in KeepPackages.
 @{
     Name     = 'Chocolatey packages'
     Requires = 'choco'
     Run      = {
-        choco upgrade all -y --no-progress | Tee-Object -Variable out
+        $keep = @(Get-KeptPackages)
+        $except = @(if ($keep.Count) { "--except=`"$($keep -join ',')`"" })
+        choco upgrade all -y --no-progress @except | Tee-Object -Variable out
         foreach ($line in $out) {
             if ($line -match 'Chocolatey upgraded (\d+)/(\d+) packages') { Set-StepNote "$($Matches[1]) of $($Matches[2]) upgraded" }
         }

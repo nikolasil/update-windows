@@ -13,6 +13,39 @@ function Test-RestartPending {
     [bool]($keys | Where-Object { Test-Path $_ })
 }
 
+# What is waiting for a restart, read from the registry: @{ WindowsUpdate; Servicing; Installer;
+# Renamed (bool each); FileRenames (the files waiting to be replaced or deleted) }.
+function Get-RestartPendingState {
+    $sm = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue
+    $active = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ActiveComputerName' -ErrorAction SilentlyContinue).ComputerName
+    $next = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName' -ErrorAction SilentlyContinue).ComputerName
+    @{
+        WindowsUpdate = Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'
+        Servicing     = Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'
+        Installer     = [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Updates' -Name UpdateExeVolatile -ErrorAction SilentlyContinue).UpdateExeVolatile
+        Renamed       = [bool]($active -and $next -and $active -ne $next)
+        FileRenames   = @($sm.PendingFileRenameOperations)
+    }
+}
+
+# Why a restart is pending, in words, from Get-RestartPendingState: one line per reason, none when
+# nothing is waiting. The files waiting to be replaced are named (the first 3).
+function Get-RestartPendingReasons([hashtable]$State = (Get-RestartPendingState)) {
+    if ($State.WindowsUpdate) { 'Windows Update installed updates that finish on restart' }
+    if ($State.Servicing) { 'Windows components (servicing) are part-way installed' }
+    if ($State.Installer) { 'an app installer asked for a restart' }
+    if ($State.Renamed) { 'the computer was renamed' }
+    # Pairs of (file, new name or empty = delete); the paths start with \??\.
+    $files = @(for ($i = 0; $i -lt @($State.FileRenames).Count; $i += 2) {
+        $f = "$(@($State.FileRenames)[$i])" -replace '^\\\?\?\\', '' -replace '^\*\d+', ''
+        if ($f.Trim()) { Split-Path $f -Leaf }
+    })
+    if ($files.Count) {
+        $names = @($files | Select-Object -Unique)
+        "$($files.Count) file(s) are waiting to be replaced or deleted ($(($names | Select-Object -First 3) -join ', ')$(if ($names.Count -gt 3) { ', ...' }))"
+    }
+}
+
 # Sets the short note shown next to the step in the summary, e.g. "5 updated".
 # It works by writing a marker line to the step's output, so call it as a plain
 # statement (don't assign or pipe its result). The last note a step sets wins.
@@ -408,8 +441,9 @@ function Save-StepDone([string]$Key) {
     Set-Content -LiteralPath (Join-Path $dir "$Key.txt") -Value (Get-Date -Format 's') -Encoding UTF8
 }
 
-# Pins the winget packages in WingetExclude so "winget upgrade --all" leaves them alone, and returns
-# the IDs it pinned. Pins that already existed are left as they are (and not returned).
+# Pins the winget packages in WingetExclude, and those in KeepPackages that are winget IDs, so
+# "winget upgrade --all" leaves them alone, and returns the IDs it pinned. Pins that already existed
+# are left as they are (and not returned).
 function Add-WingetExclusions {
     $added = @()
     foreach ($id in @($Settings.WingetExclude | Where-Object { $_ })) {
@@ -417,8 +451,24 @@ function Add-WingetExclusions {
         if ($LASTEXITCODE -eq 0) { $added += $id; Write-Host "Excluded $id from this run (WingetExclude)." }
         else { Write-Host "Not pinning $id - it isn't installed or is already pinned." }
     }
+    # KeepPackages names packages of every kind: only the ones winget knows get pinned, quietly.
+    foreach ($id in @(Get-KeptPackages | Where-Object { $_ -match '^[^\s.]+\.\S+$' -and $added -notcontains $_ -and @($Settings.WingetExclude) -notcontains $_ })) {
+        winget pin add --id $id --exact --accept-source-agreements --disable-interactivity *> $null
+        if ($LASTEXITCODE -eq 0) { $added += $id; Write-Host "Kept $id at its version (KeepPackages)." }
+    }
     $global:LASTEXITCODE = 0
     $added
+}
+
+# The packages in KeepPackages: names of winget, npm, pip, Chocolatey or PowerShell Gallery packages,
+# or VS Code extension IDs, that the steps leave on the version they have.
+function Get-KeptPackages {
+    @($Settings.KeepPackages | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim() })
+}
+
+# Whether KeepPackages names this package (case doesn't matter).
+function Test-KeptPackage([string]$Name) {
+    @(Get-KeptPackages) -contains $Name
 }
 
 # Removes the pins Add-WingetExclusions added, so nothing is left changed after the run.
@@ -552,6 +602,54 @@ function Get-LatestBrowserVersion([string]$Name, [string]$Installed) {
     } catch { return $null }
 }
 
+# The browser's own updater, to update it without opening it: @{ Path; Arguments }, or $null (Firefox
+# updates itself while it's open; the winget step updates it too when winget installed it).
+function Get-BrowserUpdater([string]$Name, [string[]]$Roots = @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA)) {
+    foreach ($root in @($Roots | Where-Object { $_ })) {
+        if ($Name -eq 'Chrome') {
+            # The newer Google updater keeps one folder per version; the older one has GoogleUpdate.exe.
+            $new = Get-ChildItem -LiteralPath (Join-Path $root 'Google\GoogleUpdater') -Directory -ErrorAction SilentlyContinue |
+                Where-Object { (ConvertTo-Version $_.Name) -and (Test-Path -LiteralPath (Join-Path $_.FullName 'updater.exe')) } |
+                Sort-Object { ConvertTo-Version $_.Name } | Select-Object -Last 1
+            $scope = if ($root -eq $env:LOCALAPPDATA) { '--user' } else { '--system' }
+            if ($new) { return @{ Path = Join-Path $new.FullName 'updater.exe'; Arguments = @('--wake', $scope) } }
+            $old = Join-Path $root 'Google\Update\GoogleUpdate.exe'
+            if (Test-Path -LiteralPath $old) { return @{ Path = $old; Arguments = @('/ua', '/installsource', 'scheduler') } }
+        } elseif ($Name -eq 'Edge') {
+            $p = Join-Path $root 'Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe'
+            if (Test-Path -LiteralPath $p) { return @{ Path = $p; Arguments = @('/ua', '/installsource', 'scheduler') } }
+        }
+    }
+    $null
+}
+
+# The newest version a Chrome or Edge update has put next to the browser ($ExePath), waiting for the
+# browser to restart (each version has its own folder there), or $null.
+function Get-StagedBrowserVersion([string]$ExePath) {
+    $dir = if ($ExePath) { Split-Path $ExePath }
+    if (-not $dir) { return $null }
+    Get-ChildItem -LiteralPath $dir -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object { ConvertTo-Version $_.Name } | Where-Object { $_ } | Sort-Object | Select-Object -Last 1
+}
+
+# Starts the browser's updater and waits (up to $WaitSeconds) for the new version: @{ State =
+# 'updated' (it's in use now), 'staged' (applies when the browser restarts), 'waiting' (nothing yet)
+# or 'failed'; Version; Why }.
+function Update-Browser($Browser, $Updater, [version]$Want, [int]$WaitSeconds = 240) {
+    try { [void](Start-Process -FilePath $Updater.Path -ArgumentList $Updater.Arguments -WindowStyle Hidden -PassThru -ErrorAction Stop) }
+    catch { return @{ State = 'failed'; Why = "$_" } }
+    $deadline = (Get-Date).AddSeconds($WaitSeconds)
+    do {
+        Start-Sleep -Seconds 10
+        $now = @(Get-InstalledBrowsers | Where-Object { $_.Name -eq $Browser.Name })
+        $have = if ($now.Count) { ConvertTo-Version $now[0].Version }
+        if ($have -and $have -ge $Want) { return @{ State = 'updated'; Version = $now[0].Version } }
+        $staged = Get-StagedBrowserVersion $Browser.Path
+        if ($staged -and $staged -ge $Want) { return @{ State = 'staged'; Version = "$staged" } }
+    } while ((Get-Date) -lt $deadline)
+    @{ State = 'waiting' }
+}
+
 # "161.0.1" or "158.0.8127.91" as a [version]; $null for anything else.
 function ConvertTo-Version([string]$Text) {
     if ($Text -match '^\d+(\.\d+){1,3}') { [version]$Matches[0] } elseif ($Text -match '^\d+$') { [version]"$Text.0" }
@@ -625,7 +723,7 @@ function Get-ProgramLastRunTimes([string]$Folder = (Join-Path $env:SystemRoot 'P
 }
 
 # Installed programs with their folder: Name, Folder, Bytes (Windows' estimate; 0 if none), Installed
-# ([datetime] or $null).
+# ([datetime] or $null), Uninstall (the command that uninstalls it) and Key (its registry key).
 function Get-InstalledProgramFolders {
     $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
             'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -638,24 +736,162 @@ function Get-InstalledProgramFolders {
             if ($folder -in $skip -or -not (Test-Path -LiteralPath $folder -PathType Container)) { return }
             $installed = $null
             if ("$($_.InstallDate)" -match '^(\d{4})(\d{2})(\d{2})$') { try { $installed = Get-Date -Year $Matches[1] -Month $Matches[2] -Day $Matches[3] } catch { } }
-            [pscustomobject]@{ Name = $_.DisplayName; Folder = $folder; Bytes = [double]$_.EstimatedSize * 1KB; Installed = $installed }
+            [pscustomobject]@{ Name = $_.DisplayName; Folder = $folder; Bytes = [double]$_.EstimatedSize * 1KB; Installed = $installed
+                               Uninstall = "$($_.UninstallString)"; Key = "$($_.PSPath)" }
         }
 }
 
-# The apps ($Apps: Name, Exes (file names), Bytes, Installed) none of whose programs ran in the last
-# $Days days, biggest first: Name, LastUsed ($null: not since $Since), Bytes. Apps installed within
-# $Days, with no programs, or that can't be told apart from "not seen yet" are left out.
-function Select-UnusedApps($Apps, [hashtable]$Times, $Since, [int]$Days, [datetime]$Now = (Get-Date)) {
+# Whether an app stays off the unused apps list: runtimes, shell extensions and anti-cheat services
+# (nobody opens those), and the apps $Ignore (UnusedAppsIgnore) names, whole or in part.
+function Test-UnusedAppIgnored([string]$Name, [string[]]$Ignore) {
+    if ($Name -match '(?i)redistributable|\bruntime\b|shell extension|anti-?cheat') { return $true }
+    [bool]@($Ignore | Where-Object { "$_".Trim() -and $Name -like "*$("$_".Trim())*" }).Count
+}
+
+# The apps ($Apps: Name, Exes (file names), Bytes, Installed, Uninstall, Key) none of whose programs
+# ran in the last $Days days, biggest first: Name, LastUsed ($null: not since $Since), Bytes,
+# Uninstall, Key. Apps installed within $Days, with no programs, that can't be told apart from "not
+# seen yet", or that Test-UnusedAppIgnored leaves out ($Ignore) are left out.
+function Select-UnusedApps($Apps, [hashtable]$Times, $Since, [int]$Days, [datetime]$Now = (Get-Date), [string[]]$Ignore = @()) {
     $cutoff = $Now.AddDays(-$Days)
     @(foreach ($a in @($Apps)) {
         $exes = @($a.Exes)
         if (-not $exes.Count) { continue }
+        if (Test-UnusedAppIgnored $a.Name $Ignore) { continue }
         if ($a.Installed -and $a.Installed -gt $cutoff) { continue }
         $last = $exes | ForEach-Object { $Times["$_".ToUpperInvariant()] } | Where-Object { $_ } | Sort-Object | Select-Object -Last 1
         if ($last -and $last -gt $cutoff) { continue }
         if (-not $last -and (-not $Since -or $Since -gt $cutoff)) { continue }
-        [pscustomobject]@{ Name = $a.Name; LastUsed = $last; Bytes = [double]$a.Bytes }
+        [pscustomobject]@{ Name = $a.Name; LastUsed = $last; Bytes = [double]$a.Bytes; Uninstall = $a.Uninstall; Key = $a.Key }
     }) | Sort-Object Bytes -Descending
+}
+
+# The list the Unused apps step saved for the menu (state\unused-apps.json): @{ Run; Days; Since;
+# Apps (Name, Bytes, LastUsed, Uninstall, Key) }, or $null.
+function Read-UnusedAppsState([string]$Root) {
+    try { $s = Get-Content -LiteralPath (Join-Path $Root 'state\unused-apps.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return $null }
+    @{ Run = "$($s.Run)"; Days = [int]$s.Days; Since = "$($s.Since)"; Apps = @($s.Apps | Where-Object { $_ }) }
+}
+
+function Save-UnusedAppsState([string]$Root, [hashtable]$State) {
+    $dir = Join-Path $Root 'state'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    ConvertTo-Json -InputObject ([pscustomobject]@{ Run = $State.Run; Days = $State.Days; Since = $State.Since; Apps = @($State.Apps) }) -Depth 4 |
+        Set-Content -LiteralPath (Join-Path $dir 'unused-apps.json') -Encoding UTF8
+}
+
+# How to run an app's uninstall command (from the registry): @{ Url } for a link such as
+# steam://uninstall/123, otherwise @{ File; Arguments }; Windows Installer's "/I{...}" (which opens
+# the repair screen in some apps) becomes "/X{...}". $null for an empty command.
+function ConvertTo-UninstallCommand([string]$Text) {
+    $t = "$Text".Trim()
+    if (-not $t) { return $null }
+    if ($t -match '^[a-zA-Z][a-zA-Z0-9+.-]*://') { return @{ Url = $t } }
+    if ($t -match '(?i)msiexec(\.exe)?"?\s+/[IX]\s*(\{[0-9A-F-]+\})') { return @{ File = 'msiexec.exe'; Arguments = "/X$($Matches[2])" } }
+    if ($t -match '^"([^"]+)"\s*(.*)$') { return @{ File = $Matches[1]; Arguments = $Matches[2] } }
+    if ($t -match '(?i)^(.+?\.exe)(\s+(.*))?$') { return @{ File = $Matches[1]; Arguments = "$($Matches[3])" } }
+    @{ File = $t; Arguments = '' }
+}
+
+# ----- Downloads folder (steps\842-downloads.ps1) -----
+
+# Your Downloads folder (wherever it was moved to).
+function Get-DownloadsFolder {
+    $p = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction SilentlyContinue).'{374DE290-123F-4565-9164-39C4925E467B}'
+    if ($p) { [Environment]::ExpandEnvironmentVariables($p) } else { Join-Path $env:USERPROFILE 'Downloads' }
+}
+
+# The product name inside an .msi file, or $null.
+function Get-MsiProductName([string]$Path) {
+    $installer = $null; $db = $null; $view = $null
+    try {
+        $installer = New-Object -ComObject WindowsInstaller.Installer
+        $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, 0))
+        $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("SELECT Value FROM Property WHERE Property = 'ProductName'"))
+        [void]$view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+        $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+        if ($record) { $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1) }
+    } catch { $null }
+    finally {
+        if ($view) { try { [void]$view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null) } catch { } }
+        foreach ($o in @($view, $db, $installer)) { if ($o) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($o) } }
+    }
+}
+
+# The words of a product or installer name without versions, architectures and installer words:
+# "Node.js 22.1.0 (x64)" and "node-v22.1.0-x64.msi" both give "node js", "ChromeSetup.exe" "chrome".
+function ConvertTo-ProductKey([string]$Name) {
+    $text = $Name.ToLowerInvariant() -replace '\.(exe|msi|msix|msixbundle|appx|appxbundle)$', '' -replace '[^a-z0-9]+', ' '
+    $skip = '^(v?\d+[a-z]?\d*|x64|x86|amd64|arm64|win|win32|win64|windows|setup|installer|install|full|offline|online|web|stable|release|latest|bit|64bit|32bit|en|us|portable|user|system)$'
+    $words = @($text.Split(' ') | ForEach-Object { $_ -replace '(.{3,})(setup|installer)$', '$1' } | Where-Object { $_ -and $_ -notmatch $skip })
+    $words -join ' '
+}
+
+# The files in Downloads worth a look ($Files: Name, Path, Bytes, Date, Product (an installer's
+# product name, if known)), biggest first: installers of apps that are installed now ($Installed:
+# the installed programs' names), and other files of $MinBytes or more not changed in $Days days.
+# Each: Name, Path, Bytes, Date, Kind ('installer' or 'old'), App (the installed app it installs).
+function Select-DownloadsToReview($Files, [string[]]$Installed, [int]$Days, [double]$MinBytes = 100MB, [datetime]$Now = (Get-Date)) {
+    $cutoff = $Now.AddDays(-$Days)
+    $apps = @($Installed | Where-Object { $_ } | ForEach-Object { @{ Name = $_; Words = @((ConvertTo-ProductKey $_).Split(' ') | Where-Object { $_ }) } })
+    $vague = '^(microsoft|google|adobe|mozilla|the|for|and|app|apps|tool|tools|client|driver|drivers|update|pro)$'
+    @(foreach ($f in @($Files)) {
+        $app = $null
+        if ($f.Name -match '(?i)\.(exe|msi|msix|msixbundle|appx|appxbundle)$') {
+            # Its product name, or else its file name; every word of it in an installed app's name.
+            foreach ($source in @($f.Product, $f.Name)) {
+                $words = @((ConvertTo-ProductKey "$source").Split(' ') | Where-Object { $_ })
+                if (-not @($words | Where-Object { $_.Length -ge 3 -and $_ -notmatch $vague }).Count) { continue }
+                $app = $apps | Where-Object { $w = $_.Words; -not @($words | Where-Object { $w -notcontains $_ }).Count } | Select-Object -First 1
+                if ($app) { break }
+            }
+        }
+        if ($app) { [pscustomobject]@{ Name = $f.Name; Path = $f.Path; Bytes = [double]$f.Bytes; Date = $f.Date; Kind = 'installer'; App = $app.Name } }
+        elseif ($f.Date -lt $cutoff -and $f.Bytes -ge $MinBytes) { [pscustomobject]@{ Name = $f.Name; Path = $f.Path; Bytes = [double]$f.Bytes; Date = $f.Date; Kind = 'old'; App = $null } }
+    }) | Sort-Object Bytes -Descending
+}
+
+# ----- Failing Windows updates (steps\830-windows-status.ps1) -----
+
+# Windows Update's history of installs, newest first: Date, Title, ResultCode (2 = succeeded,
+# 3 = succeeded with errors, 4 = failed, 5 = cancelled), HResult.
+function Get-WindowsUpdateHistory([int]$Max = 300) {
+    $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+    $count = $searcher.GetTotalHistoryCount()
+    if (-not $count) { return @() }
+    @($searcher.QueryHistory(0, [math]::Min($count, $Max)) | Where-Object { $_.Operation -eq 1 -and $_.Title } | ForEach-Object {
+        [pscustomobject]@{ Date = $_.Date.ToLocalTime(); Title = $_.Title; ResultCode = [int]$_.ResultCode; HResult = [int]$_.HResult }
+    })
+}
+
+# The updates that keep failing ($Entries from Get-WindowsUpdateHistory): $MinFails or more failed
+# tries in the last $Days days, and none worked since. Each: Title, KB, Fails, LastTry, Code (like
+# 0x800F0922). An update is told apart by its KB number, or its title without one.
+function Select-FailingUpdates($Entries, [int]$Days = 60, [int]$MinFails = 2, [datetime]$Now = (Get-Date)) {
+    $cutoff = $Now.AddDays(-$Days)
+    $recent = @($Entries | Where-Object { $_.Date -ge $cutoff })
+    foreach ($g in @($recent | Group-Object { if ($_.Title -match 'KB\d+') { $Matches[0] } else { $_.Title } })) {
+        $tries = @($g.Group | Sort-Object Date)
+        $lastOk = @($tries | Where-Object { $_.ResultCode -in 2, 3 } | Select-Object -Last 1)
+        $fails = @($tries | Where-Object { $_.ResultCode -in 4, 5 -and (-not $lastOk.Count -or $_.Date -gt $lastOk[0].Date) })
+        if ($fails.Count -lt $MinFails) { continue }
+        $last = $fails[-1]
+        [pscustomobject]@{
+            Title = $last.Title; KB = $(if ($g.Name -match '^KB\d+$') { $g.Name }); Fails = $fails.Count; LastTry = $last.Date
+            Code = '0x' + ([int]$last.HResult).ToString('X8')
+        }
+    }
+}
+
+# What usually fixes a Windows Update error code, or $null when there's nothing specific to say.
+function Get-UpdateErrorHint([string]$Code) {
+    switch ($Code.ToUpperInvariant()) {
+        { $_ -in '0X80073712', '0X800F081F', '0X800F0831', '0X80073701', '0X800F0984' } { return "Windows' store of components is damaged: the System file check step (DISM) repairs it." }
+        '0X800F0922' { return 'Often too little space on the hidden System Reserved partition, or no connection to Microsoft during the install.' }
+        '0X80070070' { return 'Not enough free disk space.' }
+        { $_ -in '0X80240034', '0X80070002', '0X80070003' } { return 'The download was incomplete: clearing Windows Update''s download folder (the Disk cleanup step does) usually helps.' }
+    }
+    $null
 }
 
 # ----- Graphics driver and BIOS (steps\815-drivers-firmware.ps1) -----

@@ -35,6 +35,7 @@ param(
 . (Join-Path $PSScriptRoot 'lib\Settings.ps1')
 . (Join-Path $PSScriptRoot 'lib\SettingsWindow.ps1')
 . (Join-Path $PSScriptRoot 'lib\Menu.ps1')
+. (Join-Path $PSScriptRoot 'lib\MenuWindows.ps1')
 . (Join-Path $PSScriptRoot 'lib\Logging.ps1')
 . (Join-Path $PSScriptRoot 'lib\Runner.ps1')
 . (Join-Path $PSScriptRoot 'lib\Discovery.ps1')
@@ -215,6 +216,7 @@ try {
         Suggestions    = $suggestions
         NewSuggestions = $newSuggestions
         Restart        = Test-RestartPending
+        RestartReasons = @(Get-RestartPendingReasons)
         Changes        = $null
         Slow           = @()
         Usual          = @{}

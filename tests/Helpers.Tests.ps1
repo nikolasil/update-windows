@@ -78,10 +78,58 @@ Describe 'winget exclusions' {
         $global:wingetCalls | Should -Contain 'pin remove --id A.B --exact --disable-interactivity'
         $global:wingetCalls | Where-Object { $_ -like 'pin remove*C.D*' } | Should -BeNullOrEmpty
     }
+    It 'pins the winget IDs in KeepPackages too, quietly skipping names winget does not know' {
+        $global:wingetCalls = @()
+        $pinned = & { $Settings = @{ WingetExclude = @(); KeepPackages = @('A.B', 'typescript', 'C.D') }; @(Add-WingetExclusions 6>$null) }
+        $pinned | Should -Be @('A.B')
+        @($global:wingetCalls | Where-Object { $_ -like '*typescript*' }) | Should -BeNullOrEmpty
+    }
+    It 'knows the kept packages, whatever their case' {
+        & { $Settings = @{ KeepPackages = @(' Requests ', '') }; Test-KeptPackage 'requests'; Test-KeptPackage 'rich' } | Should -Be @($true, $false)
+    }
     It 'keeps the exit code of the upgrade it wraps' {
         $global:LASTEXITCODE = 5
         Remove-WingetExclusions @('A.B')
         $LASTEXITCODE | Should -Be 5
+    }
+}
+
+Describe 'Restart reasons' {
+    It 'names what is waiting for a restart' {
+        $r = @(Get-RestartPendingReasons @{ WindowsUpdate = $true; Servicing = $false; Installer = $true; Renamed = $false
+                                            FileRenames = @('\??\C:\Windows\a.dll', '\??\C:\Windows\a.dll.new', '\??\C:\Temp\b.tmp', '', '\??\C:\x\c.sys', '', '\??\C:\x\d.sys', '') })
+        $r | Should -Be @('Windows Update installed updates that finish on restart', 'an app installer asked for a restart',
+                          '4 file(s) are waiting to be replaced or deleted (a.dll, b.tmp, c.sys, ...)')
+        @(Get-RestartPendingReasons @{ FileRenames = @() }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Windows updates that keep failing' {
+    BeforeAll {
+        $now = [datetime]'2026-12-04'
+        function New-Entry([int]$DaysAgo, [string]$Title, [int]$Code, [int]$HResult = 0) { [pscustomobject]@{ Date = $now.AddDays(-$DaysAgo); Title = $Title; ResultCode = $Code; HResult = $HResult } }
+    }
+    It 'lists updates that failed twice or more and never worked since' {
+        $entries = @(
+            New-Entry 1 'Cumulative Update (KB5050001)' 4 -2146498530
+            New-Entry 8 'Cumulative Update (KB5050001)' 4 -2146498530
+            New-Entry 2 'Security Intelligence Update (KB2267602) (Version 1.2)' 2
+            New-Entry 3 'Security Intelligence Update (KB2267602) (Version 1.1)' 4
+            New-Entry 4 'Security Intelligence Update (KB2267602) (Version 1.0)' 4
+            New-Entry 5 'Some driver' 4
+            New-Entry 90 'Old Update (KB1)' 4
+            New-Entry 95 'Old Update (KB1)' 4
+        )
+        $r = @(Select-FailingUpdates $entries 60 2 $now)
+        $r | Should -HaveCount 1
+        $r[0].KB | Should -Be 'KB5050001'
+        $r[0].Fails | Should -Be 2
+        $r[0].Code | Should -Be '0x800F081E'
+    }
+    It 'knows what fixes common errors' {
+        Get-UpdateErrorHint '0x800f081f' | Should -BeLike '*System file check*'
+        Get-UpdateErrorHint '0x800F0922' | Should -BeLike '*System Reserved*'
+        Get-UpdateErrorHint '0x12345678' | Should -BeNullOrEmpty
     }
 }
 

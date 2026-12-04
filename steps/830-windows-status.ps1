@@ -4,6 +4,9 @@
 # - How long Windows took to start, and which apps or drivers slowed it down.
 # Crash counts and the startup time are charted in History.html.
 # - Whether Windows is activated, and when this Windows version stops getting security updates.
+# - What is waiting for a restart, if anything.
+# - Windows updates that keep failing (2 or more tries in 60 days and none worked since; warns), with
+#   what usually fixes the error.
 @{
     Name = 'Windows status'
     Run  = {
@@ -97,6 +100,26 @@
                 $notes += "$name supported until $($end.ToString('yyyy-MM-dd'))"
             }
         }
+
+        # What is waiting for a restart.
+        $waiting = @(Get-RestartPendingReasons)
+        if ($waiting.Count) {
+            Write-Host 'Waiting for a restart:'
+            $waiting | ForEach-Object { Write-Host "  - $_" }
+            if (Test-RestartPending) { $notes += 'restart pending' }
+        }
+
+        # Updates that keep failing.
+        try {
+            $failing = @(Select-FailingUpdates (Get-WindowsUpdateHistory))
+            foreach ($f in $failing) {
+                $hint = Get-UpdateErrorHint $f.Code
+                Write-Warning ("Windows Update failed to install $($f.Title) $($f.Fails) times (last on $($f.LastTry.ToString('yyyy-MM-dd')), error $($f.Code))." +
+                               $(if ($hint) { " $hint" }) +
+                               $(if ($f.KB) { " It can be downloaded from https://www.catalog.update.microsoft.com/Search.aspx?q=$($f.KB), or left out with WindowsUpdateSkipKBs." }))
+            }
+            if ($failing.Count) { $notes += "$($failing.Count) update(s) keep failing" }
+        } catch { Write-Host "Couldn't read Windows Update's history: $_" }
 
         Save-StepDone 'windows-status'
         Set-StepNote ($notes -join ', ')

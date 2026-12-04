@@ -423,6 +423,70 @@ Describe 'Menu' {
             Should -Invoke Start-Process -Times 0 -Exactly
         }
     }
+    It 'adds names to a list setting in settings.local.psd1, keeping the rest' {
+        $root = Join-Path $TestTemp 'add-items'
+        New-Item -ItemType Directory -Force -Path $root | Out-Null
+        Copy-Item (Join-Path $RepoRoot 'settings.psd1') $root
+        Set-Content (Join-Path $root 'settings.local.psd1') "@{ UnusedAppDays = 30; KeepPackages = @('rich') }"
+        Add-LocalSettingItems $root 'KeepPackages' @('typescript', 'rich') | Should -Be @('rich', 'typescript')
+        $s = Read-Settings (Join-Path $root 'settings.psd1') (Join-Path $root 'settings.local.psd1')
+        $s.KeepPackages | Should -Be @('rich', 'typescript')
+        $s.UnusedAppDays | Should -Be 30
+    }
+    Context 'the windows for unused apps, going back, and comparing runs' {
+        It 'lists the unused apps, and drops the ones uninstalled or left out' {
+            $key = 'HKCU:\Software\update-windows-test-app'
+            New-Item -Path $key -Force | Out-Null
+            $state = @{ Run = '2026-12-04 03:00'; Days = 90; Since = '2025-01-14'
+                        Apps = @([pscustomobject]@{ Name = 'Big Game'; Bytes = 10GB; LastUsed = $null; Uninstall = 'steam://uninstall/1'; Key = $key }
+                                 [pscustomobject]@{ Name = 'Gone App'; Bytes = 1GB; LastUsed = '2025-06-01'; Uninstall = 'x.exe'; Key = 'HKCU:\Software\update-windows-no-such-key' }) }
+            $still = Select-StillInstalledApps $state
+            @($still.Apps | ForEach-Object Name) | Should -Be @('Big Game')
+            $ui = New-UnusedAppsForm $state
+            $ui.List.Items.Count | Should -Be 2
+            $ui.List.Items[0].SubItems[2].Text | Should -Be 'not since the records began'
+            $ui.List.Items[1].SubItems[2].Text | Should -Be '2025-06-01'
+            $ui.Summary.Text | Should -BeLike "2 app(s) not opened in 90+ days, $(Format-Size 11GB) in all*`nWindows' records of when programs ran go back to 2025-01-14."
+            @((Remove-AppsFromUnusedState $state @('Big Game')).Apps | ForEach-Object Name) | Should -Be @('Gone App')
+            $ui.Form.Dispose()
+            Remove-Item -Path $key -Force
+        }
+        It 'shows what a run changed, the ones that can go back first, and runs the command in its own window' {
+            $logs = Join-Path $TestTemp 'undo-logs'
+            $dir = Join-Path $logs 'App lists\2026-12\2026-12-04_030000'
+            New-Item -ItemType Directory -Force -Path "$dir\before", "$dir\after" | Out-Null
+            Set-Content "$dir\before\npm-global.json" '{"dependencies":{"typescript":{"version":"5.3.0"}}}'
+            Set-Content "$dir\after\npm-global.json" '{"dependencies":{"typescript":{"version":"5.4.0"}}}'
+            Set-Content "$dir\before\installed-programs.csv" "`"DisplayName`",`"DisplayVersion`"`n`"App`",`"1`""
+            Set-Content "$dir\after\installed-programs.csv" "`"DisplayName`",`"DisplayVersion`"`n`"App`",`"2`""
+            $runs = @(Get-AppListRuns $logs)
+            $ui = New-UndoForm $runs
+            Set-UndoView $ui $runs[0]
+            $ui.List.Items[0].SubItems[1].Text | Should -Be 'typescript'
+            $ui.List.Items[0].SubItems[4].Text | Should -Be 'npm install -g typescript@5.3.0'
+            $ui.List.Items[1].SubItems[4].Text | Should -Be "(can't go back from here)"
+            $ui.Summary.Text | Should -BeLike '2 change(s) in the run on 2026-12-04 03:00; 1 can go back*'
+            $ui.Form.Dispose()
+            Mock Start-Process { $global:undoArgs = $ArgumentList }
+            Start-CommandWindow 'py -3.12 -m pip install "requests==2.31.0"'
+            $script = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($global:undoArgs[-1]))
+            $script | Should -BeLike "*; py -3.12 -m pip install `"requests==2.31.0`"`n*Read-Host*"
+            Remove-Variable undoArgs -Scope Global
+        }
+        It 'offers the runs to compare, the last two picked' {
+            $ui = New-CompareForm @('2026-12-04 03:00', '2026-12-03 03:00', '2026-12-01 03:00')
+            $ui.First.SelectedItem | Should -Be '2026-12-03 03:00'
+            $ui.Second.SelectedItem | Should -Be '2026-12-04 03:00'
+            $ui.Form.Dispose()
+        }
+        It 'says when there is nothing to show yet' {
+            $Run = @{ LogRoot = Join-Path $TestTemp 'empty-logs' }
+            Show-UnusedApps $RepoRoot | Should -BeLike 'No list yet*'
+            Show-UndoWindow $RepoRoot | Should -BeLike 'No run has saved*'
+            Mock Get-RunHistory { [pscustomobject]@{ Run = '2026-12-01 03:00'; Step = 'x' } }
+            Show-CompareRuns | Should -Be 'There need to be two runs to compare.'
+        }
+    }
     It 'lists the restore points, newest first' {
         Mock Get-ComputerRestorePoint {
             [pscustomobject]@{ CreationTime = '20261201030000.000000-000'; Description = 'Before updates'; RestorePointType = 12 }

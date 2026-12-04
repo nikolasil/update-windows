@@ -95,6 +95,11 @@ Describe 'Chocolatey packages' {
         Set-Fake choco { 'Chocolatey upgraded 3/40 packages.'; $global:LASTEXITCODE = 0 }
         (Invoke-StepBody $step).Note | Should -Be '3 of 40 upgraded'
     }
+    It 'leaves out the packages in KeepPackages' {
+        Set-Fake choco { $global:LASTEXITCODE = 0 }
+        [void](Invoke-StepBody $step @{ Settings = (New-TestSettings @{ KeepPackages = @('git', 'nodejs') }) })
+        Get-FakeCalls choco | Should -Be @('choco upgrade all -y --no-progress --except="git,nodejs"')
+    }
     It 'checks what is outdated, marking pinned packages' {
         Set-Fake choco { 'git|2.43.0|2.44.0|false'; 'nodejs|20.0.0|22.0.0|true'; $global:LASTEXITCODE = 0 }
         $r = Invoke-StepBody $step -Check
@@ -124,13 +129,20 @@ Describe 'npm global packages' {
         Set-Fake node { 'v20.1.0' }
         $r = Invoke-StepBody $step @{ Results = @{ 'Node.js' = 'OK' } }
         $r.Note | Should -Be '1 updated, npm 11.0.0 needs a newer Node.js'
-        Get-FakeCalls npm | Should -Contain 'npm update -g'
+        Get-FakeCalls npm | Should -Contain 'npm update -g typescript'
         Get-FakeCalls npm | Where-Object { $_ -like 'npm install*' } | Should -BeNullOrEmpty
     }
     It 'updates npm when the installed Node.js is new enough' {
         Set-Fake node { 'v24.1.0' }
         [void](Invoke-StepBody $step @{ Results = @{ 'Node.js' = 'OK' } })
         Get-FakeCalls npm | Should -Contain 'npm install -g npm@11.0.0'
+    }
+    It 'leaves the packages in KeepPackages, and npm itself, as they are' {
+        Set-Fake node { 'v24.1.0' }
+        $r = Invoke-StepBody $step @{ Results = @{ 'Node.js' = 'OK' }; Settings = (New-TestSettings @{ KeepPackages = @('typescript', 'npm') }) }
+        $r.Note | Should -Be 'nothing to update'
+        $r.Output | Should -Contain 'Keeping typescript 5.3.0 (KeepPackages).'
+        Get-FakeCalls npm | Where-Object { $_ -like 'npm update*' -or $_ -like 'npm install*' } | Should -BeNullOrEmpty
     }
     It 'leaves npm alone when the Node.js step failed' {
         Set-Fake node { 'v24.1.0' }
@@ -202,6 +214,23 @@ Describe 'VS Code extensions' {
         }
         (Invoke-StepBody $step).Note | Should -Be '2 updated: docker.docker 0.19.2, ms-python.python 2026.12.0'
     }
+    It 'puts the extensions in KeepPackages back to the version they had' {
+        $global:codeUpdated = $false
+        Set-Fake code {
+            $global:LASTEXITCODE = 0
+            switch ($args[0]) {
+                '--list-extensions' { if ($global:codeUpdated) { 'docker.docker@0.19.2'; 'ms-python.python@2026.12.0' } else { 'docker.docker@0.19.0'; 'ms-python.python@2026.10.0' } }
+                '--update-extensions' {
+                    $global:codeUpdated = $true
+                    "Extension 'docker.docker' v0.19.2 was successfully updated."; "Extension 'ms-python.python' v2026.12.0 was successfully updated."
+                }
+            }
+        }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ KeepPackages = @('ms-python.python') }) }
+        Get-FakeCalls code | Should -Contain 'code --install-extension ms-python.python@2026.10.0 --force'
+        $r.Note | Should -Be '1 updated: docker.docker 0.19.2'
+        Remove-Variable codeUpdated -Scope Global
+    }
     It 'says when nothing needed updating' {
         Set-Fake code { $global:LASTEXITCODE = 0; 'No extension to update' }
         (Invoke-StepBody $step).Note | Should -Be 'all up to date'
@@ -211,12 +240,49 @@ Describe 'VS Code extensions' {
 Describe 'Browsers' {
     BeforeAll { $step = Get-TestStep 'Browsers' }
     It 'warns about a browser a whole version behind, and notes a newer patch' {
+        Mock Get-BrowserUpdater { $null }
         Mock Get-InstalledBrowsers { @{ Name = 'Chrome'; Version = '158.0.8127.91' }, @{ Name = 'Edge'; Version = '157.0.4300.10' }, @{ Name = 'Firefox'; Version = '161.0.1' } }
         Mock Get-LatestBrowserVersion { @{ Chrome = '158.0.8127.108'; Edge = '158.0.4370.61'; Firefox = '161.0.1' }[$Name] }
         $r = Invoke-StepBody $step
         $r.Note | Should -Be 'Chrome 158.0.8127.108 available, Edge 157.0.4300.10 behind 158.0.4370.61, Firefox up to date'
         @($r.Output -like 'WARNING:*') | Should -HaveCount 1
         $r.Output -like 'WARNING: Edge*' | Should -Not -BeNullOrEmpty
+    }
+    It "starts a browser's own updater when it's behind: in use now, or after a restart" {
+        Mock Get-InstalledBrowsers { @{ Name = 'Chrome'; Version = '158.0.8127.91'; Path = 'c' }, @{ Name = 'Edge'; Version = '157.0.4300.10'; Path = 'e' } }
+        Mock Get-LatestBrowserVersion { @{ Chrome = '158.0.8127.108'; Edge = '158.0.4370.61' }[$Name] }
+        Mock Get-BrowserUpdater { @{ Path = "$Name-updater.exe"; Arguments = @() } }
+        Mock Update-Browser { if ($Browser.Name -eq 'Chrome') { @{ State = 'updated'; Version = '158.0.8127.108' } } else { @{ State = 'staged'; Version = '158.0.4370.61' } } }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r.Note | Should -Be 'Chrome updated to 158.0.8127.108, Edge 158.0.4370.61 ready - restart it'
+        @($r.Output -like 'WARNING:*') | Should -BeNullOrEmpty
+        # Still behind afterwards, or with UpdateBrowsers off: as before.
+        Mock Update-Browser { @{ State = 'waiting' } }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings) }).Note | Should -Be 'Chrome 158.0.8127.108 available, Edge 157.0.4300.10 behind 158.0.4370.61'
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ UpdateBrowsers = $false }) }
+        Should -Invoke Update-Browser -Times 4 -Exactly   # 2 + 2 above; none with it off
+    }
+    It "finds Chrome's and Edge's updaters, and a new version waiting for a restart" {
+        $root = Join-Path $TestTemp 'browser-root'
+        foreach ($f in 'Google\GoogleUpdater\140.0.1.0\updater.exe', 'Google\GoogleUpdater\141.0.2.0\updater.exe', 'Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe',
+                       'Google\Chrome\Application\chrome.exe', 'Google\Chrome\Application\158.0.8127.91\x.dll', 'Google\Chrome\Application\158.0.8127.108\x.dll') {
+            New-Item -ItemType File -Force -Path (Join-Path $root $f) | Out-Null
+        }
+        $chrome = Get-BrowserUpdater 'Chrome' @($root)
+        $chrome.Path | Should -Be (Join-Path $root 'Google\GoogleUpdater\141.0.2.0\updater.exe')
+        $chrome.Arguments | Should -Be @('--wake', '--system')
+        (Get-BrowserUpdater 'Edge' @($root)).Arguments | Should -Be @('/ua', '/installsource', 'scheduler')
+        Get-BrowserUpdater 'Firefox' @($root) | Should -BeNullOrEmpty
+        Get-StagedBrowserVersion (Join-Path $root 'Google\Chrome\Application\chrome.exe') | Should -Be ([version]'158.0.8127.108')
+        Get-StagedBrowserVersion '' | Should -BeNullOrEmpty
+    }
+    It "says so when the new version is already there, waiting for a restart, without starting the updater" {
+        Mock Get-InstalledBrowsers { @{ Name = 'Chrome'; Version = '158.0.8127.91'; Path = 'C:\x\chrome.exe' } }
+        Mock Get-LatestBrowserVersion { '158.0.8127.108' }
+        Mock Get-StagedBrowserVersion { [version]'158.0.8127.108' }
+        Mock Update-Browser { }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings) }).Note | Should -Be 'Chrome 158.0.8127.108 ready - restart it'
+        Should -Invoke Update-Browser -Times 0 -Exactly
     }
     It "says so when it can't look up a version" {
         Mock Get-InstalledBrowsers { @{ Name = 'Chrome'; Version = '158.0.8127.91' } }
@@ -297,6 +363,12 @@ Describe 'pip' {
     }
     It 'checks what is outdated' {
         (Invoke-StepBody $step @{ Python = 'fakepython' } -Check).Note | Should -Be '2 available'
+    }
+    It 'leaves the packages in KeepPackages, and pip itself, as they are' {
+        $r = Invoke-StepBody $step @{ Python = 'fakepython'; Settings = (New-TestSettings @{ KeepPackages = @('requests', 'pip') }) }
+        Get-FakeCalls fakepython | Should -Contain 'fakepython -m pip install --upgrade rich'
+        Get-FakeCalls fakepython | Should -Not -Contain 'fakepython -m pip install --upgrade pip'
+        $r.Output | Should -Contain 'Keeping requests 2.31.0 (KeepPackages).'
     }
 }
 
@@ -511,6 +583,87 @@ Describe 'Unused apps' {
         $r[1].LastUsed | Should -BeNullOrEmpty
         # Prefetch records that only go back a month can't tell "never used" apart from "not seen yet".
         @(Select-UnusedApps $apps $times ([datetime]'2026-11-01') 90 $now | ForEach-Object Name) | Should -Be @('Big', 'Old')
+        # UnusedAppsIgnore, whole names or parts.
+        @(Select-UnusedApps $apps $times ([datetime]'2026-01-01') 90 $now @('ev', 'Old') | ForEach-Object Name) | Should -Be @('Big')
+    }
+    It 'leaves out runtimes, shell extensions and anti-cheat services' {
+        foreach ($n in 'Microsoft Visual C++ 2015-2022 Redistributable (x64)', 'Microsoft Visual Studio 2010 Tools for Office Runtime (x64)',
+                       'Corel Graphics - Windows Shell Extension', 'AntiCheatExpert', 'Easy Anti-Cheat') { Test-UnusedAppIgnored $n @() | Should -BeTrue }
+        Test-UnusedAppIgnored 'Call of Duty' @() | Should -BeFalse
+        Test-UnusedAppIgnored '7-Zip 26.06 (x64)' @('7-Zip') | Should -BeTrue
+    }
+    It 'lists them with one note on how far back the records go, and saves them for the menu' {
+        $step = Get-TestStep 'Unused apps'
+        $folder = Join-Path $TestTemp 'unused\Game'
+        New-Item -ItemType File -Force -Path (Join-Path $folder 'game.exe') | Out-Null
+        Mock Get-ProgramLastRunTimes { @{ Times = @{ 'OTHER.EXE' = (Get-Date) }; Since = [datetime]'2025-01-14' } }
+        Mock Get-InstalledProgramFolders { [pscustomobject]@{ Name = 'Some Game'; Folder = $folder; Bytes = 5GB; Installed = $null; Uninstall = 'steam://uninstall/1'; Key = 'HKLM:\x' } }
+        $logs = Join-Path $TestTemp 'unused-logs'
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = $logs }
+        $r.Output | Should -Contain ('  Some Game {0,9}  not used since the records began' -f (Format-Size 5GB))
+        $r.Output | Should -Contain "Windows' records of when programs ran go back to 2025-01-14."
+        $s = Read-UnusedAppsState $logs
+        $s.Since | Should -Be '2025-01-14'
+        $s.Apps[0].Name | Should -Be 'Some Game'
+        $s.Apps[0].Uninstall | Should -Be 'steam://uninstall/1'
+    }
+    It 'knows how to run an uninstall command: <Text>' -ForEach @(
+        @{ Text = 'steam://uninstall/1234'; Url = 'steam://uninstall/1234' }
+        @{ Text = 'MsiExec.exe /I{12345678-ABCD-1234-ABCD-1234567890AB}'; File = 'msiexec.exe'; Arguments = '/X{12345678-ABCD-1234-ABCD-1234567890AB}' }
+        @{ Text = '"C:\Program Files\App\unins000.exe" /SILENT'; File = 'C:\Program Files\App\unins000.exe'; Arguments = '/SILENT' }
+        @{ Text = 'C:\Apps\uninstall.exe --remove'; File = 'C:\Apps\uninstall.exe'; Arguments = '--remove' }
+    ) {
+        $c = ConvertTo-UninstallCommand $Text
+        if ($Url) { $c.Url | Should -Be $Url } else { $c.File | Should -Be $File; $c.Arguments | Should -Be $Arguments }
+    }
+}
+
+Describe 'Microsoft Store apps' {
+    BeforeAll { $step = Get-TestStep 'Microsoft Store apps' }
+    It "starts the Store's scan and updates through winget's msstore source too" {
+        Mock Get-CimInstance { New-Object Microsoft.Management.Infrastructure.CimInstance 'MDM_Test' }
+        Mock Invoke-CimMethod { [pscustomobject]@{ ReturnValue = 0 } }
+        Set-Fake winget { 'Successfully installed'; $global:LASTEXITCODE = -1978335212 }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r.Note | Should -Be 'Store update scan started, 1 updated via winget'
+        $r.ExitCode | Should -Be 0
+        Get-FakeCalls winget | Where-Object { $_ -like 'winget upgrade --all --source msstore *' } | Should -HaveCount 1
+    }
+    It "uses winget alone when the Store's scan can't start" {
+        Mock Get-CimInstance { throw 'no MDM' }
+        Set-Fake winget { $global:LASTEXITCODE = 0 }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings) }).Note | Should -Be '0 updated via winget'
+    }
+}
+
+Describe 'Downloads folder' {
+    BeforeAll {
+        $step = Get-TestStep 'Downloads folder'
+        $global:downloads = Join-Path $TestTemp 'Downloads'
+        New-Item -ItemType Directory -Force -Path $global:downloads | Out-Null
+        foreach ($f in @(@('node-v22.1.0-x64.msi', 1MB, 5), @('ChromeSetup.exe', 2MB, 1), @('movie.mkv', 300MB, 200), @('notes.txt', 1KB, 400), @('new-big.iso', 500MB, 3), @('Mystery Setup.exe', 1MB, 1))) {
+            $p = Join-Path $global:downloads $f[0]
+            $fs = [IO.File]::Create($p); $fs.SetLength($f[1]); $fs.Close()
+            (Get-Item $p).LastWriteTime = (Get-Date).AddDays(-$f[2])
+        }
+        Mock Get-DownloadsFolder { $global:downloads }
+        Mock Get-MsiProductName { 'Node.js' }
+        Mock Get-ItemProperty { [pscustomobject]@{ DisplayName = 'Node.js' }; [pscustomobject]@{ DisplayName = 'Google Chrome' }; [pscustomobject]@{ DisplayName = 'Microsoft Edge' } }
+    }
+    AfterAll { Remove-Variable downloads -Scope Global -ErrorAction SilentlyContinue }
+    It 'lists installers of installed apps, and big files not changed in a while' {
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r.Note | Should -Be "2 installer(s) of installed apps, $(Format-Size 3MB); 1 big old file(s), $(Format-Size 300MB)"
+        @($r.Output -like '*node-v22.1.0-x64.msi*Node.js') | Should -HaveCount 1
+        @($r.Output -like '*ChromeSetup.exe*Google Chrome') | Should -HaveCount 1
+        @($r.Output -like '*Mystery*') | Should -BeNullOrEmpty
+        @($r.Output -like '*new-big.iso*') | Should -BeNullOrEmpty
+    }
+    It 'turns names into the words that matter' {
+        ConvertTo-ProductKey 'node-v22.1.0-x64.msi' | Should -Be 'node'
+        ConvertTo-ProductKey 'Node.js 22.1.0 (x64)' | Should -Be 'node js'
+        ConvertTo-ProductKey 'ChromeSetup.exe' | Should -Be 'chrome'
+        ConvertTo-ProductKey 'Discord Setup 1.0.9.exe' | Should -Be 'discord'
     }
 }
 
@@ -611,7 +764,22 @@ Describe 'Windows status' {
         Mock Get-WinEvent { } -ParameterFilter { $FilterHashtable.Id -ne 1001 }
         Mock Get-ItemProperty { [pscustomobject]@{ HiberbootEnabled = 1; CurrentBuild = '26100'; DisplayVersion = '24H2'; EditionID = 'Core' } }
         Mock Test-Path { $false }   # not an Insider build; no earlier run of this step
+        Mock Get-RestartPendingReasons { }
+        Mock Get-WindowsUpdateHistory { }
         $r = Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = (Join-Path $TestTemp 'status-logs') }
+    }
+    It 'says what is waiting for a restart, and warns about updates that keep failing' {
+        Mock Get-RestartPendingReasons { 'Windows Update installed updates that finish on restart' }
+        Mock Test-RestartPending { $true }
+        $old = (Get-Date).AddDays(-10)
+        Mock Get-WindowsUpdateHistory {
+            [pscustomobject]@{ Date = $old.AddDays(1); Title = '2026-11 Cumulative Update (KB5050001)'; ResultCode = 4; HResult = -2146498530 }
+            [pscustomobject]@{ Date = $old; Title = '2026-11 Cumulative Update (KB5050001)'; ResultCode = 4; HResult = -2146498530 }
+        }
+        $r2 = Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = (Join-Path $TestTemp 'status-logs-2') }
+        $r2.Output | Should -Contain '  - Windows Update installed updates that finish on restart'
+        @($r2.Output -like 'WARNING: Windows Update failed to install 2026-11 Cumulative Update (KB5050001) 2 times*error 0x800F081E*catalog.update.microsoft.com/Search.aspx?q=KB5050001*') | Should -HaveCount 1
+        $r2.Note | Should -BeLike '*, restart pending, 1 update(s) keep failing'
     }
     It 'warns about a long time without a restart, mentioning Fast Startup' {
         $r.Output | Should -Contain "WARNING: Windows hasn't restarted in 20 days. Shutting down does not count with Fast Startup on - use Restart."

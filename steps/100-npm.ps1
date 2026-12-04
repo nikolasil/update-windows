@@ -1,5 +1,6 @@
 # Updates global npm packages, then npm itself - but only to a version that supports the installed
 # Node.js (a new npm major usually drops older Node.js lines), and not when the Node.js step failed.
+# Packages in KeepPackages (npm too) are left as they are.
 @{
     Name     = 'npm global packages'
     Requires = 'npm'
@@ -11,18 +12,28 @@
         # With nothing outdated it prints {}; no output or an "error" entry means it failed.
         $list = try { if ($json.Trim()) { $json | ConvertFrom-Json } } catch { $null }
         $known = $null -ne $list -and -not $list.error
-        $outdated = @(if ($known) { $list.PSObject.Properties | Where-Object { $_.Name -ne 'npm' } | ForEach-Object { "$($_.Name) $($_.Value.current) -> $($_.Value.latest)" } })
+        $all = @(if ($known) { $list.PSObject.Properties | Where-Object { $_.Name -ne 'npm' } })
+        $all | Where-Object { Test-KeptPackage $_.Name } | ForEach-Object { Write-Host "Keeping $($_.Name) $($_.Value.current) (KeepPackages)." }
+        $toUpdate = @($all | Where-Object { -not (Test-KeptPackage $_.Name) })
+        $outdated = @($toUpdate | ForEach-Object { "$($_.Name) $($_.Value.current) -> $($_.Value.latest)" })
 
         if ($known -and -not $outdated.Count) {
             Write-Host 'All global npm packages are up to date.'
             $note = 'nothing to update'
         } else {
             $outdated | ForEach-Object { Write-Host "  $_" }
-            npm update -g
+            # Only the outdated ones, when known (so the kept ones stay); otherwise all of them.
+            $names = @($toUpdate | ForEach-Object Name)
+            npm update -g @names
             if ($LASTEXITCODE -ne 0) { return }
             $note = if ($outdated.Count) { "$($outdated.Count) updated" } else { 'packages updated' }
         }
 
+        if (Test-KeptPackage 'npm') {
+            Write-Host 'Keeping npm itself as it is (KeepPackages).'
+            Set-StepNote $note
+            return
+        }
         if ($Results['Node.js'] -and $Results['Node.js'] -notlike 'OK*') {
             Write-Host "Skipped updating npm itself because the Node.js step failed."
             Set-StepNote $note

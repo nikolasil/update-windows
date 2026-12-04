@@ -1,4 +1,4 @@
-# Updates modules installed from the PowerShell Gallery.
+# Updates modules installed from the PowerShell Gallery, except those in KeepPackages.
 # Runs before Windows Update so PSWindowsUpdate is current when that step uses it.
 @{
     Name = 'PowerShell modules'
@@ -9,6 +9,7 @@
 
         $updated = @()
         foreach ($m in $installed) {
+            if (Test-KeptPackage $m.Name) { Write-Host "Keeping $($m.Name) $($m.Version) (KeepPackages)."; continue }
             $latest = Find-Module -Name $m.Name -Repository $m.Repository -ErrorAction SilentlyContinue
             $have = $m.Version -as [version]; $new = $latest.Version -as [version]
             if ($have -and $new -and $new -gt $have) {
