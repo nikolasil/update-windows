@@ -200,7 +200,31 @@ Describe 'WSL' {
         }
         (Invoke-StepBody $step).Note | Should -Be 'already current (3.0.5.0)'
     }
-    AfterAll { Remove-Variable wslVersion -Scope Global -ErrorAction SilentlyContinue }
+    It "warns, without failing, when Microsoft's server turns the update down twice" {
+        $global:wslTries = 0
+        Set-Fake wsl {
+            if ($args[0] -eq '--version') { $global:LASTEXITCODE = 0; 'WSL version: 3.0.5.0'; return }
+            $global:wslTries++
+            'Checking for updates.'; 'Forbidden (403).'; 'Error code: Wsl/UpdatePackage/HTTP_E_STATUS_FORBIDDEN'
+            $global:LASTEXITCODE = -1
+        }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ NetworkRetryDelaySeconds = 0 }) }
+        $global:wslTries | Should -Be 2
+        @($r.Output -like "WARNING: Microsoft's WSL update server turned the update down twice (Forbidden (403).)*at 3.0.5.0*") | Should -HaveCount 1
+        $r.Note | Should -Be 'update server refused - still 3.0.5.0'
+    }
+    It 'is fine when the second try works' {
+        $global:wslTries = 0
+        Set-Fake wsl {
+            if ($args[0] -eq '--version') { $global:LASTEXITCODE = 0; 'WSL version: 3.0.5.0'; return }
+            $global:wslTries++
+            if ($global:wslTries -eq 1) { 'Forbidden (403).'; $global:LASTEXITCODE = -1 } else { 'Already installed.'; $global:LASTEXITCODE = 0 }
+        }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ NetworkRetryDelaySeconds = 0 }) }
+        @($r.Output -like 'WARNING:*') | Should -BeNullOrEmpty
+        $r.Note | Should -Be 'already current (3.0.5.0)'
+    }
+    AfterAll { Remove-Variable wslVersion, wslTries -Scope Global -ErrorAction SilentlyContinue }
 }
 
 Describe 'VS Code extensions' {
@@ -682,6 +706,7 @@ Describe 'Graphics driver and BIOS' {
         $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ GraphicsDriverMaxAgeDays = 365; BiosMaxAgeDays = 730; BoardDriverMaxAgeDays = 0 }) }
         @($r.Output -like 'WARNING: The NVIDIA GeForce RTX 3070 driver is 1 year 4 months old.*nvidia.com*') | Should -HaveCount 1
         @($r.Output -like 'WARNING: The BIOS is 2 years 9 months old.*asrock.com*') | Should -HaveCount 1
+        @($r.Output -like '*How to update it (Instant Flash):*') | Should -HaveCount 1
         @($r.Output -like '*Basic Display*') | Should -BeNullOrEmpty
         $r.Note | Should -Be 'NVIDIA GeForce RTX 3070 driver 1 year 4 months old, BIOS 2 years 9 months old'
     }
@@ -712,6 +737,17 @@ Describe 'Graphics driver and BIOS' {
         @($r.Output -like '*VirtualBox*') | Should -BeNullOrEmpty
         @($r.Output -like '*Network (wired)*Realtek Gaming*') | Should -HaveCount 1
         $r.Note | Should -Be 'chipset, sound drivers over 1 year old'
+    }
+    It 'says how to update the BIOS with the board maker''s tool' {
+        $g = @(Get-BiosUpdateSteps 'Gigabyte Technology Co., Ltd.' 'B550 AORUS ELITE AX V2' 'F15')
+        $g[0] | Should -Be '  How to update it (Q-Flash):'
+        $g[1] | Should -BeLike '*B550 AORUS ELITE AX V2*(you have F15)*'
+        ($g -join "`n") | Should -Match 'XMP/EXPO'
+        ($g -join "`n") | Should -Match 'BitLocker'
+        @(Get-BiosUpdateSteps 'ASUSTeK COMPUTER INC.' '' '')[0] | Should -BeLike '*EZ Flash*'
+        $dell = @(Get-BiosUpdateSteps 'Dell Inc.' 'XPS 13' '1.2')
+        $dell[0] | Should -Be '  How to update it:'
+        ($dell -join "`n") | Should -Match 'run it'
     }
     It 'knows where makers put their downloads' {
         Get-GraphicsDriverPage 'AMD Radeon RX 6600' | Should -BeLike '*amd.com*'

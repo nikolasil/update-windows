@@ -45,7 +45,7 @@ backs up the drivers. Then come the updates, the checks and the cleanup, in file
 | winget apps | Every app winget knows; retries ones blocked by another installation. |
 | Microsoft Store apps | Asks the Store to update, and updates what it can through winget's `msstore` source right away. |
 | Chocolatey packages | All Chocolatey packages. |
-| WSL | The Windows Subsystem for Linux itself. |
+| WSL | The Windows Subsystem for Linux itself. When Microsoft's update server turns the update down (403 and other HTTP errors), it tries again once, then warns instead of failing. |
 | Node.js | Moves to the current LTS release when on an older major version. |
 | npm global packages | Global packages, then npm itself (only to a version that supports the installed Node.js). |
 | VS Code extensions | All extensions. |
@@ -62,7 +62,8 @@ update all its extensions, so the kept ones are put back afterwards).
 
 The checks change nothing; they warn (the step turns yellow) when something needs a look. Most can
 be turned off with the setting named. The ones that only look run side by side, `ParallelChecks`
-at a time (4), which makes a run shorter; each one's output is shown in one piece when it ends.
+at a time (4), all in one group before the slower checks, which makes a run shorter; each one's
+output is shown in one piece when it ends.
 
 | Step | What it looks at | Setting |
 |---|---|---|
@@ -71,7 +72,7 @@ at a time (4), which makes a run shorter; each one's output is shown in one piec
 | Defender scan | A quick scan, and what it found. Skipped when another antivirus is in charge. | `DefenderScanEveryDays` |
 | Disk and battery health | Drive health, wear, temperature and read errors; battery capacity. A drive wearing 5% in 30 days, or a battery losing 5% in 90, gets a warning. | |
 | Temperatures | The board's temperatures (when it reports them), the drives', and whether heat made the firmware slow the processor down. | `CheckTemperatures` |
-| Graphics driver and BIOS | Whether the graphics driver, the BIOS or the motherboard's drivers (chipset, wired and Wi-Fi network, sound) are old, with the board maker's download page. It can't tell the newest version (makers' sites can't be read reliably), so it goes by age. | `GraphicsDriverMaxAgeDays`, `BiosMaxAgeDays`, `BoardDriverMaxAgeDays` |
+| Graphics driver and BIOS | Whether the graphics driver, the BIOS or the motherboard's drivers (chipset, wired and Wi-Fi network, sound) are old, with the board maker's download page. It can't tell the newest version (makers' sites can't be read reliably), so it goes by age. An old BIOS comes with how to update it with the board's own tool (Q-Flash, EZ Flash, M-Flash, Instant Flash) and what to note down first. | `GraphicsDriverMaxAgeDays`, `BiosMaxAgeDays`, `BoardDriverMaxAgeDays` |
 | Old driver versions | Old driver versions left in Windows' driver store, with their size; removes them with `RemoveOldDrivers`. | `RemoveOldDrivers` |
 | System file check | DISM and SFC repair Windows' own files. | `SystemFileCheckEveryDays` |
 | Windows status | Days since the last restart, blue screens, unexpected shutdowns, app crashes (which app, the failing part, the error in plain words, whether it was updated since, and the usual fix), startup time, activation, support end date, what a restart is waiting for, Windows updates that keep failing. | |
@@ -122,7 +123,8 @@ window of their own; the menu stays open.
 - **Show the dashboard**: the PC at a glance - its health score and what took points off, the free
   space on each drive, the last run, and the checks that need a look - with buttons for updating,
   checking, cleaning up, the report, the history, the biggest files, duplicates, unused apps and
-  the settings.
+  the settings. Each run also writes it as a page, `update-logs\Dashboard.html` (linked from the
+  history), to look at where the window can't be, e.g. on a phone.
 - The last report, the history, what the last cleanup removed, comparing two runs side by side, each step's logs by day (with a
   filter box), the restore points (with a button to make one now).
 - **Go back to an older version**: pick a winget, npm, pip, VS Code, Chocolatey or PowerShell module
@@ -181,6 +183,8 @@ as possible afterwards. Run `enable-schedule.cmd` again after changing those set
   a full-screen app or game, or a call. It starts anyway after `WaitWhileInUseMinutes`.
 - **Morning summary** (`MorningSummary`): when nobody was there as a scheduled run finished, its
   results show again the next time you use the PC.
+- **Quiet hours** (`QuietHours`, `'22:00-07:00'`): a scheduled run shows no notification and sends
+  none to your phone in those hours; its results are shown when you use the PC after them.
 - **Restarting** (`RestartWhenNeeded`): `'ask'` (scheduled runs only say so), `'never'`, or
   `'auto'` (after `RestartDelayMinutes`; `shutdown /a` cancels).
 
@@ -210,7 +214,7 @@ say so, with the line of its output that most likely says why.
   removed (with a link to its release notes and the command that puts the old version back), each step's output, measurements, free
   space and folders that grew, steps that didn't run and why.
 - **History** (`update-logs\History.html`, `update.cmd -History`): the last run, steps that keep
-  coming back, charts (health score, free space, run length, apps updated, crashes, startup time, drive wear and
+  coming back, charts (health score, free space, run length, where each run's time went by step, apps updated, crashes, startup time, drive wear and
   temperature, battery, board temperature, ping, Wi-Fi signal), each step's record, and every run
   by month.
 - **Monthly summary** (`update-logs\Monthly\<month>.html`, linked from the history): the month's

@@ -204,6 +204,17 @@ Describe 'Checks side by side' {
         $Run.Results['S-Two'] | Should -Be 'FAILED (stopped by you)'
         $Run.Skipped['S-Three'] | Should -Be 'stopped by you'
     }
+    It 'moves every side-by-side check up to the first one, so they run in one group' {
+        $steps = @(@{ Name = 'a' }, @{ Name = 'p1'; Parallel = $true }, @{ Name = 'slow' }, @{ Name = 'p2'; Parallel = $true }, @{ Name = 'last' })
+        @(Get-RunOrder $steps | ForEach-Object Name) | Should -Be @('a', 'p1', 'p2', 'slow', 'last')
+        @(Get-RunOrder @(@{ Name = 'p'; Parallel = $true }, @{ Name = 'b' }) | ForEach-Object Name) | Should -Be @('p', 'b')
+        @(Get-RunOrder @(@{ Name = 'a' }, @{ Name = 'b' }) | ForEach-Object Name) | Should -Be @('a', 'b')
+        $real = @(Get-RunOrder @(Get-StepDefinitions (Join-Path $RepoRoot 'steps')))
+        $names = @($real | ForEach-Object Name)
+        $names[-1] | Should -Be 'Disk cleanup'
+        $p = @(for ($i = 0; $i -lt $real.Count; $i++) { if ($real[$i].Parallel) { $i } })
+        ($p[-1] - $p[0] + 1) | Should -Be $p.Count   # all next to each other
+    }
     It 'marks only checks that change nothing as Parallel' {
         $parallel = @(Get-StepDefinitions (Join-Path $RepoRoot 'steps') | Where-Object { $_.Parallel })
         $parallel.Count | Should -BeGreaterThan 10

@@ -31,6 +31,8 @@
                     $page = Get-BiosSupportPage $pc.Manufacturer $board.Manufacturer
                     $where = if ($page) { "Look for a newer one for your $(("$($pc.Manufacturer) $($pc.Model)").Trim()) at $page" } else { 'Look for a newer one on the PC or motherboard maker''s site.' }
                     Write-Warning "The BIOS is $(Format-Age $days) old. $where (it often fixes security and stability problems)."
+                    $maker = if ($pc.Manufacturer -match 'O\.?E\.?M|System manufacturer|Default') { $board.Manufacturer } else { $pc.Manufacturer }
+                    Get-BiosUpdateSteps "$maker $($board.Manufacturer)" "$($board.Product)" "$($bios.SMBIOSBIOSVersion)" | ForEach-Object { Write-Host $_ }
                     $notes += "BIOS $(Format-Age $days) old"
                 } else { $notes += "BIOS from $($bios.ReleaseDate.ToString('yyyy-MM-dd'))" }
             }

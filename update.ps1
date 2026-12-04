@@ -208,7 +208,8 @@ try {
         elseif ($group.Count) { Invoke-StepGroup $group.ToArray() ([int]$Settings.ParallelChecks) $progress }
         $group.Clear()
     }
-    foreach ($step in $steps) {
+    $order = if ([int]$Settings.ParallelChecks -gt 1) { Get-RunOrder $steps } else { $steps }
+    foreach ($step in $order) {
         $why = Get-StepSkipReason $step
         if (-not $why -and (Test-StopRequested)) { $why = 'stopped by you' }
         if ($why) { $Run.Skipped[$step.Name] = $why; continue }
@@ -295,6 +296,7 @@ try {
         $info.ReportPath = Write-RunReport $info
         [void](Write-MonthPage)
         [void](Write-HistoryPage)
+        [void](Write-DashboardPage (Get-DashboardData $Run.LogRoot (Get-RunHistory) $info.Drives $Settings))
     } catch {
         Write-Host "Couldn't write the HTML report: $_" -ForegroundColor Yellow
     }

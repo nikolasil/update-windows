@@ -212,6 +212,67 @@ function ConvertTo-SvgChart($Points, [string]$Unit, [double]$Line = -1, [string]
     $s -join ''
 }
 
+# ----- Run time by step -----
+
+# Where each run's time went (history.csv rows): one entry per run (its last $Runs, oldest first)
+# with Run and Parts (step -> minutes) for the $Top steps that took the most time over those runs,
+# the rest together as 'Other'. Also Steps: those step names, biggest first, then 'Other'.
+function Get-RunTimeByStep($History, [int]$Runs = 30, [int]$Top = 5) {
+    $byRun = @($History | Group-Object Run | Sort-Object Name | Select-Object -Last $Runs)
+    $totals = @{}
+    foreach ($g in $byRun) { foreach ($r in $g.Group) { $totals[$r.Step] = [double]$totals[$r.Step] + [double]$r.Minutes } }
+    $big = @($totals.Keys | Where-Object { $totals[$_] -gt 0 } | Sort-Object { $totals[$_] } -Descending | Select-Object -First $Top)
+    $rows = @(foreach ($g in $byRun) {
+        $parts = [ordered]@{}
+        foreach ($s in $big) { $parts[$s] = 0.0 }
+        $parts['Other'] = 0.0
+        foreach ($r in $g.Group) { $k = if ($big -contains $r.Step) { $r.Step } else { 'Other' }; $parts[$k] += [double]$r.Minutes }
+        [pscustomobject]@{ Run = $g.Name; Parts = $parts }
+    })
+    @{ Runs = $rows; Steps = @($big) + @('Other') }
+}
+
+# Stacked bars of Get-RunTimeByStep: a bar per run, a colour per step.
+function ConvertTo-SvgStackedBars($Data) {
+    $rows = @($Data.Runs)
+    if ($rows.Count -lt 2) { return '<p class="sub">The chart appears after a few runs.</p>' }
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $w = 900; $h = 220; $left = 48; $right = 12; $top = 30; $bottom = 28
+    $sum = { param($r) ($r.Parts.Values | Measure-Object -Sum).Sum }
+    $max = [math]::Max((@($rows | ForEach-Object { & $sum $_ }) | Measure-Object -Maximum).Maximum, 0.1) * 1.1
+    $slot = ($w - $left - $right) / $rows.Count
+    $bw = [math]::Max(2, [math]::Min(28, $slot * 0.7))
+    $yOf = { param($v) $top + (1 - $v / $max) * ($h - $top - $bottom) }
+    $s = @("<svg viewBox=`"0 0 $w $h`" width=`"100%`" role=`"img`" style=`"max-width:${w}px`">")
+    foreach ($f in 0, 0.5, 1) {
+        $v = $max / 1.1 * $f; $y = [math]::Round((& $yOf $v), 1)
+        $s += "<line x1=`"$left`" x2=`"$($w - $right)`" y1=`"$y`" y2=`"$y`" class=`"grid`"/>"
+        $s += "<text x=`"$($left - 6)`" y=`"$($y + 4)`" text-anchor=`"end`" class=`"axis`">$([math]::Round($v, $(if ($max -lt 5) { 1 } else { 0 })).ToString($inv))</text>"
+    }
+    $steps = @($Data.Steps)
+    for ($i = 0; $i -lt $rows.Count; $i++) {
+        $x = [math]::Round($left + $slot * $i + ($slot - $bw) / 2, 1)
+        $base = 0.0
+        for ($j = 0; $j -lt $steps.Count; $j++) {
+            $m = [double]$rows[$i].Parts[$steps[$j]]
+            if ($m -le 0) { continue }
+            $y1 = & $yOf ($base + $m); $y0 = & $yOf $base
+            $s += "<rect x=`"$($x.ToString($inv))`" y=`"$([math]::Round($y1, 1).ToString($inv))`" width=`"$([math]::Round($bw, 1).ToString($inv))`" height=`"$([math]::Round($y0 - $y1, 1).ToString($inv))`" class=`"bar c$($j % 6)`">" +
+                  "<title>$(ConvertTo-HtmlText $rows[$i].Run) - $(ConvertTo-HtmlText $steps[$j]): $([math]::Round($m, 1).ToString($inv)) min</title></rect>"
+            $base += $m
+        }
+    }
+    for ($j = 0; $j -lt $steps.Count; $j++) {
+        $name = $steps[$j]; if ($name.Length -gt 20) { $name = $name.Substring(0, 19) + '...' }
+        $x = $left + 140 * $j
+        $s += "<rect x=`"$x`" y=`"4`" width=`"10`" height=`"10`" class=`"dot c$($j % 6)`"/><text x=`"$($x + 14)`" y=`"13`" class=`"axis`">$(ConvertTo-HtmlText $name)</text>"
+    }
+    $s += "<text x=`"$left`" y=`"$($h - 8)`" class=`"axis`">$(ConvertTo-HtmlText $rows[0].Run)</text>"
+    $s += "<text x=`"$($w - $right)`" y=`"$($h - 8)`" text-anchor=`"end`" class=`"axis`">$(ConvertTo-HtmlText $rows[-1].Run)</text>"
+    $s += '</svg>'
+    $s -join ''
+}
+
 # ----- Health score -----
 
 # The newest status of each step: from $History (history.csv rows), with this run's $Results on

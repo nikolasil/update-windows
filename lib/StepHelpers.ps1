@@ -1276,6 +1276,37 @@ function Select-BoardDrivers($Drivers) {
     }
 }
 
+# How to update the BIOS on a board from $Maker (the PC's or the board's maker), step by step:
+# the lines to show under the warning about an old BIOS. $Model and $Version: the board and the
+# BIOS version it has now, to look for on the maker's page.
+function Get-BiosUpdateSteps([string]$Maker, [string]$Model, [string]$Version) {
+    $tool = switch -Regex ($Maker) {
+        'Gigabyte'       { @{ Name = 'Q-Flash'; Key = 'press End at startup, or pick Q-Flash in the BIOS'; Folder = 'the root of the stick' } }
+        'ASUS'           { @{ Name = 'EZ Flash'; Key = 'press Del at startup, then Tool > EZ Flash'; Folder = 'the stick' } }
+        'Micro-Star|MSI' { @{ Name = 'M-Flash'; Key = 'press Del at startup, then M-Flash'; Folder = 'the stick' } }
+        'ASRock'         { @{ Name = 'Instant Flash'; Key = 'press F6 at startup, or pick Tool > Instant Flash in the BIOS'; Folder = 'the root of the stick' } }
+        default          { $null }
+    }
+    $look = "Find $(if ($Model) { $Model } else { 'your board' }) on the maker's support page and open its BIOS downloads$(if ($Version) { " (you have $Version)" })."
+    if (-not $tool) {
+        # PC makers (Dell, HP, Lenovo, ...) ship BIOS updates as a program, or through their update app.
+        return @(
+            "  How to update it:"
+            "    1. $look"
+            '    2. Download the newest BIOS and read its notes: some need an older one first.'
+            '    3. Plug in the charger (on a laptop), close everything, run it, and let the PC restart by itself - don''t turn it off.')
+    }
+    @(
+        "  How to update it ($($tool.Name)):"
+        "    1. $look"
+        '    2. Read the notes of the newest one: some need an older one first, or a newer chipset driver.'
+        "    3. Unzip it to a USB stick formatted FAT32, in $($tool.Folder)."
+        '    4. Write down what you changed in the BIOS (XMP/EXPO memory speed, fan curves, boot order, Secure Boot, virtualization): an update puts it all back to the defaults.'
+        '    5. If BitLocker is on, suspend it first (manage-bde -protectors -disable C:), or Windows asks for the recovery key.'
+        "    6. Restart and open $($tool.Name): $($tool.Key). Pick the file and let it finish - don't turn the PC off."
+        '    7. In the BIOS, load the defaults, then set back what you wrote down.')
+}
+
 # "1 year 3 months" / "8 months" / "20 days" for an age in days.
 function Format-Age([int]$Days) {
     $years = [math]::Floor($Days / 365); $months = [math]::Floor(($Days % 365) / 30)

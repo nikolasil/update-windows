@@ -60,6 +60,7 @@ function New-PushRequest([string]$Url, [string]$Title, [string]$Body) {
 # (a failed step or a cancelled run) or 'always'.
 function Test-PushWanted([bool]$Problem) {
     if (-not $Run.Settings.PushNotifyUrl) { return $false }
+    if (Test-NotificationsQuiet) { return $false }   # QuietHours
     switch ("$($Run.Settings.PushNotifyWhen)".ToLower()) {
         'always'   { $true }
         'problems' { $Problem }

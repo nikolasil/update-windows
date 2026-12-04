@@ -124,8 +124,9 @@ function Test-MorningSummaryWanted([string]$Mode, [hashtable]$Summary) {
 # hidden "update.ps1 -MorningSummary" that shows it once someone is back.
 function Request-MorningSummary([hashtable]$Summary, [string]$ReportPath, [string]$ScriptPath) {
     if (-not $Run.Unattended -or -not (Test-MorningSummaryWanted "$($Run.Settings.MorningSummary)" $Summary)) { return }
+    # Someone is here and saw the notification - unless it was held back for the quiet hours.
     $idle = Get-IdleMinutes
-    if ($null -ne $idle -and $idle -lt 10) { return }   # someone is here and saw the notification
+    if ($null -ne $idle -and $idle -lt 10 -and -not (Test-NotificationsQuiet)) { return }
     $path = Get-MorningSummaryPath
     New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
     @{ Run = $Run.Started.ToString('o'); Title = $Summary.Title; Lines = @($Summary.Lines); ReportPath = $ReportPath } |
@@ -143,7 +144,8 @@ function Show-MorningSummaryWhenBack([int]$CheckSeconds = 20) {
     $until = (Get-Date).AddHours(24)
     while ((Get-Date) -lt $until) {
         $idle = Get-IdleMinutes
-        if ($null -ne $idle -and $idle -lt 1) { break }
+        # Not in the quiet hours, even if the PC is used then.
+        if ($null -ne $idle -and $idle -lt 1 -and -not (Test-QuietHours "$($Run.Settings.QuietHours)")) { break }
         Start-Sleep -Seconds $CheckSeconds
     }
     if (-not (Test-Path -LiteralPath $path)) { return }

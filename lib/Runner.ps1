@@ -185,6 +185,18 @@ function Get-StuckWarnings($Stuck) {
     }
 }
 
+# The order steps run in when checks run side by side: every Parallel step moves up to where the
+# first one is, so they all run in one group; the rest keep their order (the slower checks that
+# can't run beside others - Defender scan, system file check, ... - then come after the group).
+function Get-RunOrder($Steps) {
+    $all = @($Steps)
+    $first = -1
+    for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i].Parallel) { $first = $i; break } }
+    if ($first -lt 0) { return $all }
+    @($all[0..($first - 1)] | Where-Object { $first -gt 0 }) + @($all | Where-Object { $_.Parallel }) +
+        @($all[$first..($all.Count - 1)] | Where-Object { -not $_.Parallel })
+}
+
 # ----- Running a step -----
 # A step's run is kept in a hashtable (New-StepExec): its output so far, whether it warned, its
 # note and trends. Read-StepOutput takes in new output, Complete-StepExec ends the run and works

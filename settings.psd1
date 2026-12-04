@@ -19,6 +19,10 @@
     # When you weren't at the PC as a scheduled run finished, show its results the next time you
     # use it: 'changes' (something was updated, or there was a problem), 'always' or 'never'.
     MorningSummary           = 'changes'
+    # No notifications (on the PC or pushed to your phone) from scheduled runs between these times,
+    # e.g. '22:00-07:00'; the results are shown when you're back at the PC after them instead.
+    # '' = notify at any time.
+    QuietHours               = '22:00-07:00'
 
     # ----- Restarting -----
 

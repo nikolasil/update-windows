@@ -66,6 +66,7 @@ function Test-SettingValue([string]$Name, $Value) {
         'text' {
             if ($Value -isnot [string]) { return 'must be text in quotes' }
             if ($Name -eq 'PushNotifyUrl' -and $Value -and $Value -notmatch '^https?://') { return 'must start with https://' }
+            if ($Name -eq 'QuietHours' -and $Value -and $Value -notmatch '^([01]?\d|2[0-3]):[0-5]\d-([01]?\d|2[0-3]):[0-5]\d$') { return "must look like '22:00-07:00', or '' for none" }
         }
     }
     $null

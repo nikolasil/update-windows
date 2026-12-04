@@ -100,6 +100,7 @@ function Get-DefaultSettings {
         RestartDelayMinutes      = 10
         ScheduleDays             = @('Sunday')
         ScheduleTime             = '03:00'
+        QuietHours               = '22:00-07:00'
         ScheduleWakePC           = $true
         Notifications            = $true
         WriteEventLog            = $true
@@ -358,8 +359,25 @@ function New-ToastXml([string]$Title, [string]$Body, [string]$OpenPath) {
     }
 }
 
-# Shows a Windows notification. Never fails the run if notifications are unavailable.
+# Whether $Now is in QuietHours ('22:00-07:00'; it may run past midnight). False when it's ''.
+function Test-QuietHours([string]$Range, [datetime]$Now = (Get-Date)) {
+    if ($Range -notmatch '^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$') { return $false }
+    $from = [int]$Matches[1] * 60 + [int]$Matches[2]; $to = [int]$Matches[3] * 60 + [int]$Matches[4]
+    $m = $Now.Hour * 60 + $Now.Minute
+    if ($from -eq $to) { return $false }
+    if ($from -lt $to) { $m -ge $from -and $m -lt $to } else { $m -ge $from -or $m -lt $to }
+}
+
+# True when a scheduled run's notifications should wait (QuietHours); the morning summary shows
+# the results once you're back.
+function Test-NotificationsQuiet {
+    [bool]($Run -and $Run.Unattended -and $Run.Settings -and (Test-QuietHours "$($Run.Settings.QuietHours)"))
+}
+
+# Shows a Windows notification. Never fails the run if notifications are unavailable. A scheduled
+# run in QuietHours shows none.
 function Show-Toast([string]$Title, [string]$Body, [string]$OpenPath) {
+    if (Test-NotificationsQuiet) { Write-Host "(Quiet hours $($Run.Settings.QuietHours): no notification now - the results are shown when you're back.)"; return }
     try {
         $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
         $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]

@@ -186,6 +186,37 @@ Describe 'Notifications' {
     It 'one without a report has no click action' { ([xml](New-ToastXml 'a' 'b' $null)).toast.launch | Should -BeNullOrEmpty }
 }
 
+Describe 'Quiet hours' {
+    It 'knows whether a time is in them, past midnight too' {
+        Test-QuietHours '22:00-07:00' ([datetime]'2026-12-04 23:30') | Should -BeTrue
+        Test-QuietHours '22:00-07:00' ([datetime]'2026-12-04 06:59') | Should -BeTrue
+        Test-QuietHours '22:00-07:00' ([datetime]'2026-12-04 07:00') | Should -BeFalse
+        Test-QuietHours '22:00-07:00' ([datetime]'2026-12-04 12:00') | Should -BeFalse
+        Test-QuietHours '13:00-14:30' ([datetime]'2026-12-04 14:00') | Should -BeTrue
+        Test-QuietHours '' ([datetime]'2026-12-04 23:30') | Should -BeFalse
+    }
+    It 'holds back the notifications of a scheduled run, not of one you started' {
+        $now = Get-Date
+        $range = "{0:HH:mm}-{1:HH:mm}" -f $now.AddMinutes(-30), $now.AddMinutes(30)
+        $saved = $Run.Settings.QuietHours; $savedUrl = $Run.Settings.PushNotifyUrl; $savedU = $Run.Unattended
+        try {
+            $Run.Settings.QuietHours = $range; $Run.Settings.PushNotifyUrl = 'https://ntfy.sh/x'
+            $Run.Unattended = $true
+            Test-NotificationsQuiet | Should -BeTrue
+            (Show-Toast 'a' 'b' $null 6>&1 | Out-String) | Should -Match 'Quiet hours'
+            Test-PushWanted $true | Should -BeFalse
+            $Run.Unattended = $false
+            Test-NotificationsQuiet | Should -BeFalse
+            Test-PushWanted $true | Should -BeTrue
+        } finally { $Run.Settings.QuietHours = $saved; $Run.Settings.PushNotifyUrl = $savedUrl; $Run.Unattended = $savedU }
+    }
+    It 'checks the setting' {
+        Test-SettingValue 'QuietHours' '22:00-07:00' | Should -BeNullOrEmpty
+        Test-SettingValue 'QuietHours' '' | Should -BeNullOrEmpty
+        Test-SettingValue 'QuietHours' '10pm-7am' | Should -BeLike 'must look like*'
+    }
+}
+
 Describe 'Console QuickEdit' {
     It 'turns QuickEdit off and back on, or does nothing without a console' {
         { Disable-QuickEdit; Restore-ConsoleInput } | Should -Not -Throw

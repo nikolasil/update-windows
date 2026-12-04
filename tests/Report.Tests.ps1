@@ -112,7 +112,7 @@ Describe 'Run history and reports' {
     }
     It 'History.html has a bar of links to its sections and starts with the last run' {
         $page = Get-Content -LiteralPath (Write-HistoryPage) -Raw
-        $page | Should -Match '(?s)<nav class="top">.*href="#last">Last run</a>.*href="#space">Disk space</a>.*href="#runs">Runs</a>.*href="#every">Every run</a></nav>'
+        $page | Should -Match '(?s)<nav class="top">.*href="#last">Last run</a>.*href="#space">Disk space</a>.*href="#runs">Runs</a>.*href="#every">Every run</a><a href="Dashboard.html">Dashboard</a></nav>'
         $page | Should -Match '(?s)id="last">Last run: .*<span class="fail">1 failed</span>.*<span class="fail">Exit</span>: FAILED \(exit code 3\)'
         $page | Should -Match '(?s)id="space">.*id="runs">.*id="every">'
         $page | Should -Match 'id="m-2026-01"><th colspan="5">January 2026</th>'

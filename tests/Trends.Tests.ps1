@@ -189,6 +189,27 @@ Describe 'trends.csv' {
     }
 }
 
+Describe 'Run time by step' {
+    It 'adds up the biggest steps per run, the rest as Other' {
+        $rows = @(
+            foreach ($run in '2026-12-01 03:00', '2026-12-02 03:00') {
+                [pscustomobject]@{ Run = $run; Step = 'Windows Update'; Minutes = '10' }
+                [pscustomobject]@{ Run = $run; Step = 'winget apps'; Minutes = '4' }
+                [pscustomobject]@{ Run = $run; Step = 'npm'; Minutes = '0.5' }
+                [pscustomobject]@{ Run = $run; Step = 'pip'; Minutes = '0.3' }
+            })
+        $d = Get-RunTimeByStep $rows 30 2
+        $d.Steps | Should -Be @('Windows Update', 'winget apps', 'Other')
+        $d.Runs.Count | Should -Be 2
+        $d.Runs[0].Parts['Other'] | Should -Be 0.8
+        $d.Runs[1].Parts['Windows Update'] | Should -Be 10
+        $svg = ConvertTo-SvgStackedBars $d
+        ([regex]::Matches($svg, '<rect ')).Count | Should -Be (6 + 3)   # 3 parts in each of 2 bars, 3 in the legend
+        $svg | Should -Match 'Windows Update: 10 min'
+        ConvertTo-SvgStackedBars (Get-RunTimeByStep @($rows[0])) | Should -BeLike '*after a few runs*'
+    }
+}
+
 Describe 'Health score' {
     BeforeAll {
         $s = Get-DefaultSettings
