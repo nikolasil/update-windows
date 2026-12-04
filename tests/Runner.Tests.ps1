@@ -147,6 +147,72 @@ Describe 'Running steps' {
     It 'step output is kept for the report' { $Run.Output['Ok'] | Should -Be @('hello') }
 }
 
+Describe 'Checks side by side' {
+    BeforeAll {
+        $Run.Settings.StepTimeouts = @{ 'G-Hang' = 0.05 }
+        $Run.Settings.NetworkRetryDelaySeconds = 0
+        $flaky = Join-Path $TestTemp 'G-Net.count'
+        Remove-Item $flaky -ErrorAction SilentlyContinue
+        $started = New-Object System.Collections.ArrayList
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $shown = @(Invoke-StepGroup @(
+            @{ Name = 'G-One'; Run = { Start-Sleep 2; 'one says hi'; Set-StepNote 'one done' } }
+            @{ Name = 'G-Two'; Run = { Start-Sleep 2; Write-Warning 'two is odd'; Set-StepTrend 'Ping ms' '' 12 } }
+            @{ Name = 'G-Three'; Run = { Start-Sleep 2; throw 'three broke' } }
+            @{ Name = 'G-Hang'; Run = { Start-Sleep 60 } }
+            @{ Name = 'G-Net'; Variables = @{ Counter = $flaky }
+               Run = { $n = 1 + [int](Get-Content $Counter -ErrorAction SilentlyContinue); Set-Content $Counter $n; if ($n -eq 1) { throw 'getaddrinfo ENOTFOUND example.org' }; Set-StepNote 'net ok' } }
+        ) 4 { param($s) [void]$started.Add($s.Name) } 6>&1 | ForEach-Object { "$_" })
+        $watch.Stop()
+    }
+    AfterAll { $Run.Settings.StepTimeouts = @{}; $Run.Settings.NetworkRetryDelaySeconds = 60 }
+
+    It 'runs them at the same time' { $watch.Elapsed.TotalSeconds | Should -BeLessThan 7 }
+    It 'records their results as Invoke-Step does, in their order' {
+        $names = @($Run.Results.Keys | Where-Object { $_ -like 'G-*' })
+        $names | Should -Be @('G-One', 'G-Two', 'G-Three', 'G-Hang', 'G-Net')
+        $Run.Results['G-One'] | Should -Be 'OK'
+        $Run.Notes['G-One'] | Should -Be 'one done'
+        $Run.Results['G-Two'] | Should -Be 'OK (warnings)'
+        $Run.Results['G-Three'] | Should -Be 'FAILED (three broke)'
+        $Run.Results['G-Hang'] | Should -BeLike 'FAILED (timed out*'
+        @($Run.Trends | Where-Object Measure -eq 'Ping ms').Count | Should -BeGreaterThan 0
+        $Run.Output['G-One'] | Should -Be @('one says hi')
+        Get-Content (Get-LogFile 'G-One') | Should -Contain 'one says hi'
+    }
+    It "shows each one's output in one piece under its name" {
+        $i = [array]::IndexOf($shown, '=== G-One ===')
+        $i | Should -BeGreaterOrEqual 0
+        $shown[$i + 1] | Should -Be 'one says hi'
+        $shown[$i + 2] | Should -Be 'OK - one done'
+    }
+    It 'runs one that hit a network error again on its own' {
+        [int](Get-Content $flaky) | Should -Be 2
+        $Run.Results['G-Net'] | Should -Be 'OK'
+        $Run.Notes['G-Net'] | Should -Be 'net ok'
+    }
+    It 'says when each started, for the progress' { @($started) | Should -Be @('G-One', 'G-Two', 'G-Three', 'G-Hang', 'G-Net') }
+    It 'stops them all when you ask, and leaves out those not started' {
+        Request-RunStop $Run.LogRoot
+        try {
+            Invoke-StepGroup @(
+                @{ Name = 'S-One'; Run = { Start-Sleep 60 } }
+                @{ Name = 'S-Two'; Run = { Start-Sleep 60 } }
+                @{ Name = 'S-Three'; Run = { Start-Sleep 60 } }) 2 6>&1 | Out-Null
+        } finally { Clear-RunProgress }
+        $Run.Results['S-One'] | Should -Be 'FAILED (stopped by you)'
+        $Run.Results['S-Two'] | Should -Be 'FAILED (stopped by you)'
+        $Run.Skipped['S-Three'] | Should -Be 'stopped by you'
+    }
+    It 'marks only checks that change nothing as Parallel' {
+        $parallel = @(Get-StepDefinitions (Join-Path $RepoRoot 'steps') | Where-Object { $_.Parallel })
+        $parallel.Count | Should -BeGreaterThan 10
+        foreach ($s in $parallel) { $s.File | Should -Match '^8\d\d-' }
+        foreach ($s in $parallel) { $s.Heavy | Should -Not -BeTrue }
+        @($parallel.Name) | Should -Not -Contain 'Old driver versions'
+    }
+}
+
 Describe 'Stopping a run' {
     It 'a stop request stops the step running now' {
         Request-RunStop $Run.LogRoot
@@ -218,6 +284,36 @@ Describe 'Retrying after a network error' {
         & $quiet (New-FlakyStep 'Off' 'ETIMEDOUT')
         Get-Tries 'Off' | Should -Be 1
         $Run.Settings.RetryOnNetworkError = $true
+    }
+    It 'finds steps that failed the same way in their last 3 runs' {
+        $rows = @(
+            foreach ($r in '2026-12-01 03:00', '2026-12-02 03:00', '2026-12-03 03:00') {
+                [pscustomobject]@{ Run = $r; Step = 'npm'; Status = 'FAILED (exit code 1)' }
+                [pscustomobject]@{ Run = $r; Step = 'pip'; Status = $(if ($r -like '*-02 *') { 'FAILED (exit code 2)' } else { 'FAILED (exit code 1)' }) }
+                [pscustomobject]@{ Run = $r; Step = 'Stopped'; Status = 'FAILED (stopped by you)' }
+            }
+            [pscustomobject]@{ Run = '2026-11-30 03:00'; Step = 'npm'; Status = 'FAILED (exit code 1)' }
+            [pscustomobject]@{ Run = '2026-12-03 03:00'; Step = 'winget'; Status = 'OK' })
+        $found = Get-RepeatedFailures $rows
+        @($found.Keys) | Should -Be @('npm')
+        $found['npm'].Count | Should -Be 4
+        $found['npm'].Status | Should -Be 'FAILED (exit code 1)'
+        (Get-RepeatedFailures @()).Count | Should -Be 0
+    }
+    It 'gives a step that keeps failing no second try, and points at the cause' {
+        $counter = Join-Path $TestTemp 'Stuck.count'
+        Remove-Item $counter -ErrorAction SilentlyContinue
+        $Run.Repeated = @{ Stuck = @{ Status = 'FAILED (getaddrinfo ENOTFOUND example.org)'; Count = 3 } }
+        try {
+            & $quiet @{ Name = 'Stuck'; Variables = @{ Counter = $counter }
+                        Run = { Set-Content $Counter (1 + [int](Get-Content $Counter -ErrorAction SilentlyContinue)); Write-Host 'error: proxy refused'; throw 'getaddrinfo ENOTFOUND example.org' } }
+        } finally { $Run.Repeated = @{} }
+        Get-Tries 'Stuck' | Should -Be 1
+        $Run.Stuck['Stuck'].Count | Should -Be 4
+        $w = @(Get-StuckWarnings $Run.Stuck)
+        $w[0] | Should -BeLike 'Stuck has failed the same way 4 runs in a row*most likely: error: proxy refused.*'
+        Get-FailureCause @('ok', 'ERROR: Access is denied.', 'done') 'FAILED (exit code 5)' | Should -Be 'ERROR: Access is denied.'
+        Get-FailureCause @('ok') 'FAILED (exit code 5)' | Should -Be 'exit code 5'
     }
     It 'recognises <Show>' -ForEach @(
         @{ Show = 'winget';         Line = 'InternetOpenUrl() failed. 0x80072efd : unknown error' }

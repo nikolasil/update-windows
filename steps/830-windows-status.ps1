@@ -9,6 +9,7 @@
 #   what usually fixes the error.
 @{
     Name = 'Windows status'
+    Parallel = $true
     Run  = {
         $notes = @()
         $os = Get-CimInstance Win32_OperatingSystem

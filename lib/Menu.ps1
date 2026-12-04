@@ -29,6 +29,8 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = 'Tick the steps to run below, then click. Point at a step for when it last ran and how it went.' }
         @{ Key = 'skip'; Tab = 'Update'; Label = 'Update all but the ticked steps'; Action = 'Skip'
            Help = 'Runs every step except the ones ticked above.' }
+        @{ Key = 'dashboard'; Tab = 'Reports'; Label = 'Show the dashboard'; Action = 'Dashboard'
+           Help = "The PC at a glance: its health score (security, drives, crashes, backups, space), the free space, the last run and the checks that need a look, with buttons for what you do most." }
         @{ Key = 'report'; Tab = 'Reports'; Label = 'Open the last report'; Action = 'Report'
            Help = "The last run's results, what changed, warnings, and how long each step took." }
         @{ Key = 'history'; Tab = 'Reports'; Label = 'Open the history'; Action = 'History'
@@ -39,6 +41,8 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = 'Pick two runs to see side by side how each step went, the measurements, and the apps and packages that differ.' }
         @{ Key = 'logs'; Tab = 'Reports'; Label = "Open a step's log"; Action = 'Logs'
            Help = "Every step's log, day by day, with a box to show only the lines with a word in them." }
+        @{ Key = 'cleanups'; Tab = 'Reports'; Label = 'Show what cleanup removed'; Action = 'CleanupRecords'
+           Help = 'The list of what the last Disk cleanup removed: each file, the Recycle Bin items and the caches, with their sizes. Older lists are in update-logs\Cleanup records.' }
         @{ Key = 'restore'; Tab = 'Reports'; Label = 'Show the restore points'; Action = 'RestorePoints'
            Help = 'The points System Restore can take Windows back to, and the space they use. The Restore point step makes one before a run (at most one a day).' }
         @{ Key = 'clear'; Tab = 'Reports'; Label = 'Clear all runs and history'; Action = 'ClearHistory'
@@ -145,6 +149,12 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
             return 'Reinstalling Gaming Services in its own window. Restart the PC afterwards.'
         }
         'Logs' { return Show-LogWindow }
+        'Dashboard' { return Show-Dashboard $Root }
+        'CleanupRecords' {
+            $records = @(Get-CleanupRecords $Run.LogRoot)
+            if (-not $records.Count) { return 'No cleanup has been recorded yet. The Disk cleanup step keeps a list of what it removes.' }
+            Start-Process notepad.exe -ArgumentList "`"$($records[0].Path)`""
+        }
         'Startup' { return Show-StartupApps }
         'Reinstall' { return Show-ReinstallWindow }
         'ClearHistory' {

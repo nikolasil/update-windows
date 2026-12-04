@@ -171,6 +171,44 @@ function Format-Size([double]$Bytes) {
 
 # ----- What "Disk cleanup" (steps\900-disk-cleanup.ps1) cleans -----
 
+# The text of a cleanup record: $Items are @{ Group; Path; Bytes ($null when not known) }, listed by
+# group, biggest first, after a total per group.
+function Format-CleanupRecord($Items, [string]$Summary, [datetime]$When = (Get-Date)) {
+    $rows = @($Items)
+    "Disk cleanup on $($When.ToString('yyyy-MM-dd HH:mm'))$(if ($Summary) { " - $Summary" })"
+    if (-not $rows.Count) { ''; 'Nothing was removed.'; return }
+    foreach ($g in @($rows | Group-Object Group)) {
+        $known = @($g.Group | Where-Object { $null -ne $_.Bytes })
+        $sum = ($known | ForEach-Object { [double]$_.Bytes } | Measure-Object -Sum).Sum
+        ''
+        "$($g.Name): $($g.Count) item(s)$(if ($known.Count) { ", $(Format-Size $sum)" })"
+        foreach ($r in @($g.Group | Sort-Object { if ($null -eq $_.Bytes) { -1 } else { [double]$_.Bytes } } -Descending)) {
+            "  $(if ($null -ne $r.Bytes) { (Format-Size $r.Bytes).PadLeft(10) } else { ''.PadLeft(10) })  $($r.Path)"
+        }
+    }
+}
+
+# Saves the record of a cleanup in update-logs\Cleanup records\<month>\<date>_<time>.txt (kept as
+# long as the logs); returns its path.
+function Save-CleanupRecord($Items, [string]$Summary) {
+    $now = Get-Date
+    $dir = Join-Path $LogRoot "Cleanup records\$($now.ToString('yyyy-MM'))"
+    try {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $file = Join-Path $dir "$($now.ToString('yyyy-MM-dd_HHmmss')).txt"
+        Format-CleanupRecord $Items $Summary $now | Set-Content -LiteralPath $file -Encoding UTF8
+        $file
+    } catch { $null }
+}
+
+# The saved cleanup records, newest first: @{ When; Path }.
+function Get-CleanupRecords([string]$Root = $LogRoot) {
+    @(Get-ChildItem -LiteralPath (Join-Path $Root 'Cleanup records') -Recurse -File -Filter '*.txt' -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | ForEach-Object {
+            [pscustomobject]@{ When = [datetime]::ParseExact($_.BaseName, 'yyyy-MM-dd_HHmmss', $null); Path = $_.FullName }
+        })
+}
+
 # The folders it removes old files from, by what they hold.
 function Get-CleanupPaths {
     [ordered]@{
@@ -1063,7 +1101,7 @@ function Get-ReinstallCommands([string]$Dir, [bool]$SameVersions) {
 # The steps with logs in $LogRoot, by name: @{ Step; Files (newest first) }. Report, app list,
 # backup and state folders aren't steps.
 function Get-StepLogs([string]$LogRoot) {
-    $notSteps = 'Report', 'App lists', 'Driver backups', 'state', 'Summary'
+    $notSteps = 'Report', 'App lists', 'Driver backups', 'state', 'Summary', 'Monthly', 'Cleanup records', 'pip'
     @(Get-ChildItem -LiteralPath $LogRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $notSteps -notcontains $_.Name } | Sort-Object Name | ForEach-Object {
         $files = @(Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
         if ($files.Count) { @{ Step = $_.Name; Files = @($files | ForEach-Object FullName) } }
@@ -1213,6 +1251,28 @@ function Get-BiosSupportPage([string]$Maker, [string]$BoardMaker) {
         if ($page) { return $page }
     }
     $null
+}
+
+# The motherboard's own drivers among $Drivers (Win32_PnPSignedDriver): the chipset (the newest of
+# AMD's or Intel's chipset parts: the chipset package installs them together), the wired and Wi-Fi
+# network adapters and the onboard sound. Windows Update rarely brings newer ones; the board maker
+# (or AMD, Intel, Realtek) does. Each: @{ Kind; Name; Version; Date }.
+function Select-BoardDrivers($Drivers) {
+    $rows = @($Drivers | Where-Object { $_.DriverDate -and $_.DeviceName -and "$($_.DriverProviderName)" -notmatch '^Microsoft' })
+    $chipset = @($rows | Where-Object { $_.DeviceClass -eq 'SYSTEM' -and "$($_.DriverProviderName) $($_.Manufacturer)" -match 'AMD|Advanced Micro|Intel' -and
+        $_.DeviceName -match 'SMBus|PSP|GPIO|Chipset|Management Engine|Serial IO|I2C|PCI\b|Platform|Power Management|PPM' } |
+        Sort-Object { [datetime]$_.DriverDate } -Descending | Select-Object -First 1)
+    foreach ($c in $chipset) { [pscustomobject]@{ Kind = 'Chipset'; Name = "$($c.DeviceName)"; Version = "$($c.DriverVersion)"; Date = [datetime]$c.DriverDate } }
+    $virtual = 'Virtual|VirtualBox|Hyper-V|VMware|VPN|TAP-|WAN Miniport|Loopback|Bluetooth|Npcap|WireGuard|Tailscale|ZeroTier|Wi-Fi Direct'
+    foreach ($n in @($rows | Where-Object { $_.DeviceClass -eq 'NET' -and $_.DeviceName -notmatch $virtual -and $_.DeviceName -match 'Ethernet|GbE|LAN|Gigabit|Network|Controller|Wi-?Fi|Wireless|WLAN' })) {
+        $kind = if ($n.DeviceName -match 'Wi-?Fi|Wireless|WLAN') { 'Wi-Fi' } else { 'Network (wired)' }
+        [pscustomobject]@{ Kind = $kind; Name = "$($n.DeviceName)"; Version = "$($n.DriverVersion)"; Date = [datetime]$n.DriverDate }
+    }
+    # Onboard sound, not the graphics card's HDMI sound (that comes with its driver) or app devices.
+    foreach ($a in @($rows | Where-Object { $_.DeviceClass -eq 'MEDIA' -and $_.DeviceName -match 'Realtek|High Definition Audio|USB Audio|Audio' -and
+            $_.DeviceName -notmatch 'AMD High Definition|NVIDIA|Intel\(R\) Display|Streaming|Steam|Virtual|Voicemeeter|VB-Audio|Oculus|Sonar' })) {
+        [pscustomobject]@{ Kind = 'Sound'; Name = "$($a.DeviceName)"; Version = "$($a.DriverVersion)"; Date = [datetime]$a.DriverDate }
+    }
 }
 
 # "1 year 3 months" / "8 months" / "20 days" for an age in days.

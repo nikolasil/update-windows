@@ -660,6 +660,43 @@ Describe 'Duplicates window and the tray windows' {
     }
 }
 
+Describe 'Dashboard' {
+    BeforeAll {
+        $rows = @(
+            [pscustomobject]@{ Run = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd HH:mm'); Step = 'Backups'; Status = 'OK (warnings)'; Note = 'no backups found' }
+            [pscustomobject]@{ Run = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd HH:mm'); Step = 'Security status'; Status = 'OK'; Note = '' })
+        $drives = @(@{ Drive = $env:SystemDrive; Label = 'Windows'; FreeGB = 100; SizeGB = 400 })
+    }
+    It 'shows the score, the last run and what needs a look' {
+        $data = Get-DashboardData (Join-Path $TestTemp 'dash-logs') $rows $drives (Get-DefaultSettings)
+        $data.LastResult | Should -Be '1 with warnings'
+        @($data.Problems).Count | Should -Be 1
+        $data.Problems[0].Note | Should -Be 'no backups found'
+        $data.Health | Should -BeNullOrEmpty
+        $data.Fresh.Score | Should -BeGreaterThan 0
+        $ui = New-DashboardForm $data
+        $ui.Score.Text | Should -Be "$($data.Fresh.Score)"
+        $ui.Summary.Text | Should -BeLike "Health $($data.Fresh.Score) of 100*1 check(s) need a look*"
+        @($ui.List.Groups | ForEach-Object Header) | Should -Be @('Health', 'Space', 'Needs a look')
+        $ui.Buttons.Count | Should -Be @(Get-DashboardButtons).Count
+        $ui.Form.Dispose()
+    }
+    It 'says when there are no runs yet' {
+        $data = Get-DashboardData (Join-Path $TestTemp 'dash-none') @() @() (Get-DefaultSettings)
+        $ui = New-DashboardForm $data
+        $ui.Score.Text | Should -Be '?'
+        $ui.Summary.Text | Should -BeLike '*Last run: none yet.*Nothing needs a look.'
+        $ui.Form.Dispose()
+    }
+    It 'has buttons only for what the menu has' {
+        $keys = @(Get-MenuItems $false | ForEach-Object Key)
+        foreach ($b in Get-DashboardButtons) { $keys | Should -Contain $b.Key }
+    }
+    It 'opens the last cleanup record, or says there is none' {
+        Invoke-MenuItem (Get-MenuItems $false | Where-Object Key -eq 'cleanups') $RepoRoot @() | Should -BeLike 'No cleanup has been recorded yet*'
+    }
+}
+
 Describe 'Settings search, Gaming Services and safety restore points' {
     It 'shows only the settings that match, and says how many on each tab' {
         $base = Read-Settings (Join-Path $RepoRoot 'settings.psd1') $null

@@ -2,6 +2,7 @@
 # of 100 MB or more not changed in DownloadsOldDays days. Changes nothing.
 @{
     Name = 'Downloads folder'
+    Parallel = $true
     When = { $Settings.DownloadsOldDays -gt 0 }
     Run  = {
         $folder = Get-DownloadsFolder

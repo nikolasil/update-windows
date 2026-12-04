@@ -359,16 +359,46 @@ Describe 'Drivers, duplicates, backups, games, reinstalling and logs' {
     }
     It "lists the steps' logs and filters their lines" {
         $root = Join-Path $TestTemp 'log-root'
-        foreach ($f in 'npm\2026-12\2026-12-03.log', 'npm\2026-12\2026-12-04.log', 'Report\2026-12-04.log', 'pip\2026-12\2026-12-04.log') {
+        foreach ($f in 'npm\2026-12\2026-12-03.log', 'npm\2026-12\2026-12-04.log', 'Report\2026-12-04.log', 'pip (Python 3.12)\2026-12\2026-12-04.log', 'pip\2026-12\2026-12-01.log') {
             New-Item -ItemType File -Force (Join-Path $root $f) | Out-Null
         }
         New-Item -ItemType Directory -Force (Join-Path $root 'Empty') | Out-Null
         $logs = @(Get-StepLogs $root)
-        @($logs | ForEach-Object Step) | Should -Be @('npm', 'pip')
+        @($logs | ForEach-Object Step) | Should -Be @('npm', 'pip (Python 3.12)')
         Split-Path $logs[0].Files[0] -Leaf | Should -Be '2026-12-04.log'
         Select-LogLines @('Updated [x]', 'ok', 'WARNING: y') 'warning' | Should -Be @('WARNING: y')
         Select-LogLines @('Updated [x]', 'ok') '[x]' | Should -Be @('Updated [x]')
         Select-LogLines @('a', 'b') ' ' | Should -Be @('a', 'b')
+    }
+}
+
+Describe 'Cleanup records' {
+    It 'lists what was removed by kind, biggest first, and saves it' {
+        $items = @(
+            [pscustomobject]@{ Group = 'Temp files'; Path = 'C:\t\a.tmp'; Bytes = 1KB }
+            [pscustomobject]@{ Group = 'Temp files'; Path = 'C:\t\b.tmp'; Bytes = 5MB }
+            [pscustomobject]@{ Group = 'Windows components'; Path = 'Superseded Windows components'; Bytes = $null })
+        $text = @(Format-CleanupRecord $items 'Freed about 1 GB.' ([datetime]'2026-12-04 10:30'))
+        $text[0] | Should -Be 'Disk cleanup on 2026-12-04 10:30 - Freed about 1 GB.'
+        $text | Should -Contain 'Temp files: 2 item(s), 5 MB'
+        ($text | Select-String 'b.tmp').LineNumber | Should -BeLessThan ($text | Select-String 'a.tmp').LineNumber
+        $text | Should -Contain 'Windows components: 1 item(s)'
+        @(Format-CleanupRecord @() '')[-1] | Should -Be 'Nothing was removed.'
+
+        $LogRoot = Join-Path $TestTemp 'record-logs'
+        $file = Save-CleanupRecord $items 'x'
+        Test-Path -LiteralPath $file | Should -BeTrue
+        $records = @(Get-CleanupRecords $LogRoot)
+        $records.Count | Should -Be 1
+        $records[0].Path | Should -Be $file
+    }
+    It "removes the old 'pip' step's logs and nothing else" {
+        $root = Join-Path $TestTemp 'retired-logs'
+        foreach ($f in 'pip\2026-12\2026-12-03.log', 'pip (Python 3.12)\2026-12\2026-12-04.log') { New-Item -ItemType File -Force (Join-Path $root $f) | Out-Null }
+        @(Remove-RetiredLogs $root) | Should -Be @('pip')
+        Test-Path (Join-Path $root 'pip') | Should -BeFalse
+        Test-Path (Join-Path $root 'pip (Python 3.12)') | Should -BeTrue
+        @(Remove-RetiredLogs $root).Count | Should -Be 0
     }
 }
 

@@ -189,6 +189,50 @@ Describe 'trends.csv' {
     }
 }
 
+Describe 'Health score' {
+    BeforeAll {
+        $s = Get-DefaultSettings
+        $roomy = @(@{ Drive = $env:SystemDrive; FreeGB = 200; SizeGB = 500 })
+    }
+    It 'is 100 when every check passed and there is room' {
+        $st = @{ 'Security status' = 'OK'; 'Disk and battery health' = 'OK'; 'Windows status' = 'OK'; 'Backups' = 'OK' }
+        (Get-HealthScore $st $roomy $s).Score | Should -Be 100
+    }
+    It 'takes off half for warnings and leaves out what is not known' {
+        $st = @{ 'Security status' = 'OK (warnings)'; 'Defender definitions' = 'OK'; 'Backups' = 'FAILED (x)' }
+        $h = Get-HealthScore $st $roomy $s
+        @($h.Parts.Name) | Should -Be @('Security', 'Space')
+        $h.Parts[0].Points | Should -Be 22   # 30 * 0.75, rounded to even
+        $h.Parts[0].Why | Should -Be 'warnings from Security status'
+        $h.Score | Should -Be 84             # 42 of 50
+        Format-HealthScore $h | Should -Be 'Health 84/100 - Security 22/30 (warnings from Security status), Space 20/20'
+    }
+    It 'counts the free space on the Windows drive' {
+        $st = @{ 'Backups' = 'OK' }
+        (Get-HealthScore $st @(@{ Drive = $env:SystemDrive; FreeGB = 50; SizeGB = 400 }) $s).Parts[1].Points | Should -Be 10   # 12.5% free
+        (Get-HealthScore $st @(@{ Drive = $env:SystemDrive; FreeGB = 5; SizeGB = 40 }) $s).Parts[1].Points | Should -Be 0     # under MinFreeSpaceGB
+        Get-HealthScore @{} @() $s | Should -BeNullOrEmpty
+    }
+    It "uses each step's newest result, this run's first" {
+        $rows = @([pscustomobject]@{ Run = (Get-Date).AddDays(-2).ToString('yyyy-MM-dd HH:mm'); Step = 'Backups'; Status = 'OK (warnings)' }
+                  [pscustomobject]@{ Run = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd HH:mm'); Step = 'Backups'; Status = 'OK' }
+                  [pscustomobject]@{ Run = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd HH:mm'); Step = 'npm'; Status = 'OK' }
+                  [pscustomobject]@{ Run = '2020-01-01 03:00'; Step = 'Old'; Status = 'OK' })
+        $l = Get-LatestStatuses $rows @{ npm = 'FAILED (x)' }
+        $l['Backups'] | Should -Be 'OK'
+        $l['npm'] | Should -Be 'FAILED (x)'
+        $l.ContainsKey('Old') | Should -BeFalse
+    }
+    It 'is saved for the tray and the dashboard' {
+        $root = Join-Path $TestTemp 'health-logs'
+        Save-HealthScore @{ Score = 77; Parts = @([pscustomobject]@{ Name = 'Space'; Points = 10; Of = 20; Why = 'x' }) } $root
+        $saved = Get-SavedHealthScore $root
+        $saved.Score | Should -Be 77
+        $saved.Parts[0].Name | Should -Be 'Space'
+        Get-SavedHealthScore (Join-Path $TestTemp 'nowhere') | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Charts with several lines' {
     It 'draws a line and a legend entry per series' {
         $pts = foreach ($s in 'SSD A', 'SSD B') { 1..3 | ForEach-Object { [pscustomobject]@{ Date = $Now.AddDays($_); Value = $_; Series = $s } } }

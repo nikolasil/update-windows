@@ -19,7 +19,8 @@ function Test-RunInProgress([string]$LockName = 'Global\UpdateWindowsScript') {
 
 # What the icon shows: @{ Color = 'green' | 'yellow' | 'red' | 'blue' | 'gray'; Text (the tooltip) }.
 # $Progress: the run's progress (Get-RunProgress), for the tooltip while it goes on.
-function Get-TrayStatus($History, [bool]$Running, $Progress = $null) {
+# $Health: the last health score (0-100), shown after how the run went.
+function Get-TrayStatus($History, [bool]$Running, $Progress = $null, $Health = $null) {
     if ($Running) {
         if (-not $Progress) { return @{ Color = 'blue'; Text = 'Update Windows: a run is going on...' } }
         $text = "Update Windows: running`nStep $($Progress.Number) of $($Progress.Total)`n$($Progress.Step)"
@@ -34,7 +35,8 @@ function Get-TrayStatus($History, [bool]$Running, $Progress = $null) {
     $color = if ($failed.Count) { 'red' } elseif ($warned.Count) { 'yellow' } else { 'green' }
     $what = if ($failed.Count) { "$($failed.Count) failed" } elseif ($warned.Count) { "$($warned.Count) with warnings" } else { 'all OK' }
     # A tray tooltip holds at most 63 characters.
-    $text = "Update Windows`nLast run $last`n$what"
+    # With the health score it's the first line (there's no room for both).
+    $text = "$(if ($null -ne $Health) { "PC health $Health/100" } else { 'Update Windows' })`nLast run $last`n$what"
     @{ Color = $color; Text = $(if ($text.Length -gt 63) { $text.Substring(0, 63) } else { $text }) }
 }
 
@@ -90,6 +92,7 @@ function Show-TrayIcon([string]$Root) {
     }
     $first = & $add 'Open the last report' { & $open (Get-LastReportPath $Run.LogRoot) 'No reports yet.' }
     $first.Font = New-Object Drawing.Font($first.Font, [Drawing.FontStyle]::Bold)
+    [void](& $add 'Dashboard' { Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $Root 'update.ps1')`"", '-Window', 'Dashboard' })
     [void](& $add 'Open the history' { & $open (Join-Path $Run.LogRoot 'History.html') 'No runs recorded yet.' })
     [void]$menu.Items.Add('-')
     [void](& $add 'Update now' { Start-Process (Join-Path $Root 'update.cmd') })
@@ -117,7 +120,8 @@ function Show-TrayIcon([string]$Root) {
     $shown = @{ Color = $null }
     $refresh = {
         $running = Test-RunInProgress
-        $status = Get-TrayStatus (Get-RunHistory) $running $(if ($running) { Get-RunProgress $Run.LogRoot })
+        $health = Get-SavedHealthScore $Run.LogRoot
+        $status = Get-TrayStatus (Get-RunHistory) $running $(if ($running) { Get-RunProgress $Run.LogRoot }) $(if ($health) { $health.Score })
         $stopItem.Enabled = $running
         if ($status.Color -ne $shown.Color) {
             $old = $tray.Icon

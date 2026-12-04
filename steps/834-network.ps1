@@ -4,6 +4,7 @@
 # and Wi-Fi signal are charted in History.html. Changes nothing.
 @{
     Name    = 'Network'
+    Parallel = $true
     Timeout = 5
     When    = { $Settings.CheckNetwork }
     Run     = {

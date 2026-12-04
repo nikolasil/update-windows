@@ -4,6 +4,7 @@
 # Manager > Startup apps, or in the app's own settings.
 @{
     Name = 'Startup apps'
+    Parallel = $true
     Run  = {
         $apps = @(Get-StartupApps | Sort-Object { -not $_.Enabled }, { $_.Where }, { $_.Name })
         $on = @($apps | Where-Object Enabled)

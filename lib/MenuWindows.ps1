@@ -610,3 +610,112 @@ function Show-MenuWindow([string]$Root, [string]$Action) {
     $msg = if ($item) { Invoke-MenuItem $item $Root @() } else { "No menu entry '$Action'." }
     if ($msg) { [void][Windows.Forms.MessageBox]::Show("$msg", 'Update Windows') }
 }
+
+# ----- Dashboard (the PC's state at a glance) -----
+
+# What the dashboard shows: Health (the saved score, or $null), Fresh (a score worked out now from
+# the history and today's free space), LastRun ('yyyy-MM-dd HH:mm' or $null), LastResult ("all
+# OK", "2 with warnings", ...), Problems (@{ Step; Status; Note } of steps whose last result wasn't OK),
+# Drives (Get-DiskSpace).
+function Get-DashboardData([string]$LogRoot, $History, $Drives, [hashtable]$Settings) {
+    $rows = @($History)
+    $last = if ($rows.Count) { ($rows | Sort-Object Run | Select-Object -Last 1).Run }
+    $mine = @($rows | Where-Object { $_.Run -eq $last })
+    $failed = @($mine | Where-Object { "$($_.Status)" -like 'FAILED*' }).Count
+    $warned = @($mine | Where-Object { "$($_.Status)" -like '*warnings*' }).Count
+    $latest = Get-LatestStatuses $rows
+    @{
+        Health     = Get-SavedHealthScore $LogRoot
+        Fresh      = Get-HealthScore $latest @($Drives) $Settings
+        LastRun    = $last
+        LastResult = if (-not $last) { 'no runs yet' } elseif ($failed) { "$failed failed$(if ($warned) { ", $warned with warnings" })" } elseif ($warned) { "$warned with warnings" } else { 'all OK' }
+        Problems   = @($latest.Keys | Sort-Object | Where-Object { $latest[$_] -ne 'OK' } | ForEach-Object {
+                         $step = $_
+                         $note = @($rows | Where-Object { $_.Step -eq $step } | Sort-Object Run | Select-Object -Last 1)[0].Note
+                         [pscustomobject]@{ Step = $step; Status = $latest[$step]; Note = "$note" } })
+        Drives     = @($Drives)
+    }
+}
+
+# The menu entries the dashboard has buttons for (keys of Get-MenuItems), in order.
+function Get-DashboardButtons {
+    @(
+        @{ Key = 'update'; Text = 'Update now' }
+        @{ Key = 'check'; Text = 'Check for updates' }
+        @{ Key = 'cleanup'; Text = 'Clean up now' }
+        @{ Key = 'report'; Text = 'Last report' }
+        @{ Key = 'history'; Text = 'History' }
+        @{ Key = 'biggest'; Text = 'Biggest files' }
+        @{ Key = 'duplicates'; Text = 'Duplicates' }
+        @{ Key = 'unused'; Text = 'Unused apps' }
+        @{ Key = 'settings'; Text = 'Settings' }
+    ) | ForEach-Object { [pscustomobject]$_ }
+}
+
+# The dashboard window: @{ Form; Summary; List; Bar; Score (the big number); Buttons (Key -> button) }.
+function New-DashboardForm($Data) {
+    $ui = New-ListWindow 'dashboard' 760 600
+    $ui.Bar.Height = 84; $ui.Bar.FlowDirection = 'LeftToRight'
+    $ui.Summary.Height = 96; $ui.Summary.Padding = '120,14,12,4'
+    $ui.Score = New-Object Windows.Forms.Label -Property @{ AutoSize = $false; Width = 104; Height = 70; Location = New-Object Drawing.Point(10, 12); TextAlign = 'MiddleCenter'
+                                                           Font = New-Object Drawing.Font('Segoe UI', 26, [Drawing.FontStyle]::Bold) }
+    $ui.Summary.Controls.Add($ui.Score)
+    foreach ($c in @(@('What', 200), @('How it is', 520))) { [void]$ui.List.Columns.Add($c[0], $c[1]) }
+    $ui.Buttons = @{}
+    $close = $ui.Bar.Controls[0]; $ui.Bar.Controls.Remove($close); $close.Width = 136; $close.Height = 28
+    foreach ($b in Get-DashboardButtons) {
+        $btn = New-Object Windows.Forms.Button -Property @{ Text = $b.Text; Width = 136; Height = 28; Tag = $b.Key }
+        $ui.Buttons[$b.Key] = $btn
+        $ui.Bar.Controls.Add($btn)
+    }
+    $ui.Bar.Controls.Add($close)
+    Set-DashboardView $ui $Data
+    $ui
+}
+
+function Set-DashboardView($Ui, $Data) {
+    $h = if ($Data.Health) { $Data.Health } else { $Data.Fresh }
+    $Ui.Score.Text = if ($h) { "$($h.Score)" } else { '?' }
+    $Ui.Score.ForeColor = if (-not $h) { [Drawing.Color]::Gray } elseif ($h.Score -ge 85) { [Drawing.Color]::FromArgb(26, 127, 55) } elseif ($h.Score -ge 60) { [Drawing.Color]::FromArgb(176, 128, 0) } else { [Drawing.Color]::FromArgb(209, 36, 47) }
+    $when = if ($Data.Health -and $Data.Health.When) { " (worked out at the run of $($Data.Health.When))" } elseif ($h) { ' (from the last results and the free space now)' } else { '' }
+    $Ui.Summary.Text = "Health $(if ($h) { "$($h.Score) of 100" } else { 'not known yet - it comes with the first run' })$when.`n" +
+                       "Last run: $(if ($Data.LastRun) { "$($Data.LastRun), $($Data.LastResult)" } else { 'none yet' }).`n" +
+                       "$(if (@($Data.Problems).Count) { "$(@($Data.Problems).Count) check(s) need a look - listed below." } else { 'Nothing needs a look.' })"
+    $Ui.List.BeginUpdate()
+    $Ui.List.Items.Clear(); $Ui.List.Groups.Clear()
+    $add = {
+        param([string]$Group, [string]$What, [string]$How)
+        $g = @($Ui.List.Groups | Where-Object { $_.Header -eq $Group })[0]
+        if (-not $g) { $g = New-Object Windows.Forms.ListViewGroup($Group); [void]$Ui.List.Groups.Add($g) }
+        $row = New-Object Windows.Forms.ListViewItem($What, $g)
+        [void]$row.SubItems.Add($How)
+        [void]$Ui.List.Items.Add($row)
+    }
+    foreach ($p in @($h.Parts)) { if ($p) { & $add 'Health' $p.Name "$($p.Points) of $($p.Of)$(if ($p.Why) { " - $($p.Why)" })" } }
+    foreach ($d in @($Data.Drives)) {
+        & $add 'Space' "$($d.Drive) $($d.Label)".Trim() "$($d.FreeGB) GB free of $($d.SizeGB) GB ($([math]::Round(100 * $d.FreeGB / [math]::Max(1, $d.SizeGB)))%)"
+    }
+    foreach ($p in @($Data.Problems)) { & $add 'Needs a look' $p.Step "$($p.Status)$(if ($p.Note) { " - $($p.Note)" })" }
+    $Ui.List.EndUpdate()
+}
+
+function Show-Dashboard([string]$Root) {
+    $data = { Get-DashboardData $Run.LogRoot (Get-RunHistory) @(try { Get-DiskSpace } catch { }) $Run.Settings }
+    $ui = New-DashboardForm (& $data)
+    $form = $ui.Form
+    $items = @(Get-MenuItems $false)
+    foreach ($btn in $ui.Buttons.Values) {
+        $btn.add_Click({
+            param($s)
+            $item = $items | Where-Object { $_.Key -eq $s.Tag } | Select-Object -First 1
+            $msg = Invoke-MenuItem $item $Root @() { param($q) [Windows.Forms.MessageBox]::Show($q, 'Update Windows', 'YesNo', 'Question') -eq 'Yes' }
+            if ($msg) { [void][Windows.Forms.MessageBox]::Show("$msg", 'Update Windows') }
+        }.GetNewClosure())
+    }
+    # Up to date while it's open (a run may finish meanwhile).
+    $timer = New-Object Windows.Forms.Timer -Property @{ Interval = 60000 }
+    $timer.add_Tick({ Set-DashboardView $ui (& $data) }.GetNewClosure())
+    $timer.Start()
+    try { [void]$form.ShowDialog() } finally { $timer.Dispose(); $form.Dispose() }
+    $null
+}

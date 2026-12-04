@@ -9,6 +9,8 @@
 #   When      scriptblock; the step is left out when it returns false (e.g. a setting is off)
 #   Timeout   minutes before the step is stopped (StepTimeouts in settings.psd1 overrides it)
 #   Heavy     $true for a long, battery-hungry step: left out on battery (LightRunOnBattery)
+#   Parallel  $true for a check that only looks (changes nothing, needs no other step): checks
+#             next to each other run side by side, ParallelChecks at a time (Invoke-StepGroup)
 #   Variables hashtable of extra variables to pass into Run (and Check)
 #   Check     optional scriptblock for update.cmd -Check: finds what Run would update without
 #             changing anything, and says so with Set-StepNote (e.g. '3 available')
@@ -148,104 +150,251 @@ function Test-NetworkFailure([string[]]$Lines) {
     @(@($Lines) -match $pattern).Count -gt 0
 }
 
+# Steps that failed the same way (the same status) in each of their last $Runs runs in $History
+# (history.csv rows): step name -> @{ Status; Count (how many runs in a row) }. Being stopped by you
+# doesn't count. Such a step gets no second try (it would only fail again), and the summary says so.
+function Get-RepeatedFailures($History, [int]$Runs = 3) {
+    $found = @{}
+    foreach ($g in @($History | Group-Object Step)) {
+        $rows = @($g.Group | Sort-Object Run -Descending)
+        $first = "$($rows[0].Status)"
+        if ($first -notlike 'FAILED*' -or $first -like '*stopped by you*') { continue }
+        $count = 0
+        foreach ($r in $rows) { if ("$($r.Status)" -eq $first) { $count++ } else { break } }
+        if ($count -ge $Runs) { $found[$g.Name] = @{ Status = $first; Count = $count } }
+    }
+    $found
+}
+
+# The line of a failed step's output that most likely says why: the last error line, or the status.
+function Get-FailureCause([string[]]$Lines, [string]$Status) {
+    $errors = @(@($Lines) | Where-Object { $_ -match '(?i)(^|[\s:])(error|failed|failure|denied|not found|cannot|can.t|unable)\b' -and $_ -notmatch '^\s*At line|^\s*\+|CategoryInfo|FullyQualifiedErrorId' })
+    $line = if ($errors.Count) { $errors[-1] } else { $Status -replace '^FAILED \((.*)\)$', '$1' }
+    $line = "$line".Trim()
+    if ($line.Length -gt 200) { $line = $line.Substring(0, 197) + '...' }
+    $line
+}
+
+# For the summary and the report: "<step> failed the same way 4 runs in a row (...). The cause is
+# most likely: <line>." for each step in $Stuck (from Invoke-Step).
+function Get-StuckWarnings($Stuck) {
+    if (-not $Stuck) { return }
+    foreach ($name in @($Stuck.Keys)) {
+        $s = $Stuck[$name]
+        "$name has failed the same way $($s.Count) runs in a row ($($s.Status)), so it wasn't tried twice. The cause is most likely: $($s.Cause). Its log has the details; it won't fix itself."
+    }
+}
+
+# ----- Running a step -----
+# A step's run is kept in a hashtable (New-StepExec): its output so far, whether it warned, its
+# note and trends. Read-StepOutput takes in new output, Complete-StepExec ends the run and works
+# out its status, Save-StepResult records it. Invoke-Step runs one step and shows its output as
+# it comes; Invoke-StepGroup runs several checks at once and shows each one's output when it ends.
+
+# Starts a step (one try). $Echo: show its output as it comes.
+function New-StepExec([hashtable]$Step, [string]$Log, [bool]$Echo) {
+    $out = New-Object 'System.Management.Automation.PSDataCollection[psobject]'
+    @{
+        Step = $Step; Name = $Step.Name; Log = $Log; Echo = $Echo; Out = $out
+        Exec = Start-StepRunspace $Step $out; TryStart = Get-Date
+        Seen = 0; Warned = $false; Note = $null; Trends = @(); Status = $null
+        Lines = New-Object 'System.Collections.Generic.List[string]'
+    }
+}
+
+# Takes in the step's new output lines: notes, trends and script errors are noted; the rest is
+# kept, logged (without spinner and progress-bar lines) and shown if the step echoes.
+function Read-StepOutput([hashtable]$X) {
+    while ($X.Seen -lt $X.Out.Count) {
+        $line = [string]$X.Out[$X.Seen]; $X.Seen++
+        if ($line -match '^##note: (.*)$') { $X.Note = $Matches[1]; continue }   # from Set-StepNote
+        if ($line -eq '##error') { $X.Warned = $true; continue }                  # a script error
+        if ($line -match '^##trend: ([^|]*)\|([^|]*)\|(.*)$') {                   # from Set-StepTrend
+            $X.Trends += [pscustomobject]@{ Measure = $Matches[1]; Item = $Matches[2]; Value = $Matches[3] }
+            continue
+        }
+        if ($X.Echo) { Write-Host $line }
+        $X.Lines.Add($line)
+        if (-not (Test-ProgressLine $line)) { Write-Log $X.Log $line }
+        if ($line -match '(?i)(^|[\s:])warn(ing)?\b' -and -not (Test-IgnoredWarning $line)) { $X.Warned = $true }
+    }
+}
+
+# Spinner and progress-bar lines, kept out of the log and the report.
+function Test-ProgressLine([string]$Line) { $Line -match '^\s*[-\\|/]?\s*$' -or $Line -match "[$([char]0x2588)$([char]0x2592)]" }
+
+# Ends a step's try: stops it if it timed out or you asked to stop ($KillChildren: also the
+# programs it started - with checks running side by side, only when the whole run stops), else
+# collects its end. Sets and returns its status.
+function Complete-StepExec([hashtable]$X, [bool]$TimedOut, [bool]$Stopped, [int]$Timeout, [bool]$KillChildren = $true) {
+    $cleanUp = $true
+    if ($TimedOut -or $Stopped) {
+        $stop = $X.Exec.PowerShell.BeginStop($null, $null)
+        if ($KillChildren) { Stop-ChildProcesses }
+        # If the step won't stop (e.g. stuck inside Windows), leave it behind and move on.
+        $cleanUp = $stop.AsyncWaitHandle.WaitOne(30000)
+        Read-StepOutput $X
+        $X.Status = if ($Stopped) { 'FAILED (stopped by you)' } else { "FAILED (timed out after $Timeout min)" }
+    } else {
+        try {
+            [void]$X.Exec.PowerShell.EndInvoke($X.Exec.Handle)
+            Read-StepOutput $X
+            $code = $X.Exec.Runspace.SessionStateProxy.GetVariable('LASTEXITCODE')
+            if ($code -and $code -ne 0) { throw "exit code $code" }
+            $X.Status = if ($X.Warned) { 'OK (warnings)' } else { 'OK' }
+        } catch {
+            Read-StepOutput $X
+            $err = $_.Exception
+            while ($err -is [System.Management.Automation.MethodInvocationException] -and $err.InnerException) { $err = $err.InnerException }
+            $X.Status = "FAILED ($($err.Message))"
+            $X.Lines.Add($err.Message)
+        }
+    }
+    if ($cleanUp) { $X.Exec.PowerShell.Dispose(); $X.Exec.Runspace.Dispose() }
+    $X.Status
+}
+
+# Whether a failed try is worth one more: what looks like a network error (Test-NetworkFailure),
+# unless RetryOnNetworkError is off or the step failed the same way in its last runs.
+function Test-RetryWorthy([hashtable]$X, [bool]$TimedOut, [bool]$Stopped) {
+    $repeated = if ($Run.Repeated) { $Run.Repeated[$X.Name] }
+    -not $repeated -and -not $TimedOut -and -not $Stopped -and "$($X.Status)" -like 'FAILED*' -and
+        $Run.Settings.RetryOnNetworkError -and (Test-NetworkFailure $X.Lines)
+}
+
+# Records a step's result in $Run.Results (its note in $Run.Notes, its minutes in $Run.Minutes, the
+# last 200 lines of its output in $Run.Output for the report), logs it and shows it.
+function Save-StepResult([hashtable]$X, [datetime]$Start, [int]$Attempt) {
+    $name = $X.Name; $status = $X.Status; $note = $X.Note
+    if ($Attempt -gt 1 -and $status -like 'OK*') { $note = "$(if ($note) { "$note " })(worked on the second try)".Trim() }
+    $Run.Results[$name] = $status
+    # Failing the same way yet again: the summary points at the cause.
+    $repeated = if ($Run.Repeated) { $Run.Repeated[$name] }
+    if ($repeated -and $status -eq $repeated.Status -and $null -ne $Run.Stuck) {
+        $Run.Stuck[$name] = @{ Status = $status; Count = $repeated.Count + 1; Cause = (Get-FailureCause @($X.Lines.ToArray()) $status) }
+    }
+    $mins = [math]::Round(((Get-Date) - $Start).TotalMinutes, 1)
+    $Run.Minutes[$name] = $mins
+    if ($note) { $Run.Notes[$name] = $note; Write-Log $X.Log "Note: $note" }
+    if ($null -ne $Run.Trends) { foreach ($t in $X.Trends) { $Run.Trends.Add($t) } }
+    if ($null -ne $Run.Output) {
+        $Run.Output[$name] = [string[]]@($X.Lines.ToArray() | Where-Object { -not (Test-ProgressLine $_) } | Select-Object -Last 200)
+    }
+    Write-Host "$status$(if ($note) { " - $note" })" -ForegroundColor (Get-StatusColor $status)
+    Write-Log $X.Log "----- Result: $status (took $mins min) -----"
+    Write-Log $X.Log ""
+}
+
+# Prints a step's heading and starts its log for today; returns the log's path.
+function Start-StepLog([hashtable]$Step, [datetime]$Start) {
+    $log = Get-LogFile $Step.Name
+    Write-Host ""
+    Write-Host "=== $($Step.Name) ===" -ForegroundColor Cyan
+    Write-Log $log "===== Run started $($Start.ToString('yyyy-MM-dd HH:mm:ss')) ====="
+    $log
+}
+
 # Runs one step: shows its output, writes it to the step's log for today, stops it after its
-# time limit, and records the result in $Run.Results (its note in $Run.Notes, its minutes in
-# $Run.Minutes, the last 200 lines of its output in $Run.Output for the report).
-function Invoke-Step([hashtable]$Step) {
-    $name    = $Step.Name
-    $log     = Get-LogFile $name
+# time limit, and records the result (Save-StepResult). A step that fails with what looks like a
+# network error gets one more try after NetworkRetryDelaySeconds (Test-RetryWorthy), unless $NoRetry.
+function Invoke-Step([hashtable]$Step, [switch]$NoRetry) {
     $start   = Get-Date
     $timeout = Get-StepTimeout $Step
-    Write-Host ""
-    Write-Host "=== $name ===" -ForegroundColor Cyan
-    Write-Log $log "===== Run started $($start.ToString('yyyy-MM-dd HH:mm:ss')) ====="
+    $log     = Start-StepLog $Step $start
+    # Failed the same way in its last runs (Get-RepeatedFailures): no second try this time.
+    $repeated = if ($Run.Repeated) { $Run.Repeated[$Step.Name] }
+    if ($repeated) { Write-Host "This step failed the same way in each of its last $($repeated.Count) runs ($($repeated.Status)) - it gets no second try this time." -ForegroundColor Yellow }
 
-    # A step that fails with what looks like a network error (Test-NetworkFailure) gets one more
-    # try after NetworkRetryDelaySeconds, unless RetryOnNetworkError is off.
     for ($attempt = 1; ; $attempt++) {
-        $out  = New-Object 'System.Management.Automation.PSDataCollection[psobject]'
-        $exec = Start-StepRunspace $Step $out
-        $tryStart = Get-Date
-
-        # Handles new output lines; dot-sourced below so it can update these variables.
-        $seen = 0; $warned = $false; $note = $null; $lines = New-Object 'System.Collections.Generic.List[string]'
-        $trends = @()
-        $drain = {
-            while ($seen -lt $out.Count) {
-                $line = [string]$out[$seen]; $seen++
-                if ($line -match '^##note: (.*)$') { $note = $Matches[1]; continue }   # from Set-StepNote
-                if ($line -eq '##error') { $warned = $true; continue }                  # a script error
-                if ($line -match '^##trend: ([^|]*)\|([^|]*)\|(.*)$') {                 # from Set-StepTrend
-                    $trends += [pscustomobject]@{ Measure = $Matches[1]; Item = $Matches[2]; Value = $Matches[3] }
-                    continue
-                }
-                Write-Host $line
-                $lines.Add($line)
-                # Keep spinner/progress-bar lines out of the report.
-                if ($line -notmatch '^\s*[-\\|/]?\s*$' -and $line -notmatch "[$([char]0x2588)$([char]0x2592)]") { Write-Log $log $line }
-                if ($line -match '(?i)(^|[\s:])warn(ing)?\b' -and -not (Test-IgnoredWarning $line)) { $warned = $true }
-            }
-        }
-
+        $x = New-StepExec $Step $log $true
         # Until the step ends, its time is up, or you ask to stop the run (the menu's or tray's "Stop the run").
         $timedOut = $false; $stopped = $false; $checked = Get-Date
-        while (-not $exec.Handle.IsCompleted) {
-            . $drain
-            if (((Get-Date) - $tryStart).TotalMinutes -ge $timeout) { $timedOut = $true; break }
+        while (-not $x.Exec.Handle.IsCompleted) {
+            Read-StepOutput $x
+            if (((Get-Date) - $x.TryStart).TotalMinutes -ge $timeout) { $timedOut = $true; break }
             if (((Get-Date) - $checked).TotalSeconds -ge 1) {
                 $checked = Get-Date
                 if (Test-StopRequested) { $stopped = $true; break }
             }
             Start-Sleep -Milliseconds 200
         }
+        if ($stopped) { Write-Host 'You asked to stop the run - stopping this step.' -ForegroundColor Yellow }
+        elseif ($timedOut) { Write-Host "Step took longer than $timeout min - stopping it." -ForegroundColor Red }
+        [void](Complete-StepExec $x $timedOut $stopped $timeout)
 
-        $cleanUp = $true
-        if ($timedOut -or $stopped) {
-            if ($stopped) { Write-Host 'You asked to stop the run - stopping this step.' -ForegroundColor Yellow }
-            else { Write-Host "Step took longer than $timeout min - stopping it." -ForegroundColor Red }
-            $stop = $exec.PowerShell.BeginStop($null, $null)
-            Stop-ChildProcesses
-            # If the step won't stop (e.g. stuck inside Windows), leave it behind and move on.
-            $cleanUp = $stop.AsyncWaitHandle.WaitOne(30000)
-            . $drain
-            $status = if ($stopped) { 'FAILED (stopped by you)' } else { "FAILED (timed out after $timeout min)" }
-        } else {
-            try {
-                [void]$exec.PowerShell.EndInvoke($exec.Handle)
-                . $drain
-                $code = $exec.Runspace.SessionStateProxy.GetVariable('LASTEXITCODE')
-                if ($code -and $code -ne 0) { throw "exit code $code" }
-                $status = if ($warned) { 'OK (warnings)' } else { 'OK' }
-            } catch {
-                . $drain
-                $err = $_.Exception
-                while ($err -is [System.Management.Automation.MethodInvocationException] -and $err.InnerException) { $err = $err.InnerException }
-                $status = "FAILED ($($err.Message))"
-                $lines.Add($err.Message)
-            }
-        }
-        if ($cleanUp) { $exec.PowerShell.Dispose(); $exec.Runspace.Dispose() }
-
-        $retry = $attempt -eq 1 -and -not $timedOut -and -not $stopped -and $status -like 'FAILED*' -and
-                 $Run.Settings.RetryOnNetworkError -and (Test-NetworkFailure $lines)
-        if (-not $retry) { break }
+        if ($attempt -gt 1 -or $NoRetry -or -not (Test-RetryWorthy $x $timedOut $stopped)) { break }
         $delay = [int]$Run.Settings.NetworkRetryDelaySeconds
         Write-Host "That looks like a network problem - trying again in $delay seconds." -ForegroundColor Yellow
-        Write-Log $log "----- $status; looks like a network problem, trying again in $delay s -----"
+        Write-Log $log "----- $($x.Status); looks like a network problem, trying again in $delay s -----"
         Start-Sleep -Seconds $delay
     }
-    if ($attempt -gt 1 -and $status -like 'OK*') { $note = "$(if ($note) { "$note " })(worked on the second try)".Trim() }
+    Save-StepResult $x $start $attempt
+}
 
-    $Run.Results[$name] = $status
-    $mins = [math]::Round(((Get-Date) - $start).TotalMinutes, 1)
-    $Run.Minutes[$name] = $mins
-    if ($note) { $Run.Notes[$name] = $note; Write-Log $log "Note: $note" }
-    if ($null -ne $Run.Trends) { foreach ($t in $trends) { $Run.Trends.Add($t) } }
-    if ($null -ne $Run.Output) {
-        # Without spinner and progress-bar lines, as in the log.
-        $Run.Output[$name] = [string[]]@($lines.ToArray() | Where-Object { $_ -notmatch '^\s*[-\\|/]?\s*$' -and $_ -notmatch "[$([char]0x2588)$([char]0x2592)]" } | Select-Object -Last 200)
+# Runs checks side by side, at most $MaxAtOnce at a time, in place of one after another: each one's
+# output is kept and shown in one piece when it ends (written to its log as it comes). Each has
+# its own time limit; "Stop the run" stops them all. The results are recorded in the steps' order.
+# One that fails with what looks like a network error runs again on its own (Invoke-Step).
+# $OnStart: called with each step as it starts (for the run's progress).
+function Invoke-StepGroup([hashtable[]]$Steps, [int]$MaxAtOnce = 4, [scriptblock]$OnStart = $null) {
+    $MaxAtOnce = [math]::Max(1, $MaxAtOnce)
+    Write-Host ""
+    Write-Host "Running $($Steps.Count) checks, $MaxAtOnce at a time..." -ForegroundColor Cyan
+    $queue = New-Object 'System.Collections.Generic.Queue[hashtable]'
+    foreach ($s in $Steps) { $queue.Enqueue($s) }
+    $running = New-Object 'System.Collections.Generic.List[hashtable]'
+    $done = @{}
+    $stopped = $false; $checked = Get-Date
+    while ($queue.Count -or $running.Count) {
+        # Start more while there's room (none after "Stop the run").
+        while (-not $stopped -and $queue.Count -and $running.Count -lt $MaxAtOnce) {
+            $s = $queue.Dequeue()
+            if ($OnStart) { & $OnStart $s }
+            $start = Get-Date
+            $log = Get-LogFile $s.Name
+            Write-Log $log "===== Run started $($start.ToString('yyyy-MM-dd HH:mm:ss')) ====="
+            $x = New-StepExec $s $log $false
+            $x.Start = $start; $x.Timeout = Get-StepTimeout $s
+            $running.Add($x)
+        }
+        if (((Get-Date) - $checked).TotalSeconds -ge 1) {
+            $checked = Get-Date
+            if (-not $stopped -and (Test-StopRequested)) {
+                $stopped = $true
+                Write-Host 'You asked to stop the run - stopping the checks.' -ForegroundColor Yellow
+                $queue.Clear()   # those not started don't start
+                Stop-ChildProcesses
+            }
+        }
+        foreach ($x in @($running)) {
+            Read-StepOutput $x
+            $timedOut = ((Get-Date) - $x.TryStart).TotalMinutes -ge $x.Timeout
+            if (-not ($x.Exec.Handle.IsCompleted -or $timedOut -or $stopped)) { continue }
+            $timedOut = $timedOut -and -not $x.Exec.Handle.IsCompleted
+            [void](Complete-StepExec $x $timedOut ($stopped -and -not $x.Exec.Handle.IsCompleted) $x.Timeout $false)
+            $x.Retry = Test-RetryWorthy $x $timedOut $false
+            [void]$running.Remove($x)
+            $done[$x.Name] = $x
+            # Its output in one piece, as if it had run alone.
+            Write-Host ""
+            Write-Host "=== $($x.Name) ===" -ForegroundColor Cyan
+            foreach ($line in $x.Lines) { Write-Host $line }
+            if ($timedOut) { Write-Host "Step took longer than $($x.Timeout) min - stopped it." -ForegroundColor Red }
+            if ($x.Retry) { Write-Host 'That looks like a network problem - it runs again on its own after the others.' -ForegroundColor Yellow }
+            else { Write-Host "$($x.Status)$(if ($x.Note) { " - $($x.Note)" })" -ForegroundColor (Get-StatusColor $x.Status) }
+        }
+        if ($running.Count) { Start-Sleep -Milliseconds 200 }
     }
-    Write-Host "$status$(if ($note) { " - $note" })" -ForegroundColor (Get-StatusColor $status)
-    Write-Log $log "----- Result: $status (took $mins min) -----"
-    Write-Log $log ""
+    # Recorded in the steps' order; the ones that didn't start (stopped) aren't run at all.
+    foreach ($s in $Steps) {
+        $x = $done[$s.Name]
+        if (-not $x) { $Run.Skipped[$s.Name] = 'stopped by you'; continue }
+        if ($x.Retry) {
+            Write-Log $x.Log "----- $($x.Status); looks like a network problem, trying again on its own -----"
+            Start-Sleep -Seconds ([int]$Run.Settings.NetworkRetryDelaySeconds)
+            Invoke-Step $s -NoRetry
+            continue
+        }
+        Save-StepResult $x $x.Start 1 6>$null   # its result was shown when it ended
+    }
 }

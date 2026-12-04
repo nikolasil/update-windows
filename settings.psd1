@@ -166,6 +166,9 @@
     # Warn when the BIOS is older than this many days, with where to look for a newer one.
     # 0 = don't check.
     BiosMaxAgeDays           = 730
+    # Warn when a motherboard driver (chipset, network, sound) is older than this many days, with
+    # the board maker's download page. 0 = don't check.
+    BoardDriverMaxAgeDays    = 365
 
     # ----- Time limits -----
 
@@ -178,6 +181,10 @@
     # that didn't answer) is tried once more after NetworkRetryDelaySeconds.
     RetryOnNetworkError      = $true
     NetworkRetryDelaySeconds = 60
+    # Checks that only look (security, drives, network, startup apps, ...) run this many at a time,
+    # side by side, which makes a run shorter; each one's output is shown in one piece when it
+    # ends. 1 = one after another, as the other steps.
+    ParallelChecks           = 4
 
     # ----- Reports and alerts -----
 

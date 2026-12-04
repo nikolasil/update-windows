@@ -71,6 +71,75 @@ function Get-UndoCommand($Change) {
     }
 }
 
+# ----- Release notes of what a run updated -----
+
+# Where to read what's new in the version a change (a row of Compare-AppLists) went to: the
+# package's page for that version, or $null (removed apps, lists without such pages, winget
+# packages: see Get-WingetReleaseNotes).
+function Get-ReleaseNotesUrl($Change) {
+    $n = [uri]::EscapeDataString("$($Change.Name)"); $v = [uri]::EscapeDataString("$($Change.After)")
+    if (-not $Change.After) { return $null }
+    switch -Regex ("$($Change.List)") {
+        '^npm$'                 { "https://www.npmjs.com/package/$(("$($Change.Name)") -replace '[^@/A-Za-z0-9._-]', '')/v/$v" }
+        '^pip \(Python .+\)$'   { "https://pypi.org/project/$n/$v/" }
+        '^VS Code extensions$'  { "https://marketplace.visualstudio.com/items/$n/changelog" }
+        '^Chocolatey$'          { "https://community.chocolatey.org/packages/$n/$v" }
+        '^PowerShell modules$'  { "https://www.powershellgallery.com/packages/$n/$v" }
+        default                 { $null }
+    }
+}
+
+# The "Release Notes Url" (or else the "Homepage") in what "winget show" prints.
+function ConvertFrom-WingetShow([string[]]$Lines) {
+    $notes = @($Lines | Where-Object { $_ -match '^\s*Release Notes Url:\s*(https?://\S+)' } | ForEach-Object { $Matches[1] })
+    if ($notes.Count) { return $notes[0] }
+    $site = @($Lines | Where-Object { $_ -match '^\s*Homepage:\s*(https?://\S+)' } | ForEach-Object { $Matches[1] })
+    if ($site.Count) { $site[0] } else { $null }
+}
+
+# Asks winget where the release notes of a package's version are ($null if it doesn't know).
+function Get-WingetReleaseNotes([string]$Id, [string]$Version) {
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { return $null }
+    $out = @(winget show --id $Id --version $Version --exact --accept-source-agreements --disable-interactivity 2>$null)
+    if ($LASTEXITCODE -ne 0 -or -not $out.Count) { $out = @(winget show --id $Id --exact --accept-source-agreements --disable-interactivity 2>$null) }
+    $global:LASTEXITCODE = 0
+    ConvertFrom-WingetShow $out
+}
+
+# Adds Notes (a link to what's new, or $null) to each of $Changes that was updated or installed.
+# winget is asked (at most $MaxLookups times); what it said is kept in update-logs\state\
+# release-notes.json, so the same version isn't looked up twice.
+function Add-ReleaseNotesLinks($Changes, [string]$LogRoot = $Run.LogRoot, [int]$MaxLookups = 25) {
+    $file = Join-Path $LogRoot 'state\release-notes.json'
+    $cache = [ordered]@{}
+    if (Test-Path -LiteralPath $file) {
+        try { (Get-Content -LiteralPath $file -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $cache[$_.Name] = $_.Value } } catch { }
+    }
+    $asked = 0; $changed = $false
+    foreach ($c in @($Changes)) {
+        $url = Get-ReleaseNotesUrl $c
+        if (-not $url -and $c.After -and $c.List -eq 'winget') {
+            $key = "$($c.Name)@$($c.After)"
+            if ($cache.Contains($key)) { $url = $cache[$key] }
+            elseif ($asked -lt $MaxLookups) {
+                $asked++
+                $url = Get-WingetReleaseNotes $c.Name $c.After
+                $cache[$key] = $url; $changed = $true
+            }
+        }
+        $c | Add-Member -NotePropertyName Notes -NotePropertyValue $url -Force
+    }
+    if ($changed) {
+        try {
+            New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+            # Only the newest 500, so the file doesn't grow for ever.
+            $keep = [ordered]@{}; foreach ($k in @($cache.Keys | Select-Object -Last 500)) { $keep[$k] = $cache[$k] }
+            ConvertTo-Json -InputObject $keep | Set-Content -LiteralPath $file -Encoding UTF8
+        } catch { }
+    }
+    @($Changes)
+}
+
 # The runs whose app lists were saved (update-logs\App lists\<month>\<date>_<time>\before and after),
 # newest first: Run ('yyyy-MM-dd HH:mm'), Before, After (folders; After is $null when the run didn't
 # get that far).
@@ -319,6 +388,11 @@ function Write-RunReport([hashtable]$Info) {
               $(if ($why.Count) { '<ul>' + (($why | ForEach-Object { "<li>$(ConvertTo-HtmlText $_)</li>" }) -join '') + '</ul>' }) + '</div>'
     }
     foreach ($w in @($Info.Warnings)) { $b += "<div class=`"box`">$(ConvertTo-HtmlText $w)</div>" }
+    if ($Info.Health) {
+        $hClass = if ($Info.Health.Score -ge 85) { 'box green' } elseif ($Info.Health.Score -ge 60) { 'box' } else { 'box red' }
+        $b += "<div class=`"$hClass`"><strong>Health $($Info.Health.Score)/100</strong>: " +
+              ((@($Info.Health.Parts) | ForEach-Object { "$(ConvertTo-HtmlText $_.Name) $($_.Points)/$($_.Of)$(if ($_.Why) { ' (' + (ConvertTo-HtmlText $_.Why) + ')' })" }) -join ', ') + '</div>'
+    }
 
     # What got better or worse since the run before.
     $cmp = Compare-WithPreviousRun @(Get-RunHistory) $runId
@@ -357,12 +431,14 @@ function Write-RunReport([hashtable]$Info) {
         if (-not $changes.Count) { $b += '<p>No installed app or package changed version.</p>' }
         else {
             $b += '<p class="sub">If an update broke something, the last column puts back the version from before (run it in a terminal; for winget, npm, pip and the rest).</p>'
-            $b += '<table><thead><tr><th>Where</th><th>Name</th><th>Before</th><th>After</th><th>To go back</th></tr></thead><tbody>'
+            $b += '<table><thead><tr><th>Where</th><th>Name</th><th>Before</th><th>After</th><th>What''s new</th><th>To go back</th></tr></thead><tbody>'
             foreach ($c in $changes) {
                 $undo = Get-UndoCommand $c
+                $notesLink = if ($c.PSObject.Properties['Notes'] -and $c.Notes) { '<a href="' + (ConvertTo-HtmlText $c.Notes) + '">release notes</a>' } else { '' }
                 $b += "<tr><td>$(ConvertTo-HtmlText $c.List)</td><td>$(ConvertTo-HtmlText $c.Name)</td>" +
                       "<td>$(if ($c.Before) { ConvertTo-HtmlText $c.Before } else { '<em>new</em>' })</td>" +
                       "<td>$(if ($c.After) { ConvertTo-HtmlText $c.After } else { '<em>removed</em>' })</td>" +
+                      "<td>$notesLink</td>" +
                       "<td>$(if ($undo) { "<code>$(ConvertTo-HtmlText $undo)</code>" })</td></tr>"
             }
             $b += '</tbody></table>'
@@ -705,6 +781,7 @@ function Write-HistoryPage {
     $trendRows = @(Get-TrendRows)
     $charts = @(
         @{ Section = 'runs'; Title = 'Apps updated per week'; Measures = @('Apps updated'); By = 'Measure'; Weekly = $true; Unit = 'apps' }
+        @{ Section = 'health'; Title = 'Health score (0-100)'; Measures = @('Health score'); By = 'Measure'; Unit = '' }
         @{ Section = 'health'; Title = 'Crashes per week'; Measures = @('Blue screens', 'Unexpected shutdowns', 'App crashes', 'App hangs'); By = 'Measure'; Weekly = $true; Unit = '' }
         @{ Section = 'health'; Title = 'Startup time (seconds)'; Measures = @('Startup seconds'); By = 'Measure'; Unit = 's' }
         @{ Section = 'health'; Title = 'Drive wear (%)'; Measures = @('Drive wear %'); By = 'Item'; Unit = '%' }

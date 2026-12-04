@@ -243,6 +243,36 @@ Describe 'What changed (app lists)' {
     }
 }
 
+Describe 'Release notes' {
+    It 'links to the page of the version each package went to' {
+        $c = { param($List, $Name, $After) [pscustomobject]@{ List = $List; Name = $Name; Before = '1.0'; After = $After } }
+        Get-ReleaseNotesUrl (& $c 'npm' '@angular/cli' '19.0.1') | Should -Be 'https://www.npmjs.com/package/@angular/cli/v/19.0.1'
+        Get-ReleaseNotesUrl (& $c 'pip (Python 3.12)' 'requests' '2.33.0') | Should -Be 'https://pypi.org/project/requests/2.33.0/'
+        Get-ReleaseNotesUrl (& $c 'VS Code extensions' 'ms-python.python' '2026.1.0') | Should -Be 'https://marketplace.visualstudio.com/items/ms-python.python/changelog'
+        Get-ReleaseNotesUrl (& $c 'PowerShell modules' 'Pester' '5.7.1') | Should -Be 'https://www.powershellgallery.com/packages/Pester/5.7.1'
+        Get-ReleaseNotesUrl (& $c 'npm' 'gone' $null) | Should -BeNullOrEmpty
+        Get-ReleaseNotesUrl (& $c 'Programs' 'Firefox' '140') | Should -BeNullOrEmpty
+    }
+    It "reads winget's release notes link, or else the homepage" {
+        ConvertFrom-WingetShow @('Found Git [Git.Git]', 'Homepage: https://gitforwindows.org/', 'Release Notes Url: https://github.com/git/releases/tag/v2') | Should -Be 'https://github.com/git/releases/tag/v2'
+        ConvertFrom-WingetShow @('Homepage: https://example.org/') | Should -Be 'https://example.org/'
+        ConvertFrom-WingetShow @('No package found.') | Should -BeNullOrEmpty
+    }
+    It 'asks winget once per version and keeps the answer' {
+        Mock Get-WingetReleaseNotes { "https://notes/$Id/$Version" }
+        $root = Join-Path $TestTemp 'notes-logs'
+        $changes = @([pscustomobject]@{ List = 'winget'; Name = 'Git.Git'; Before = '1'; After = '2' }
+                     [pscustomobject]@{ List = 'winget'; Name = 'Old.App'; Before = '1'; After = $null }
+                     [pscustomobject]@{ List = 'npm'; Name = 'typescript'; Before = '5.0.0'; After = '5.1.0' })
+        $out = @(Add-ReleaseNotesLinks $changes $root)
+        $out[0].Notes | Should -Be 'https://notes/Git.Git/2'
+        $out[1].Notes | Should -BeNullOrEmpty
+        $out[2].Notes | Should -BeLike '*npmjs.com/package/typescript/v/5.1.0'
+        [void](Add-ReleaseNotesLinks @([pscustomobject]@{ List = 'winget'; Name = 'Git.Git'; Before = '1'; After = '2' }) $root)
+        Should -Invoke Get-WingetReleaseNotes -Times 1 -Exactly
+    }
+}
+
 Describe 'Monthly summary' {
     It 'sums up a month' {
         $history = @(

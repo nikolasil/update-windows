@@ -76,6 +76,8 @@ $Run = @{
     Trends     = New-Object 'System.Collections.Generic.List[object]'   # measurements from Set-StepTrend
     Output     = @{}            # step name -> its last output lines, for the report
     Skipped    = [ordered]@{}   # step name -> why it didn't run
+    Repeated   = @{}            # step name -> how it failed in each of its last runs (Get-RepeatedFailures)
+    Stuck      = [ordered]@{}   # step name -> @{ Status; Count; Cause }: failed that same way again
 }
 $Settings = $Run.Settings   # for the steps' When conditions
 $LogRoot  = $Run.LogRoot
@@ -152,6 +154,7 @@ try {
     Clear-RunProgress   # a request to stop left from before doesn't count
 
     Remove-OldLogs $Settings.LogRetentionMonths
+    foreach ($gone in @(Remove-RetiredLogs)) { Write-Host "Removed the logs of the old '$gone' step (it's one step per Python now)." }
 
     # Scheduled runs don't start while someone is using the PC (up to WaitWhileInUseMinutes).
     if ($Run.Unattended -and $Settings.WaitWhileInUse -and -not $Check) { [void](Wait-WhilePCInUse $Settings) }
@@ -194,16 +197,27 @@ try {
     # Each step that should run, with its progress for the menu and the tray (step 5 of 26). The
     # count is a first guess: whether a step runs is decided just before it (an earlier step may
     # install the tool it needs). After "Stop the run", the rest don't run.
+    try { $Run.Repeated = Get-RepeatedFailures (Get-RunHistory) } catch { $Run.Repeated = @{} }
     $total = @($steps | Where-Object { -not (Get-StepSkipReason $_) }).Count
+    # Checks marked Parallel that come one after another run side by side, ParallelChecks at a time.
     $number = 0
+    $group = New-Object 'System.Collections.Generic.List[hashtable]'
+    $progress = { param($s) $script:number++; Set-RunProgress $s.Name $script:number ([math]::Max($script:number, $total)) }
+    $runGroup = {
+        if ($group.Count -eq 1) { & $progress $group[0]; Invoke-Step $group[0] }
+        elseif ($group.Count) { Invoke-StepGroup $group.ToArray() ([int]$Settings.ParallelChecks) $progress }
+        $group.Clear()
+    }
     foreach ($step in $steps) {
         $why = Get-StepSkipReason $step
         if (-not $why -and (Test-StopRequested)) { $why = 'stopped by you' }
         if ($why) { $Run.Skipped[$step.Name] = $why; continue }
-        $number++
-        Set-RunProgress $step.Name $number ([math]::Max($number, $total))
+        if ($step.Parallel -and [int]$Settings.ParallelChecks -gt 1) { $group.Add($step); continue }
+        . $runGroup
+        & $progress $step
         Invoke-Step $step
     }
+    . $runGroup
     if (Test-StopRequested) { Write-Host ''; Write-Host 'Stopped by you: the steps after that were not run.' -ForegroundColor Yellow }
     Clear-RunProgress
 
@@ -219,7 +233,7 @@ try {
     }
 
     $info = @{
-        Warnings       = @($SettingProblems) + @($preflight.Warnings)
+        Warnings       = @($SettingProblems) + @($preflight.Warnings) + @(Get-StuckWarnings $Run.Stuck)
         Suggestions    = $suggestions
         NewSuggestions = $newSuggestions
         Restart        = Test-RestartPending
@@ -234,6 +248,7 @@ try {
         Measured       = @()   # this run's measurements, and trends.csv before them
         TrendsBefore   = @()
         CleanupSizes   = @()   # what the Disk cleanup step cleans, and how much space it takes up now
+        Health         = $null # Get-HealthScore
     }
     # Free space on each drive over time: warn about a sudden drop, or one heading for MinFreeSpaceGB.
     try {
@@ -251,12 +266,22 @@ try {
         try {
             [void](Save-AppLists (Join-Path $appDir 'after'))
             $info.Changes = @(Compare-AppLists (Join-Path $appDir 'before') (Join-Path $appDir 'after'))
+            # Links to what's new in each update, for the report.
+            if ($info.Changes.Count) {
+                try { $info.Changes = @(Add-ReleaseNotesLinks $info.Changes) } catch { Write-Host "Couldn't look up the release notes: $_" -ForegroundColor Yellow }
+            }
         } catch { Write-Host "Couldn't compare the app lists: $_" -ForegroundColor Yellow }
     }
     # Measurements for History.html's charts (trends.csv): what the steps recorded, and how many
     # apps this run updated.
     try {
         if ($null -ne $info.Changes) { $Run.Trends.Add([pscustomobject]@{ Measure = 'Apps updated'; Item = ''; Value = @($info.Changes).Count }) }
+        # The health score (0-100), from the checks' last results and the free space.
+        $info.Health = Get-HealthScore (Get-LatestStatuses (Get-RunHistory) $Run.Results) $info.Drives $Settings
+        if ($info.Health) {
+            $Run.Trends.Add([pscustomobject]@{ Measure = 'Health score'; Item = ''; Value = $info.Health.Score })
+            Save-HealthScore $info.Health
+        }
         $measured = $Run.Trends.ToArray()
         $info.Measured = $measured; $info.TrendsBefore = @(Get-TrendRows)
         $info.Warnings += @(Get-TrendWarnings $info.TrendsBefore $measured)

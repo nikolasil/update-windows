@@ -4,6 +4,7 @@
 # them. Changes nothing: check a folder, then delete it (or use the app's own cleanup tool).
 @{
     Name    = 'Leftovers of uninstalled apps'
+    Parallel = $true
     Timeout = 15
     When    = { $Settings.LeftoversMinMB -gt 0 }
     Run     = {

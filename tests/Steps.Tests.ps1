@@ -679,7 +679,7 @@ Describe 'Graphics driver and BIOS' {
         Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_BIOS' } { [pscustomobject]@{ SMBIOSBIOSVersion = 'F5'; Manufacturer = 'AMI'; ReleaseDate = (Get-Date).AddDays(-1000) } }
         Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } { [pscustomobject]@{ Manufacturer = 'To Be Filled By O.E.M.'; Model = 'To Be Filled By O.E.M.' } }
         Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_BaseBoard' } { [pscustomobject]@{ Manufacturer = 'ASRock' } }
-        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ GraphicsDriverMaxAgeDays = 365; BiosMaxAgeDays = 730 }) }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ GraphicsDriverMaxAgeDays = 365; BiosMaxAgeDays = 730; BoardDriverMaxAgeDays = 0 }) }
         @($r.Output -like 'WARNING: The NVIDIA GeForce RTX 3070 driver is 1 year 4 months old.*nvidia.com*') | Should -HaveCount 1
         @($r.Output -like 'WARNING: The BIOS is 2 years 9 months old.*asrock.com*') | Should -HaveCount 1
         @($r.Output -like '*Basic Display*') | Should -BeNullOrEmpty
@@ -689,9 +689,29 @@ Describe 'Graphics driver and BIOS' {
         Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_VideoController' } { [pscustomobject]@{ Name = 'AMD Radeon RX 6600'; DriverVersion = '32.0'; DriverDate = [datetime]'2026-11-16' } }
         Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_BIOS' } { [pscustomobject]@{ SMBIOSBIOSVersion = 'F5'; Manufacturer = 'AMI'; ReleaseDate = (Get-Date).AddDays(-10) } }
         Mock Get-CimInstance { [pscustomobject]@{ Manufacturer = 'Dell Inc.'; Model = 'XPS' } }
-        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ GraphicsDriverMaxAgeDays = 365; BiosMaxAgeDays = 730 }) }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ GraphicsDriverMaxAgeDays = 365; BiosMaxAgeDays = 730; BoardDriverMaxAgeDays = 0 }) }
         @($r.Output -like 'WARNING:*') | Should -BeNullOrEmpty
         $r.Note | Should -BeLike 'graphics driver from 2026-11-16, BIOS from *'
+    }
+    It "warns about old motherboard drivers, with the board's download page" {
+        $old = (Get-Date).AddDays(-800); $new = (Get-Date).AddDays(-30)
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_PnPSignedDriver' } {
+            [pscustomobject]@{ DeviceClass = 'SYSTEM'; DeviceName = 'AMD SMBus'; DriverProviderName = 'Advanced Micro Devices, Inc'; Manufacturer = 'AMD'; DriverVersion = '5.12'; DriverDate = $old }
+            [pscustomobject]@{ DeviceClass = 'NET'; DeviceName = 'Realtek Gaming 2.5GbE Family Controller'; DriverProviderName = 'Realtek'; DriverVersion = '1125'; DriverDate = $new }
+            [pscustomobject]@{ DeviceClass = 'NET'; DeviceName = 'VirtualBox Host-Only Ethernet Adapter'; DriverProviderName = 'Oracle'; DriverVersion = '7'; DriverDate = $old }
+            [pscustomobject]@{ DeviceClass = 'MEDIA'; DeviceName = 'Realtek High Definition Audio'; DriverProviderName = 'Realtek Semiconductor Corp.'; DriverVersion = '6.0'; DriverDate = $old }
+            [pscustomobject]@{ DeviceClass = 'MEDIA'; DeviceName = 'AMD High Definition Audio Device'; DriverProviderName = 'AMD'; DriverVersion = '10'; DriverDate = $old }
+        }.GetNewClosure()
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } { [pscustomobject]@{ Manufacturer = 'Gigabyte Technology Co., Ltd.'; Model = 'B650' } }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_BaseBoard' } { [pscustomobject]@{ Manufacturer = 'Gigabyte Technology Co., Ltd.'; Product = 'B650 AORUS ELITE' } }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ GraphicsDriverMaxAgeDays = 0; BiosMaxAgeDays = 0; BoardDriverMaxAgeDays = 365 }) }
+        $warnings = @($r.Output -like 'WARNING:*')
+        $warnings | Should -HaveCount 2
+        $warnings[0] | Should -BeLike 'WARNING: The chipset driver (AMD SMBus) is 2 years*B650 AORUS ELITE*gigabyte.com*'
+        $warnings[1] | Should -BeLike '*sound driver (Realtek High Definition Audio)*'
+        @($r.Output -like '*VirtualBox*') | Should -BeNullOrEmpty
+        @($r.Output -like '*Network (wired)*Realtek Gaming*') | Should -HaveCount 1
+        $r.Note | Should -Be 'chipset, sound drivers over 1 year old'
     }
     It 'knows where makers put their downloads' {
         Get-GraphicsDriverPage 'AMD Radeon RX 6600' | Should -BeLike '*amd.com*'

@@ -3,6 +3,7 @@
 # send you to other sites; so do VPNs and some apps on purpose. Changes nothing.
 @{
     Name = 'Hosts file and DNS'
+    Parallel = $true
     When = { $Settings.CheckHostsAndDns }
     Run  = {
         $now = Get-NetworkRedirects

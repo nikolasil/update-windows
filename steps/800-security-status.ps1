@@ -4,6 +4,7 @@
 # accounts and unsigned drivers that weren't there at the last run.
 @{
     Name = 'Security status'
+    Parallel = $true
     Run  = {
         $status = [ordered]@{}
 

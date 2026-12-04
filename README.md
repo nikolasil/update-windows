@@ -61,7 +61,8 @@ update all its extensions, so the kept ones are put back afterwards).
 ### Checks
 
 The checks change nothing; they warn (the step turns yellow) when something needs a look. Most can
-be turned off with the setting named.
+be turned off with the setting named. The ones that only look run side by side, `ParallelChecks`
+at a time (4), which makes a run shorter; each one's output is shown in one piece when it ends.
 
 | Step | What it looks at | Setting |
 |---|---|---|
@@ -70,7 +71,7 @@ be turned off with the setting named.
 | Defender scan | A quick scan, and what it found. Skipped when another antivirus is in charge. | `DefenderScanEveryDays` |
 | Disk and battery health | Drive health, wear, temperature and read errors; battery capacity. A drive wearing 5% in 30 days, or a battery losing 5% in 90, gets a warning. | |
 | Temperatures | The board's temperatures (when it reports them), the drives', and whether heat made the firmware slow the processor down. | `CheckTemperatures` |
-| Graphics driver and BIOS | Whether either is old, with where to get a newer one. | `GraphicsDriverMaxAgeDays`, `BiosMaxAgeDays` |
+| Graphics driver and BIOS | Whether the graphics driver, the BIOS or the motherboard's drivers (chipset, wired and Wi-Fi network, sound) are old, with the board maker's download page. It can't tell the newest version (makers' sites can't be read reliably), so it goes by age. | `GraphicsDriverMaxAgeDays`, `BiosMaxAgeDays`, `BoardDriverMaxAgeDays` |
 | Old driver versions | Old driver versions left in Windows' driver store, with their size; removes them with `RemoveOldDrivers`. | `RemoveOldDrivers` |
 | System file check | DISM and SFC repair Windows' own files. | `SystemFileCheckEveryDays` |
 | Windows status | Days since the last restart, blue screens, unexpected shutdowns, app crashes (which app, the failing part, the error in plain words, whether it was updated since, and the usual fix), startup time, activation, support end date, what a restart is waiting for, Windows updates that keep failing. | |
@@ -94,7 +95,9 @@ be turned off with the setting named.
 **Disk cleanup** frees space: old temp files, the Windows Update and Delivery Optimization download
 caches, old crash dumps and error reports, Recycle Bin items older than `RecycleBinAgeDays`,
 package manager caches, and old Windows components. The settings window's Cleanup tab has a
-**Clean up now** button with how much space each item takes.
+**Clean up now** button with how much space each item takes. Each cleanup keeps a list of what it
+removed (every file, Recycle Bin item and cache, with sizes) in `update-logs\Cleanup records\`;
+the menu's **Show what cleanup removed** opens the last one.
 
 ## The menu
 
@@ -116,7 +119,11 @@ window of their own; the menu stays open.
 - **Repair Gaming Services**: reinstalls it from the Store, the usual fix when it keeps crashing.
 
 **Reports**
-- The last report, the history, comparing two runs side by side, each step's logs by day (with a
+- **Show the dashboard**: the PC at a glance - its health score and what took points off, the free
+  space on each drive, the last run, and the checks that need a look - with buttons for updating,
+  checking, cleaning up, the report, the history, the biggest files, duplicates, unused apps and
+  the settings.
+- The last report, the history, what the last cleanup removed, comparing two runs side by side, each step's logs by day (with a
   filter box), the restore points (with a button to make one now).
 - **Go back to an older version**: pick a winget, npm, pip, VS Code, Chocolatey or PowerShell module
   update from a run to put the version from before back, and optionally keep it there
@@ -137,7 +144,8 @@ so it may be today's run's).
 ## The tray icon
 
 `tray.cmd` (or "Show the tray icon" in the menu, which also starts it at sign-in) puts a dot by the
-clock. Its right-click menu opens the last report (or double-click the dot), the history, starts a
+clock. Its tooltip has the health score. Its right-click menu opens the last report (or
+double-click the dot), the dashboard, the history, starts a
 run or a check, stops the run going on, and opens the menu or the settings. **Open** opens the
 biggest files, duplicate files, unused apps, startup apps, old driver versions, step logs or
 restore points window by itself. While a run is going on, the tooltip says which step it's on.
@@ -186,17 +194,23 @@ another installation is running. On battery, the heavy checks (Defender scan, du
 system file check) wait for a run on the charger (`LightRunOnBattery`).
 
 Each step has a time limit (`StepTimeoutMinutes`, or `StepTimeouts` per step). A step that fails
-with what looks like a network problem is tried once more (`RetryOnNetworkError`).
+with what looks like a network problem is tried once more (`RetryOnNetworkError`), unless it failed
+the same way in each of its last 3 runs: then it gets no second try, and the summary and the report
+say so, with the line of its output that most likely says why.
 
 ## Reports and alerts
 
-- **This run's report** (`update-logs\Report\<month>\<date>_<time>.html`): warnings, whether a
-  restart is needed and why, steps that got worse or better since the last run, each step's result
+- **Health score** (0-100): security 30, drives 20, crashes 15, backups 15 and free space on `C:`
+  20. A check that passed gives its share, one with warnings half; what wasn't checked is left out.
+  It's in the summary, the report, the tray icon's tooltip and the dashboard, and charted in the
+  history.
+- **This run's report** (`update-logs\Report\<month>\<date>_<time>.html`): warnings, the health
+  score, whether a restart is needed and why, steps that got worse or better since the last run, each step's result
   and minutes against the usual (slow ones stand out), every app and package updated, added or
-  removed (with the command that puts the old version back), each step's output, measurements, free
+  removed (with a link to its release notes and the command that puts the old version back), each step's output, measurements, free
   space and folders that grew, steps that didn't run and why.
 - **History** (`update-logs\History.html`, `update.cmd -History`): the last run, steps that keep
-  coming back, charts (free space, run length, apps updated, crashes, startup time, drive wear and
+  coming back, charts (health score, free space, run length, apps updated, crashes, startup time, drive wear and
   temperature, battery, board temperature, ping, Wi-Fi signal), each step's record, and every run
   by month.
 - **Monthly summary** (`update-logs\Monthly\<month>.html`, linked from the history): the month's
@@ -284,6 +298,7 @@ Create a file in `steps\`; its number decides when it runs. It returns a hashtab
     When     = { $Settings.SomeFlag }  # optional: left out when this returns false
     Timeout  = 30                      # optional: minutes (default StepTimeoutMinutes)
     Heavy    = $true                   # optional: waits for a run on the charger (LightRunOnBattery)
+    Parallel = $true                   # optional, for a check that only looks: runs beside the others
     Run      = {
         rustup update
         Set-StepNote 'toolchains updated'   # optional: short note for the summary

@@ -26,6 +26,18 @@ function Remove-OldLogs([int]$KeepMonths) {
     }
 }
 
+# Log folders of steps that are gone: 'pip' was the one pip step before each Python got its own
+# ("pip (Python 3.12)", ...). Removed with what's in them; returns the names removed.
+function Remove-RetiredLogs([string]$LogRoot = $Run.LogRoot) {
+    foreach ($name in 'pip') {
+        $dir = Join-Path $LogRoot $name
+        if (Test-Path -LiteralPath $dir) {
+            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path -LiteralPath $dir)) { $name }
+        }
+    }
+}
+
 # ----- A run's progress (for the menu and the tray), and stopping a run -----
 
 function Get-ProgressPath([string]$LogRoot = $Run.LogRoot) { Join-Path $LogRoot 'state\progress.json' }
@@ -166,6 +178,13 @@ function Write-RunSummary([bool]$Notify, [hashtable]$Info) {
         $status = $Run.Results[$name]
         $line = ("{0,-24} {1,-15} {2,5} min  {3}" -f $name, $status, $Run.Minutes[$name], $Run.Notes[$name]).TrimEnd()
         Write-Host $line -ForegroundColor (Get-StatusColor $status)
+        Write-Log $log $line
+    }
+
+    if ($Info.Health) {
+        $line = Format-HealthScore $Info.Health
+        Write-Host ""
+        Write-Host $line -ForegroundColor $(if ($Info.Health.Score -ge 85) { 'Green' } elseif ($Info.Health.Score -ge 60) { 'Yellow' } else { 'Red' })
         Write-Log $log $line
     }
 

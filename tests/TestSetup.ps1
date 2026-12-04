@@ -32,6 +32,8 @@ function New-TestRun {
         Trends     = New-Object 'System.Collections.Generic.List[object]'
         Output     = @{}
         Skipped    = [ordered]@{}
+        Repeated   = @{}
+        Stuck      = [ordered]@{}
     }
 }
 $Run = New-TestRun

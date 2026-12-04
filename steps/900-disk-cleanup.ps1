@@ -9,15 +9,21 @@
         $freeBefore = (Get-PSDrive $driveName).Free
         $days = $Settings.TempFileAgeDays
         $cutoff = (Get-Date).AddDays(-$days)
+        # What was removed, for the record kept in update-logs\Cleanup records (Save-CleanupRecord).
+        $record = New-Object 'System.Collections.Generic.List[object]'
 
         # Deletes files older than the cutoff under each path (a folder or a single file); returns bytes freed.
         # Files in use can't be deleted and are skipped.
-        function Remove-OldFiles([string[]]$Paths) {
+        function Remove-OldFiles([string[]]$Paths, [string]$Group) {
             $bytes = 0
             foreach ($p in $Paths) {
                 if (-not (Test-Path -LiteralPath $p)) { continue }
                 foreach ($f in @(Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cutoff })) {
-                    try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $bytes += $f.Length } catch { }
+                    try {
+                        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
+                        $bytes += $f.Length
+                        $record.Add([pscustomobject]@{ Group = $Group; Path = $f.FullName; Bytes = [double]$f.Length })
+                    } catch { }
                 }
             }
             $bytes
@@ -27,13 +33,14 @@
         # (Get-CleanupPaths in lib\StepHelpers.ps1: the menu measures the same folders.)
         $groups = Get-CleanupPaths
         foreach ($g in $groups.GetEnumerator()) {
-            $freed = Remove-OldFiles $g.Value
+            $freed = Remove-OldFiles $g.Value $g.Key
             Write-Host "Removed $(Format-Size $freed) of $($g.Key.ToLower()) older than $days days."
         }
 
         if (Get-Command Delete-DeliveryOptimizationCache -ErrorAction SilentlyContinue) {
             Delete-DeliveryOptimizationCache -Force -ErrorAction SilentlyContinue
             Write-Host 'Cleared the Delivery Optimization cache.'
+            $record.Add([pscustomobject]@{ Group = 'Caches'; Path = 'Delivery Optimization cache (all of it)'; Bytes = $null })
         }
 
         # Recycle Bin: items deleted more than RecycleBinAgeDays ago (each item is a $R file plus a $I info file).
@@ -49,12 +56,18 @@
                     $info = Join-Path (Split-Path $item.Path) ((Split-Path $item.Path -Leaf) -replace '^\$R', '$I')
                     Remove-Item -LiteralPath $info -Force -ErrorAction SilentlyContinue
                     $removed++; $bytes += $size
+                    $record.Add([pscustomobject]@{ Group = 'Recycle Bin'; Path = "$($item.ExtendedProperty('System.Recycle.DeletedFrom'))\$($item.Name) (deleted $($deleted.ToString('yyyy-MM-dd')))"; Bytes = $size })
                 } catch { }
             }
             Write-Host "Emptied $removed Recycle Bin item(s) deleted over $($Settings.RecycleBinAgeDays) days ago ($(Format-Size $bytes))."
         }
 
         if ($Settings.ClearPackageCaches) {
+            # Their sizes before, for the record.
+            foreach ($c in @(Get-PackageCachePaths | Where-Object { $_.Cleared -and (Test-Path -LiteralPath $_.Path) })) {
+                $size = [double](@(Get-ChildItem -LiteralPath $c.Path -Recurse -Force -File -ErrorAction SilentlyContinue) | Measure-Object Length -Sum).Sum
+                if ($size) { $record.Add([pscustomobject]@{ Group = 'Caches'; Path = "$($c.Name) (all of it): $($c.Path)"; Bytes = $size }) }
+            }
             if (Test-Tool choco)  { choco cache remove }
             if (Test-Tool npm)    { npm cache verify }
             # These print harmless warnings (e.g. pip's "No matching packages" for an empty cache),
@@ -75,10 +88,13 @@
         } else {
             Write-Host 'Cleaning up superseded Windows components (can take several minutes)...'
             Dism.exe /Online /Cleanup-Image /StartComponentCleanup /Quiet
+            $record.Add([pscustomobject]@{ Group = 'Windows components'; Path = 'Superseded Windows components (DISM /StartComponentCleanup)'; Bytes = $null })
         }
 
         $freedGB = [math]::Max(0, [math]::Round(((Get-PSDrive $driveName).Free - $freeBefore) / 1GB, 2))
         Write-Host "Freed about $freedGB GB on ${driveName}:."
+        $saved = Save-CleanupRecord $record "Freed about $freedGB GB on ${driveName}:."
+        if ($saved) { Write-Host "The list of what was removed: $saved" }
         Set-StepNote "freed about $freedGB GB"
     }
 }

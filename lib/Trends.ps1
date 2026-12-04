@@ -211,3 +211,68 @@ function ConvertTo-SvgChart($Points, [string]$Unit, [double]$Line = -1, [string]
     $s += '</svg>'
     $s -join ''
 }
+
+# ----- Health score -----
+
+# The newest status of each step: from $History (history.csv rows), with this run's $Results on
+# top, so a run of only some steps still has the others' last word. Rows older than $Days don't count.
+function Get-LatestStatuses($History, $Results = @{}, [int]$Days = 30) {
+    $from = (Get-Date).AddDays(-$Days).ToString('yyyy-MM-dd')
+    $latest = @{}
+    foreach ($r in @($History | Where-Object { $_.Run -ge $from } | Sort-Object Run)) { $latest[$r.Step] = "$($r.Status)" }
+    if ($Results) { foreach ($k in @($Results.Keys)) { $latest[$k] = "$($Results[$k])" } }
+    $latest
+}
+
+# How healthy the PC is, 0-100, from the checks' last results ($Statuses: step -> status) and the
+# free space on the Windows drive ($Drives from Get-DiskSpace): @{ Score; Parts } with a part per
+# area: Name, Points, Of and Why (what took points off). A check that passed gives its share, one
+# with warnings half; one that failed to run, or didn't run, says nothing, and areas with nothing
+# known are left out (the score is of what's known). $null when nothing is known.
+function Get-HealthScore($Statuses, $Drives, [hashtable]$Settings) {
+    $areas = @(
+        @{ Name = 'Security'; Of = 30; Steps = @('Security status', 'Defender definitions', 'Defender scan', 'Certificates and passwords', 'Windows Update') }
+        @{ Name = 'Drives'; Of = 20; Steps = @('Disk and battery health', 'System file check') }
+        @{ Name = 'Crashes'; Of = 15; Steps = @('Windows status') }
+        @{ Name = 'Backups'; Of = 15; Steps = @('Backups') }
+    )
+    $parts = @(foreach ($a in $areas) {
+        $known = @($a.Steps | Where-Object { $Statuses -and $Statuses[$_] -and "$($Statuses[$_])" -like 'OK*' })
+        if (-not $known.Count) { continue }
+        $warned = @($known | Where-Object { "$($Statuses[$_])" -like '*warnings*' })
+        $share = ($known.Count - $warned.Count * 0.5) / $known.Count
+        [pscustomobject]@{ Name = $a.Name; Points = [math]::Round($a.Of * $share); Of = $a.Of
+                           Why = $(if ($warned.Count) { "warnings from $($warned -join ', ')" } else { '' }) }
+    })
+    # Space: full marks from 20% free, none at MinFreeSpaceGB or 5% free.
+    $sys = @($Drives | Where-Object { $_.Drive -eq $env:SystemDrive -and $_.SizeGB -gt 0 } | Select-Object -First 1)
+    if ($sys.Count) {
+        $d = $sys[0]; $pct = $d.FreeGB / $d.SizeGB
+        $share = if ($d.FreeGB -lt [double]$Settings.MinFreeSpaceGB) { 0 } else { [math]::Max(0.0, [math]::Min(1.0, ($pct - 0.05) / 0.15)) }
+        $parts += [pscustomobject]@{ Name = 'Space'; Points = [math]::Round(20 * $share); Of = 20
+                                     Why = $(if ($share -lt 1) { "$($d.FreeGB) GB free on $($d.Drive) ($([math]::Round($pct * 100))%)" } else { '' }) }
+    }
+    if (-not $parts.Count) { return $null }
+    $points = ($parts | ForEach-Object { [double]$_.Points } | Measure-Object -Sum).Sum
+    $of = ($parts | ForEach-Object { [double]$_.Of } | Measure-Object -Sum).Sum
+    @{ Score = [int][math]::Round(100 * $points / $of); Parts = $parts }
+}
+
+# "Health 87/100 - Security 27/30 (warnings from Defender scan), ..." for summaries.
+function Format-HealthScore($Health) {
+    if (-not $Health) { return '' }
+    "Health $($Health.Score)/100 - " + ((@($Health.Parts) | ForEach-Object { "$($_.Name) $($_.Points)/$($_.Of)$(if ($_.Why) { " ($($_.Why))" })" }) -join ', ')
+}
+
+# The last health score, kept in update-logs\state\health.json: @{ When; Score; Parts } or $null.
+function Save-HealthScore($Health, [string]$LogRoot = $Run.LogRoot) {
+    if (-not $Health) { return }
+    $dir = Join-Path $LogRoot 'state'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    ConvertTo-Json -InputObject @{ When = (Get-Date).ToString('yyyy-MM-dd HH:mm'); Score = $Health.Score; Parts = @($Health.Parts) } -Depth 4 |
+        Set-Content -LiteralPath (Join-Path $dir 'health.json') -Encoding UTF8
+}
+function Get-SavedHealthScore([string]$LogRoot = $Run.LogRoot) {
+    $file = Join-Path $LogRoot 'state\health.json'
+    if (Test-Path -LiteralPath $file) { try { Get-Content -LiteralPath $file -Raw | ConvertFrom-Json } catch { $null } }
+}

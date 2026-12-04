@@ -3,6 +3,7 @@
 # as one. Changes nothing: remove one in the browser's Extensions page.
 @{
     Name = 'Browser extensions'
+    Parallel = $true
     When = { $Settings.CheckBrowserExtensions }
     Run  = {
         $ext = @(Get-BrowserExtensions)

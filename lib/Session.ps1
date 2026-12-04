@@ -56,6 +56,7 @@ function Get-DefaultSettings {
         MorningSummary           = 'changes'
         RetryOnNetworkError      = $true
         NetworkRetryDelaySeconds = 60
+        ParallelChecks           = 4
         DisabledSteps            = @()
         WingetExclude            = @()
         KeepPackages             = @()
@@ -86,6 +87,7 @@ function Get-DefaultSettings {
         CertificateWarnDays      = 30
         GraphicsDriverMaxAgeDays = 365
         BiosMaxAgeDays           = 730
+        BoardDriverMaxAgeDays    = 365
         UpgradeAllPipPackages    = $true
         UpgradeNodeToLts         = $true
         SystemFileCheckEveryDays = 30

@@ -4,6 +4,7 @@
 # board maker's tool shows them. Changes nothing.
 @{
     Name = 'Temperatures'
+    Parallel = $true
     When = { $Settings.CheckTemperatures }
     Run  = {
         $zones = @(Get-CimInstance -Namespace 'root/wmi' -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | ForEach-Object {

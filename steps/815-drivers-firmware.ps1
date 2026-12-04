@@ -1,8 +1,10 @@
-# Warns when the graphics driver or the BIOS is old, with where to get a newer one. Changes nothing:
-# Windows Update rarely brings these, and a BIOS update is best done by hand.
+# Warns when the graphics driver, the BIOS or the motherboard's drivers (chipset, network, sound)
+# are old, with where to get newer ones. Changes nothing: Windows Update rarely brings these, the
+# maker's site can't be read reliably to know the newest, and a BIOS update is best done by hand.
 @{
     Name = 'Graphics driver and BIOS'
-    When = { $Settings.GraphicsDriverMaxAgeDays -gt 0 -or $Settings.BiosMaxAgeDays -gt 0 }
+    Parallel = $true
+    When = { $Settings.GraphicsDriverMaxAgeDays -gt 0 -or $Settings.BiosMaxAgeDays -gt 0 -or $Settings.BoardDriverMaxAgeDays -gt 0 }
     Run  = {
         $notes = @()
         if ($Settings.GraphicsDriverMaxAgeDays -gt 0) {
@@ -31,6 +33,25 @@
                     Write-Warning "The BIOS is $(Format-Age $days) old. $where (it often fixes security and stability problems)."
                     $notes += "BIOS $(Format-Age $days) old"
                 } else { $notes += "BIOS from $($bios.ReleaseDate.ToString('yyyy-MM-dd'))" }
+            }
+        }
+        if ($Settings.BoardDriverMaxAgeDays -gt 0) {
+            $board = @(Select-BoardDrivers @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue))
+            if ($board.Count) { Write-Host '  Motherboard drivers:' }
+            $old = @()
+            foreach ($d in $board) {
+                $days = [int]((Get-Date) - $d.Date).TotalDays
+                Write-Host ("    {0,-16} {1,-42} {2} from {3:yyyy-MM-dd} ({4} old)" -f $d.Kind, $d.Name, $d.Version, $d.Date, (Format-Age $days))
+                if ($days -gt $Settings.BoardDriverMaxAgeDays) { $old += $d }
+            }
+            if ($old.Count) {
+                $pc = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
+                $boardInfo = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue
+                $page = Get-BiosSupportPage $pc.Manufacturer $boardInfo.Manufacturer
+                $model = "$($boardInfo.Manufacturer) $($boardInfo.Product)".Trim()
+                $where = if ($page) { "the downloads for your board$(if ($model) { " ($model)" }) at $page" } else { 'the PC or motherboard maker''s site' }
+                foreach ($d in $old) { Write-Warning "The $($d.Kind.ToLower()) driver ($($d.Name)) is $(Format-Age ([int]((Get-Date) - $d.Date).TotalDays)) old. Look for a newer one in $where." }
+                $notes += "$(($old | ForEach-Object { $_.Kind.ToLower() } | Select-Object -Unique) -join ', ') driver$(if ($old.Count -gt 1) { 's' }) over $(Format-Age $Settings.BoardDriverMaxAgeDays) old"
             }
         }
         Set-StepNote ($notes -join ', ')

@@ -6,6 +6,7 @@
 # update-logs\Battery report\.
 @{
     Name = 'Disk and battery health'
+    Parallel = $true
     Run  = {
         $notes = @()
 

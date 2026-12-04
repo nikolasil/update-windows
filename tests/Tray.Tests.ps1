@@ -31,6 +31,10 @@ Describe 'Tray status' {
     }
     It 'keeps the tooltip within 63 characters' {
         (Get-TrayStatus @(New-Rows (@('FAILED (x)') * 3)) $false).Text.Length | Should -BeLessOrEqual 63
+        (Get-TrayStatus @(New-Rows (@('FAILED (x)') * 12 + @('OK (warnings)') * 12)) $false $null 100).Text.Length | Should -BeLessOrEqual 63
+    }
+    It 'shows the health score' {
+        (Get-TrayStatus @(New-Rows 'OK') $false $null 87).Text | Should -Be "PC health 87/100`nLast run 2026-12-02 03:00`nall OK"
     }
     It 'draws an icon for each status' {
         foreach ($c in 'green', 'yellow', 'red', 'blue', 'gray') { New-StatusIcon $c | Should -BeOfType [Drawing.Icon] }
