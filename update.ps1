@@ -96,6 +96,7 @@ if (-not (Enter-SingleRun)) {
     exit 1
 }
 Start-KeepAwake
+Disable-QuickEdit   # a click in the window would otherwise pause the run
 Start-RunTranscript
 
 $info = $null
@@ -188,6 +189,7 @@ try {
 } finally {
     Stop-RunTranscript
     Stop-KeepAwake
+    Restore-ConsoleInput
     Exit-SingleRun
 }
 if ($info) { Invoke-RestartIfNeeded $info.Restart $Settings $Run.Unattended }

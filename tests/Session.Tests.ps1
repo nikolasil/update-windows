@@ -179,3 +179,10 @@ Describe 'Notifications' {
     It 'their text is escaped' { ([xml](New-ToastXml 'T & co' 'Body <b>' $null)).toast.visual.binding.text[0] | Should -Be 'T & co' }
     It 'one without a report has no click action' { ([xml](New-ToastXml 'a' 'b' $null)).toast.launch | Should -BeNullOrEmpty }
 }
+
+Describe 'Console QuickEdit' {
+    It 'turns QuickEdit off and back on, or does nothing without a console' {
+        { Disable-QuickEdit; Restore-ConsoleInput } | Should -Not -Throw
+        $script:savedConsoleMode | Should -BeNullOrEmpty
+    }
+}

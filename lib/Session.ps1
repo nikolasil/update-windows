@@ -178,6 +178,31 @@ function Stop-KeepAwake {
     if ('Win32.Power' -as [type]) { [void][Win32.Power]::SetThreadExecutionState([uint32]2147483648) }
 }
 
+# A click in the console window starts a text selection ("Select" in the title bar), and
+# while it lasts every program writing to the window is paused - the run looks stuck.
+# Turns that off (QuickEdit mode) until Restore-ConsoleInput. Does nothing without a console.
+function Disable-QuickEdit {
+    if (-not ('Win32.ConsoleMode' -as [type])) {
+        Add-Type -Namespace Win32 -Name ConsoleMode -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int nStdHandle);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+'@
+    }
+    $handle = [Win32.ConsoleMode]::GetStdHandle(-10)   # standard input
+    $mode = [uint32]0
+    if (-not [Win32.ConsoleMode]::GetConsoleMode($handle, [ref]$mode)) { return }
+    $script:savedConsoleMode = $mode
+    $ENABLE_QUICK_EDIT_MODE = [uint32]0x40; $ENABLE_EXTENDED_FLAGS = [uint32]0x80
+    [void][Win32.ConsoleMode]::SetConsoleMode($handle, ($mode -band -bnot $ENABLE_QUICK_EDIT_MODE) -bor $ENABLE_EXTENDED_FLAGS)
+}
+
+function Restore-ConsoleInput {
+    if ($null -eq $script:savedConsoleMode) { return }
+    [void][Win32.ConsoleMode]::SetConsoleMode([Win32.ConsoleMode]::GetStdHandle(-10), $script:savedConsoleMode)
+    $script:savedConsoleMode = $null
+}
+
 # Facts about the PC that decide whether a run makes sense. Test-Preflight judges them;
 # the tests pass in made-up values instead.
 function Get-PreflightState {
