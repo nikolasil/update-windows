@@ -1222,3 +1222,198 @@ function Format-Age([int]$Days) {
     elseif ($months) { "$months month$(if ($months -gt 1) { 's' })" }
     else { "$Days day$(if ($Days -ne 1) { 's' })" }
 }
+
+# ----- Leftovers of uninstalled apps (steps\846-leftovers.ps1) -----
+
+# The programs in the saved app lists (update-logs\App lists\...\installed-programs.csv) that
+# aren't in $Installed (names) any more: Name, Publisher, LastSeen (the run folder's name).
+function Get-UninstalledPrograms([string]$LogRoot, [string[]]$Installed) {
+    $now = @{}; foreach ($n in @($Installed)) { if ($n) { $now[$n] = $true } }
+    $seen = @{}
+    foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $LogRoot 'App lists') -Recurse -File -Filter 'installed-programs.csv' -ErrorAction SilentlyContinue | Sort-Object { $_.Directory.Parent.Name }, { $_.Directory.Name })) {
+        foreach ($row in @(Import-Csv -LiteralPath $f.FullName -ErrorAction SilentlyContinue)) {
+            if ($row.DisplayName -and -not $now.ContainsKey($row.DisplayName)) {
+                $seen[$row.DisplayName] = [pscustomobject]@{ Name = $row.DisplayName; Publisher = "$($row.Publisher)"; LastSeen = $f.Directory.Parent.Name }
+            }
+        }
+    }
+    @($seen.Values | Sort-Object Name)
+}
+
+# The folders ($Folders: Path, Name) left behind by uninstalled programs ($Gone: Name), the ones
+# whose name matches the program's (ConvertTo-ProductKey words, at least 4 letters) and no installed
+# program's ($Installed: names and install folders): Path, App.
+function Select-LeftoverFolders($Folders, $Gone, [string[]]$Installed) {
+    $key = { param($s) (ConvertTo-ProductKey "$s") -replace ' ', '' }
+    $inUse = @{}
+    foreach ($i in @($Installed)) { if ($i) { $k = & $key (Split-Path "$i" -Leaf); if ($k) { $inUse[$k] = $true } } }
+    $goneKeys = @(foreach ($g in @($Gone)) { $k = & $key $g.Name; if ($k.Length -ge 4) { @{ Key = $k; Name = $g.Name } } })
+    @(foreach ($f in @($Folders)) {
+        $fk = & $key $f.Name
+        if ($fk.Length -lt 4 -or $inUse.ContainsKey($fk)) { continue }
+        # An installed program whose name starts with the folder's (e.g. "Adobe" for Adobe Reader), or the other way round.
+        if (@($inUse.Keys | Where-Object { $_.StartsWith($fk) -or ($_.Length -ge 4 -and $fk.StartsWith($_)) }).Count) { continue }
+        $match = $goneKeys | Where-Object { $_.Key -eq $fk -or $_.Key.StartsWith($fk) -or $fk.StartsWith($_.Key) } | Select-Object -First 1
+        if ($match) { [pscustomobject]@{ Path = $f.Path; App = $match.Name } }
+    })
+}
+
+# The folders where apps keep their files: yours (AppData), everyone's (ProgramData) and Program Files.
+function Get-AppDataFolders {
+    foreach ($root in @($env:APPDATA, $env:LOCALAPPDATA, $env:ProgramData, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ } | Select-Object -Unique) {
+        Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+            ForEach-Object { [pscustomobject]@{ Path = $_.FullName; Name = $_.Name } }
+    }
+}
+
+# The size of everything in a folder (what it can read), in bytes.
+function Get-FolderBytes([string]$Path) {
+    [double](Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+}
+
+# ----- Browser extensions (steps\852-browser-extensions.ps1) -----
+
+# The name in an extension's manifest.json, looking up "__MSG_name__" in its _locales.
+function Get-ExtensionName([string]$Dir) {
+    $m = Get-Content -LiteralPath (Join-Path $Dir 'manifest.json') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
+    $name = "$($m.name)"
+    if ($name -match '^__MSG_(.+)__$') {
+        $msg = $Matches[1]
+        foreach ($loc in @($m.default_locale, 'en', 'en_US') | Where-Object { $_ } | Select-Object -Unique) {
+            $file = Join-Path $Dir "_locales\$loc\messages.json"
+            if (-not (Test-Path -LiteralPath $file)) { continue }
+            $msgs = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+            $p = $msgs.PSObject.Properties | Where-Object { $_.Name -eq $msg } | Select-Object -First 1
+            if ($p) { return "$($p.Value.message)" }
+        }
+    }
+    $name
+}
+
+# The extensions in Chrome, Edge, Brave and Firefox, every profile: Browser, Profile, Id, Name,
+# Version, Key (Browser|Profile|Id). The parts Chrome and Edge come with are left out.
+function Get-BrowserExtensions {
+    $builtIn = 'nmmhkkegccagdldgiimedpiccmgmieda', 'ghbmnnjooekpmoecnnnilnnbdlolhkhi', 'lmjegmlicamnimmfhcmpkclmigmmcbeh', 'jmjflgjpcpepeafmmgdpfkogkghcpiha',
+               'pkedcjkdefgpdelpbcmbmeomcjbeemfm', 'mhjfbmdgcfjbbpaeojofohoefgiehjai', 'neajdppkdcdipfabeoofebfddakdcjhd'
+    $chromium = @{ Chrome = 'Google\Chrome'; Edge = 'Microsoft\Edge'; Brave = 'BraveSoftware\Brave-Browser' }
+    foreach ($b in $chromium.Keys | Sort-Object) {
+        $data = Join-Path $env:LOCALAPPDATA "$($chromium[$b])\User Data"
+        foreach ($prof in @(Get-ChildItem -LiteralPath $data -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
+            foreach ($ext in @(Get-ChildItem -LiteralPath (Join-Path $prof.FullName 'Extensions') -Directory -ErrorAction SilentlyContinue | Where-Object { $builtIn -notcontains $_.Name })) {
+                $ver = Get-ChildItem -LiteralPath $ext.FullName -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+                if (-not $ver) { continue }
+                $name = try { Get-ExtensionName $ver.FullName } catch { $null }
+                if (-not $name) { continue }
+                [pscustomobject]@{ Browser = $b; Profile = $prof.Name; Id = $ext.Name; Name = $name; Version = ($ver.Name -replace '_\d+$', ''); Key = "$b|$($prof.Name)|$($ext.Name)" }
+            }
+        }
+    }
+    foreach ($prof in @(Get-ChildItem -LiteralPath (Join-Path $env:APPDATA 'Mozilla\Firefox\Profiles') -Directory -ErrorAction SilentlyContinue)) {
+        $file = Join-Path $prof.FullName 'extensions.json'
+        if (-not (Test-Path -LiteralPath $file)) { continue }
+        $addons = try { (Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json).addons } catch { @() }
+        foreach ($a in @($addons | Where-Object { $_.type -eq 'extension' -and $_.location -eq 'app-profile' })) {
+            [pscustomobject]@{ Browser = 'Firefox'; Profile = ($prof.Name -replace '^[^.]+\.', ''); Id = "$($a.id)"; Name = "$($a.defaultLocale.name)"; Version = "$($a.version)"; Key = "Firefox|$($prof.Name)|$($a.id)" }
+        }
+    }
+}
+
+# The items of $New whose $Key (a property) isn't among $Old's.
+function Select-NewItems($Old, $New, [string]$Key = 'Key') {
+    $before = @{}; foreach ($o in @($Old)) { if ($o) { $before["$($o.$Key)"] = $true } }
+    @($New | Where-Object { $_ -and -not $before.ContainsKey("$($_.$Key)") })
+}
+
+# ----- Scheduled tasks and services (steps\836-tasks-services.ps1) -----
+
+# The scheduled tasks outside Windows' own folder (\Microsoft\): Key (path + name), Name, Command, Enabled.
+function Get-OtherScheduledTasks {
+    foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\Microsoft\*' })) {
+        $cmd = @($t.Actions | ForEach-Object { if ($_.Execute) { "$($_.Execute) $($_.Arguments)".Trim() } }) -join '; '
+        [pscustomobject]@{ Key = "$($t.TaskPath)$($t.TaskName)"; Name = "$($t.TaskPath)$($t.TaskName)".TrimStart('\'); Command = $cmd; Enabled = "$($t.State)" -ne 'Disabled' }
+    }
+}
+
+# The services: Key (the name without the per-sign-in suffix Windows adds, as in CDPUserSvc_4f2a1),
+# Name (display name), Command, StartMode.
+function Get-ServiceList {
+    foreach ($s in @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue)) {
+        [pscustomobject]@{ Key = ("$($s.Name)" -replace '_[0-9a-f]{4,8}$', ''); Name = "$($s.DisplayName)"; Command = "$($s.PathName)"; StartMode = "$($s.StartMode)" }
+    }
+}
+
+# ----- Hosts file and DNS (steps\837-hosts-dns.ps1) -----
+
+# What decides where this PC's web traffic goes: Hosts (the hosts file's entries), Dns (adapter:
+# servers) and Proxy (the proxy you're set to use, or '').
+function Get-NetworkRedirects {
+    $hostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+    # Docker Desktop rewrites its own entries whenever its network changes.
+    $hosts = @(Get-Content -LiteralPath $hostsFile -ErrorAction SilentlyContinue | ForEach-Object { ($_ -replace '#.*$', '').Trim() -replace '\s+', ' ' } |
+        Where-Object { $_ -and $_ -notmatch '\.docker\.internal$' })
+    $dns = @(Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.ServerAddresses } |
+        ForEach-Object { "$($_.InterfaceAlias): $(@($_.ServerAddresses) -join ', ')" } | Sort-Object -Unique)
+    $net = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+    $proxy = @()
+    if ($net.ProxyEnable -eq 1 -and $net.ProxyServer) { $proxy += "server $($net.ProxyServer)" }
+    if ($net.AutoConfigURL) { $proxy += "script $($net.AutoConfigURL)" }
+    @{ Hosts = $hosts; Dns = $dns; Proxy = ($proxy -join ', ') }
+}
+
+# Whether a DNS server is one to worry about: not on your own network and not a well-known public one.
+function Test-UnknownDnsServer([string]$Address) {
+    $known = '8.8.8.8', '8.8.4.4', '1.1.1.1', '1.0.0.1', '9.9.9.9', '149.112.112.112', '208.67.222.222', '208.67.220.220', '94.140.14.14', '94.140.15.15'
+    if ($known -contains $Address) { return $false }
+    $Address -notmatch '^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|::1$|fe80:|fd|fc)'
+}
+
+# What changed between two Get-NetworkRedirects: @{ Warnings; Notes } - DNS servers that are just
+# another network's (your router's, a well-known public one) are notes; unknown ones warnings.
+function Compare-NetworkRedirects($Old, $New) {
+    $out = @(); $notes = @()
+    foreach ($h in @($New.Hosts)) { if (@($Old.Hosts) -notcontains $h) { $out += "New in the hosts file: $h" } }
+    foreach ($h in @($Old.Hosts)) { if ($h -and @($New.Hosts) -notcontains $h) { $out += "Gone from the hosts file: $h" } }
+    $oldDns = @{}; foreach ($d in @($Old.Dns)) { if ("$d" -match '^(.+?): (.*)$') { $oldDns[$Matches[1]] = $Matches[2] } }
+    foreach ($d in @($New.Dns)) {
+        if ("$d" -match '^(.+?): (.*)$' -and $oldDns.ContainsKey($Matches[1]) -and $oldDns[$Matches[1]] -ne $Matches[2]) {
+            $line = "DNS servers of $($Matches[1]) changed: $($oldDns[$Matches[1]]) -> $($Matches[2])"
+            if (@($Matches[2] -split ', ' | Where-Object { Test-UnknownDnsServer $_ }).Count) { $out += "$line (not your router's or a well-known one)" } else { $notes += $line }
+        }
+    }
+    if ("$($Old.Proxy)" -ne "$($New.Proxy)") { $out += "Proxy changed: $(if ($Old.Proxy) { $Old.Proxy } else { 'none' }) -> $(if ($New.Proxy) { $New.Proxy } else { 'none' })" }
+    @{ Warnings = $out; Notes = $notes }
+}
+
+# ----- Windows optional features (steps\839-windows-features.ps1) -----
+
+# Optional features that are on but most PCs don't need: Feature, Label, Why. $InUse: feature
+# names known to be in use here (left out).
+function Select-UnneededFeatures([string[]]$Enabled, [string[]]$InUse = @()) {
+    $known = [ordered]@{
+        'MicrosoftWindowsPowerShellV2Root' = @('PowerShell 2.0', 'old, and lets scripts get around the security logging of newer PowerShell')
+        'TelnetClient' = @('Telnet client', 'sends everything unencrypted; rarely needed')
+        'TFTP' = @('TFTP client', 'unencrypted file transfer; rarely needed')
+        'SimpleTCP' = @('Simple TCP/IP services', 'old test services nothing uses')
+        'Internet-Explorer-Optional-amd64' = @('Internet Explorer 11', 'retired by Microsoft')
+        'IIS-WebServerRole' = @('IIS web server', 'only needed to host web sites on this PC')
+        'Microsoft-Hyper-V-All' = @('Hyper-V', "no virtual machines in it; Docker Desktop and WSL 2 don't need it (they use Virtual Machine Platform)")
+        'Containers-DisposableClientVM' = @('Windows Sandbox', 'only needed if you use Windows Sandbox')
+        'WorkFolders-Client' = @('Work Folders', 'only for syncing with a workplace file server')
+        'MSMQ-Container' = @('Message Queuing', 'only some business software uses it')
+        'Printing-Foundation-LPDPrintService' = @('LPD print service', 'only for sharing a printer with Unix computers')
+        'DirectPlay' = @('DirectPlay', 'only games from before about 2008 need it')
+    }
+    @(foreach ($f in $known.Keys) {
+        if (@($Enabled) -contains $f -and @($InUse) -notcontains $f) { [pscustomobject]@{ Feature = $f; Label = $known[$f][0]; Why = $known[$f][1] } }
+    })
+}
+
+# ----- Biggest files (the menu) -----
+
+# The $Top biggest files under $Root (Get-LargeFiles, from $MinBytes): Path, Bytes, Modified.
+function Get-BiggestFiles([string]$Root, [int]$Top = 200, [double]$MinBytes = 50MB, [switch]$SkipApps) {
+    @(Get-LargeFiles $Root $MinBytes -SkipApps:$SkipApps | Sort-Object Bytes -Descending | Select-Object -First $Top | ForEach-Object {
+        [pscustomobject]@{ Path = $_.Path; Bytes = $_.Bytes; Modified = (Get-Item -LiteralPath $_.Path -Force -ErrorAction SilentlyContinue).LastWriteTime }
+    })
+}

@@ -973,3 +973,88 @@ Describe 'Defender scan' {
         Should -Invoke Start-MpScan -Times 0 -Exactly
     }
 }
+
+Describe 'Scheduled tasks and services' {
+    BeforeAll {
+        $step = Get-TestStep 'Scheduled tasks and services'
+        $vars = @{ Settings = (New-TestSettings @{}); LogRoot = (Join-Path $TestTemp 'tasks-logs') }
+        Mock Get-ServiceList { [pscustomobject]@{ Key = 'Spooler'; Name = 'Print Spooler'; Command = 'spoolsv.exe'; StartMode = 'Auto' } }
+    }
+    It 'lists them the first time, without warnings' {
+        Mock Get-OtherScheduledTasks { [pscustomobject]@{ Key = '\Steam'; Name = 'Steam'; Command = 'steam.exe'; Enabled = $true } }
+        $r = Invoke-StepBody $step $vars
+        $r.Note | Should -Be "1 task(s) outside Windows' own, 1 services"
+        @($r.Output -like 'WARNING*').Count | Should -Be 0
+    }
+    It 'warns about new ones' {
+        Mock Get-OtherScheduledTasks {
+            [pscustomobject]@{ Key = '\Steam'; Name = 'Steam'; Command = 'steam.exe'; Enabled = $true }
+            [pscustomobject]@{ Key = '\Updater'; Name = 'Updater'; Command = 'C:\Temp\u.exe'; Enabled = $true }
+        }
+        Mock Get-ServiceList {
+            [pscustomobject]@{ Key = 'Spooler'; Name = 'Print Spooler'; Command = 'spoolsv.exe'; StartMode = 'Auto' }
+            [pscustomobject]@{ Key = 'XSvc'; Name = 'X Helper'; Command = 'C:\x\x.exe'; StartMode = 'Auto' }
+        }
+        $r = Invoke-StepBody $step $vars
+        $r.Output | Should -Contain 'WARNING: New scheduled task: Updater: C:\Temp\u.exe'
+        $r.Output | Should -Contain 'WARNING: New service: X Helper (Auto): C:\x\x.exe'
+        $r.Note | Should -Be "2 task(s) outside Windows' own, 2 services; new task(s): Updater; new service(s): X Helper"
+    }
+}
+
+Describe 'Hosts file and DNS' {
+    BeforeAll {
+        $step = Get-TestStep 'Hosts file and DNS'
+        $vars = @{ Settings = (New-TestSettings @{}); LogRoot = (Join-Path $TestTemp 'net-logs') }
+    }
+    It 'notes them the first time, then warns about changes' {
+        Mock Get-NetworkRedirects { @{ Hosts = @('127.0.0.1 a.test'); Dns = @('Wi-Fi: 192.168.1.1'); Proxy = '' } }
+        $r = Invoke-StepBody $step $vars
+        $r.Note | Should -Be '1 hosts entry, proxy: none'
+        @($r.Output -like 'WARNING*').Count | Should -Be 0
+        Mock Get-NetworkRedirects { @{ Hosts = @('127.0.0.1 a.test', '6.6.6.6 bank.example'); Dns = @('Wi-Fi: 192.168.1.1'); Proxy = '' } }
+        $r = Invoke-StepBody $step $vars
+        $r.Output | Should -Contain 'WARNING: New in the hosts file: 6.6.6.6 bank.example'
+        $r.Note | Should -Be '2 hosts entries, proxy: none; 1 change(s)'
+    }
+}
+
+Describe 'Windows features' {
+    It 'lists the unneeded ones that are on, with how to turn them off' {
+        Mock Get-WindowsOptionalFeature { [pscustomobject]@{ FeatureName = 'TelnetClient'; State = 'Enabled' }; [pscustomobject]@{ FeatureName = 'TFTP'; State = 'Disabled' } }
+        $r = Invoke-StepBody (Get-TestStep 'Windows features') @{ Settings = (New-TestSettings @{}) }
+        $r.Note | Should -Be '1 probably unneeded: Telnet client'
+        $r.Output | Should -Contain '      Disable-WindowsOptionalFeature -Online -FeatureName TelnetClient'
+    }
+}
+
+Describe 'Leftovers of uninstalled apps' {
+    It 'lists the big folders uninstalled apps left' {
+        Mock Get-UninstalledPrograms { [pscustomobject]@{ Name = 'FreeCAD 1.1.4' } }
+        Mock Select-LeftoverFolders { [pscustomobject]@{ Path = 'C:\AppData\FreeCAD'; App = 'FreeCAD 1.1.4' }; [pscustomobject]@{ Path = 'C:\AppData\FreeCAD2'; App = 'FreeCAD 1.1.4' } }
+        Mock Get-AppDataFolders { }
+        Mock Get-FolderBytes { if ($Path -like '*2') { 1MB } else { 300MB } }
+        $r = Invoke-StepBody (Get-TestStep 'Leftovers of uninstalled apps') @{ Settings = (New-TestSettings @{ LeftoversMinMB = 50 }); LogRoot = $TestTemp }
+        $r.Note | Should -Be "1 folder(s) left by uninstalled apps, $(Format-Size 300MB)"
+    }
+}
+
+Describe 'Browser extensions' {
+    BeforeAll {
+        $step = Get-TestStep 'Browser extensions'
+        $vars = @{ Settings = (New-TestSettings @{}); LogRoot = (Join-Path $TestTemp 'ext-logs') }
+    }
+    It 'lists them the first time, then warns about new ones' {
+        Mock Get-BrowserExtensions { [pscustomobject]@{ Browser = 'Edge'; Profile = 'Default'; Id = 'u'; Name = 'uBlock Origin'; Version = '1'; Key = 'Edge|Default|u' } }
+        $r = Invoke-StepBody $step $vars
+        $r.Note | Should -Be '1 extension(s)'
+        $r.Output | Should -Contain 'Edge (Default):'
+        Mock Get-BrowserExtensions {
+            [pscustomobject]@{ Browser = 'Edge'; Profile = 'Default'; Id = 'u'; Name = 'uBlock Origin'; Version = '1'; Key = 'Edge|Default|u' }
+            [pscustomobject]@{ Browser = 'Chrome'; Profile = 'Default'; Id = 'x'; Name = 'Coupons'; Version = '2'; Key = 'Chrome|Default|x' }
+        }
+        $r = Invoke-StepBody $step $vars
+        $r.Output | Should -Contain "WARNING: New extension in Chrome (Default): Coupons 2 - remove it if you didn't add it."
+        $r.Note | Should -Be '2 extension(s), 1 new: Coupons'
+    }
+}

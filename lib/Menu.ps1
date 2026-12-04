@@ -17,6 +17,8 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = "Runs the Disk cleanup step only (what it removes is on the Cleanup tab of the settings). $CleanupTotal" }
         @{ Key = 'unused'; Tab = 'Update'; Label = 'Show the unused apps'; Action = 'UnusedApps'
            Help = "Apps you haven't opened in a while and the space they take (as of the last run). Tick some to uninstall them, or to leave them out of the list." }
+        @{ Key = 'biggest'; Tab = 'Update'; Label = 'Show the biggest files'; Action = 'Biggest'
+           Help = "A drive's 200 biggest files, with a button to show one in File Explorer." }
         @{ Key = 'olddrivers'; Tab = 'Update'; Label = 'Remove old driver versions'; Action = 'OldDrivers'
            Help = "Old versions of drivers Windows keeps after installing newer ones (graphics drivers leave a gigabyte or more each time). Tick the ones to remove." }
         @{ Key = 'only'; Tab = 'Update'; Label = 'Update only the ticked steps'; Action = 'Only'
@@ -129,6 +131,7 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
         'Undo' { return Show-UndoWindow $Root }
         'Compare' { return Show-CompareRuns }
         'OldDrivers' { return Show-OldDrivers }
+        'Biggest' { return Show-BiggestFiles }
         'Logs' { return Show-LogWindow }
         'Startup' { return Show-StartupApps }
         'Reinstall' { return Show-ReinstallWindow }

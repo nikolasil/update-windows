@@ -371,3 +371,76 @@ Describe 'Drivers, duplicates, backups, games, reinstalling and logs' {
         Select-LogLines @('a', 'b') ' ' | Should -Be @('a', 'b')
     }
 }
+
+Describe 'Leftovers, extensions, tasks, network and features' {
+    It 'finds the apps uninstalled since the app lists began' {
+        $root = Join-Path $TestTemp 'gone-logs'
+        foreach ($r in @(@('2026-11', '2026-11-01_030000', "`"A`",`"1`",`"X`"`n`"Old App`",`"2`",`"Y`""), @('2026-12', '2026-12-01_030000', "`"A`",`"1`",`"X`""))) {
+            $d = Join-Path $root "App lists\$($r[0])\$($r[1])\after"
+            New-Item -ItemType Directory -Force $d | Out-Null
+            Set-Content "$d\installed-programs.csv" ("`"DisplayName`",`"DisplayVersion`",`"Publisher`"`n" + $r[2])
+        }
+        $g = @(Get-UninstalledPrograms $root @('A'))
+        $g | Should -HaveCount 1
+        $g[0].Name | Should -Be 'Old App'
+        $g[0].Publisher | Should -Be 'Y'
+        $g[0].LastSeen | Should -Be '2026-11-01_030000'
+    }
+    It 'matches the folders an uninstalled app left, not those of installed ones' {
+        $folders = @(
+            [pscustomobject]@{ Path = 'C:\AppData\FreeCAD'; Name = 'FreeCAD' }
+            [pscustomobject]@{ Path = 'C:\AppData\Adobe'; Name = 'Adobe' }
+            [pscustomobject]@{ Path = 'C:\AppData\Discord'; Name = 'Discord' }
+            [pscustomobject]@{ Path = 'C:\AppData\npm'; Name = 'npm' }
+            [pscustomobject]@{ Path = 'C:\Program Files\Blender Foundation'; Name = 'Blender Foundation' }
+        )
+        $gone = @([pscustomobject]@{ Name = 'FreeCAD 1.1.4' }, [pscustomobject]@{ Name = 'Adobe Photoshop 2024' }, [pscustomobject]@{ Name = 'npm' }, [pscustomobject]@{ Name = 'Blender' })
+        $l = @(Select-LeftoverFolders $folders $gone @('Adobe Acrobat (64-bit)', 'Discord', 'C:\Program Files\Other'))
+        @($l | ForEach-Object Path) | Should -Be @('C:\AppData\FreeCAD', 'C:\Program Files\Blender Foundation')
+        $l[0].App | Should -Be 'FreeCAD 1.1.4'
+    }
+    It "reads an extension's name, from its locales when the manifest points there" {
+        $dir = Join-Path $TestTemp 'ext\1.0_0'
+        New-Item -ItemType Directory -Force "$dir\_locales\en" | Out-Null
+        Set-Content "$dir\manifest.json" '{"name":"__MSG_appName__","default_locale":"en"}' -Encoding UTF8
+        $dash = [string][char]0x2013   # read as UTF-8, not the system code page
+        Set-Content "$dir\_locales\en\messages.json" ('{"appName":{"message":"Loom ' + $dash + ' Screen Recorder"}}') -Encoding UTF8
+        Get-ExtensionName $dir | Should -Be "Loom $dash Screen Recorder"
+        Set-Content "$dir\manifest.json" '{"name":"uBlock Origin"}' -Encoding UTF8
+        Get-ExtensionName $dir | Should -Be 'uBlock Origin'
+    }
+    It 'picks out what is new' {
+        $old = @([pscustomobject]@{ Key = 'a' }, [pscustomobject]@{ Key = 'b' })
+        @(Select-NewItems $old @([pscustomobject]@{ Key = 'b' }, [pscustomobject]@{ Key = 'c' }) | ForEach-Object Key) | Should -Be @('c')
+        @(Select-NewItems @() @([pscustomobject]@{ Key = 'x' })) | Should -HaveCount 1
+    }
+    It 'keys services without the per-sign-in suffix' {
+        Mock Get-CimInstance { [pscustomobject]@{ Name = 'CDPUserSvc_4f2a1'; DisplayName = 'Connected Devices'; PathName = 'svchost.exe'; StartMode = 'Auto' } } -ParameterFilter { $ClassName -eq 'Win32_Service' }
+        (Get-ServiceList).Key | Should -Be 'CDPUserSvc'
+    }
+    It 'tells hosts file, proxy and DNS changes apart' {
+        $old = @{ Hosts = @('127.0.0.1 a.test'); Dns = @('Wi-Fi: 192.168.1.1', 'Ethernet: 192.168.1.1'); Proxy = '' }
+        $new = @{ Hosts = @('127.0.0.1 a.test', '1.2.3.4 bank.example'); Dns = @('Wi-Fi: 10.0.0.1', 'Ethernet: 45.9.9.9'); Proxy = 'server 1.2.3.4:8080' }
+        $d = Compare-NetworkRedirects $old $new
+        $d.Warnings | Should -Be @('New in the hosts file: 1.2.3.4 bank.example', "DNS servers of Ethernet changed: 192.168.1.1 -> 45.9.9.9 (not your router's or a well-known one)", 'Proxy changed: none -> server 1.2.3.4:8080')
+        $d.Notes | Should -Be @('DNS servers of Wi-Fi changed: 192.168.1.1 -> 10.0.0.1')
+        Test-UnknownDnsServer '1.1.1.1' | Should -BeFalse
+        Test-UnknownDnsServer '172.20.0.1' | Should -BeFalse
+        Test-UnknownDnsServer '172.40.0.1' | Should -BeTrue
+    }
+    It 'points out the optional features most PCs do without' {
+        $f = @(Select-UnneededFeatures @('TelnetClient', 'Microsoft-Hyper-V-All', 'NetFx4', 'Microsoft-Windows-Subsystem-Linux') @('Microsoft-Hyper-V-All'))
+        $f | Should -HaveCount 1
+        $f[0].Label | Should -Be 'Telnet client'
+    }
+    It 'lists the biggest files, biggest first' {
+        $dir = Join-Path $TestTemp 'biggest'
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        [IO.File]::WriteAllBytes("$dir\a.bin", (New-Object byte[] 300))
+        [IO.File]::WriteAllBytes("$dir\b.bin", (New-Object byte[] 500))
+        [IO.File]::WriteAllBytes("$dir\c.bin", (New-Object byte[] 400))
+        $b = @(Get-BiggestFiles $dir 2 100)
+        @($b | ForEach-Object { Split-Path $_.Path -Leaf }) | Should -Be @('b.bin', 'c.bin')
+        $b[0].Modified | Should -BeOfType [datetime]
+    }
+}

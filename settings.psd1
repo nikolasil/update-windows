@@ -136,6 +136,16 @@
     ListOptionalUpdates      = $true
     # Every this many days, a Microsoft Defender quick scan. 0 = never.
     DefenderScanEveryDays    = 7
+    # Warn about scheduled tasks (outside Windows' own) and services that are new since the last run.
+    CheckTasksAndServices    = $true
+    # Warn when the hosts file, the DNS servers or the proxy change.
+    CheckHostsAndDns         = $true
+    # List the Windows optional features that are on but most PCs don't need.
+    CheckWindowsFeatures     = $true
+    # List folders of this many MB or more that uninstalled apps left behind. 0 = don't look.
+    LeftoversMinMB           = 50
+    # List the Chrome, Edge, Brave and Firefox extensions, and warn about new ones.
+    CheckBrowserExtensions   = $true
     # Warn when the graphics driver is older than this many days, with where to get a new one.
     # 0 = don't check.
     GraphicsDriverMaxAgeDays = 365

@@ -73,6 +73,11 @@ function Get-DefaultSettings {
         BackupMaxAgeDays         = 30
         ListOptionalUpdates      = $true
         DefenderScanEveryDays    = 7
+        CheckTasksAndServices    = $true
+        CheckHostsAndDns         = $true
+        CheckWindowsFeatures     = $true
+        LeftoversMinMB           = 50
+        CheckBrowserExtensions   = $true
         GraphicsDriverMaxAgeDays = 365
         BiosMaxAgeDays           = 730
         UpgradeAllPipPackages    = $true

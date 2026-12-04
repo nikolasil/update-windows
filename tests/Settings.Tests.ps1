@@ -619,3 +619,18 @@ Describe 'More menu windows' {
         Show-LogWindow | Should -Be 'No logs yet.'
     }
 }
+
+Describe 'Biggest files window' {
+    It 'offers the drives and lists the files found' {
+        $ui = New-BiggestFilesForm @('C:', 'D:')
+        $ui.DriveBox.SelectedItem | Should -Be 'C:'
+        Set-BiggestFilesView $ui @([pscustomobject]@{ Path = 'C:\big.iso'; Bytes = 4GB; Modified = (Get-Date '2026-01-02') }) 'C:'
+        $ui.List.Items[0].Text | Should -Be (Format-Size 4GB)
+        $ui.List.Items[0].SubItems[1].Text | Should -Be '2026-01-02'
+        $ui.List.Items[0].Tag | Should -Be 'C:\big.iso'
+        $ui.Summary.Text | Should -BeLike 'The 1 biggest files on C:*'
+        Set-BiggestFilesView $ui @() 'D:'
+        $ui.Summary.Text | Should -Be 'No files of 50 MB or more on D:.'
+        $ui.Form.Dispose()
+    }
+}

@@ -474,3 +474,62 @@ function Show-OldDrivers {
     try { [void]$form.ShowDialog() } finally { $form.Dispose() }
     $null
 }
+
+# ----- Biggest files -----
+
+# The biggest files window: @{ Form; Summary; List; DriveBox; SkipBox; ScanButton; OpenButton }; each
+# item's Tag is the file's path.
+function New-BiggestFilesForm([string[]]$Drives) {
+    $ui = New-ListWindow 'biggest files' 900 560
+    foreach ($c in @(@('Size', 80, 'Right'), @('Changed', 90, 'Left'), @('File', 680, 'Left'))) { [void]$ui.List.Columns.Add($c[0], $c[1], $c[2]) }
+    $ui.List.MultiSelect = $false
+    $ui.DriveBox = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle = 'DropDownList'; Width = 60 }
+    foreach ($d in @($Drives)) { [void]$ui.DriveBox.Items.Add($d) }
+    if ($ui.DriveBox.Items.Count) { $ui.DriveBox.SelectedIndex = 0 }
+    $ui.SkipBox = New-Object Windows.Forms.CheckBox -Property @{ Text = 'leave out programs and games'; AutoSize = $true; Padding = '6,6,0,0' }
+    $ui.ScanButton = New-Object Windows.Forms.Button -Property @{ Text = 'Look'; Width = 80 }
+    $ui.OpenButton = New-Object Windows.Forms.Button -Property @{ Text = 'Open its folder'; Width = 120; Enabled = $false }
+    $ui.Bar.Controls.AddRange(@($ui.OpenButton, $ui.ScanButton, $ui.SkipBox, $ui.DriveBox))
+    $ui.Summary.Text = "Pick a drive and press Look to list its 200 biggest files (50 MB or more). It can take a minute.`nDouble-click a file, or pick one and press Open its folder, to see it in File Explorer."
+    $ui
+}
+
+function Set-BiggestFilesView($Ui, $Files, [string]$Drive) {
+    $f = @($Files)
+    $Ui.Summary.Text = if ($f.Count) { "The $($f.Count) biggest files on $Drive (50 MB or more), $(Format-Size ($f | Measure-Object Bytes -Sum).Sum) in all.`nDouble-click one, or pick it and press Open its folder, to see it in File Explorer." }
+                       else { "No files of 50 MB or more on $Drive." }
+    $Ui.List.BeginUpdate()
+    $Ui.List.Items.Clear()
+    foreach ($x in $f) {
+        $row = New-Object Windows.Forms.ListViewItem((Format-Size $x.Bytes))
+        $row.Tag = $x.Path
+        [void]$row.SubItems.Add($(if ($x.Modified) { ([datetime]$x.Modified).ToString('yyyy-MM-dd') }))
+        [void]$row.SubItems.Add("$($x.Path)")
+        [void]$Ui.List.Items.Add($row)
+    }
+    $Ui.List.EndUpdate()
+    $Ui.OpenButton.Enabled = $false
+}
+
+# Shows a file in File Explorer, picked.
+function Show-FileInExplorer([string]$Path) { Start-Process explorer.exe -ArgumentList "/select,`"$Path`"" }
+
+function Show-BiggestFiles {
+    $drives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object { $_.Size -gt 0 } | Sort-Object { $_.DeviceID -ne $env:SystemDrive }, DeviceID | ForEach-Object DeviceID)
+    $ui = New-BiggestFilesForm $drives
+    $form = $ui.Form
+    $ui.ScanButton.add_Click({
+        $drive = "$($ui.DriveBox.SelectedItem)"
+        $form.UseWaitCursor = $true; $ui.ScanButton.Enabled = $false
+        $ui.Summary.Text = "Looking at $drive ..."
+        [Windows.Forms.Application]::DoEvents()
+        try { Set-BiggestFilesView $ui @(Get-BiggestFiles "$drive\" -SkipApps:$ui.SkipBox.Checked) $drive }
+        finally { $form.UseWaitCursor = $false; $ui.ScanButton.Enabled = $true }
+    })
+    $ui.List.add_SelectedIndexChanged({ $ui.OpenButton.Enabled = $ui.List.SelectedItems.Count -gt 0 })
+    $open = { if ($ui.List.SelectedItems.Count) { Show-FileInExplorer $ui.List.SelectedItems[0].Tag } }
+    $ui.OpenButton.add_Click($open)
+    $ui.List.add_DoubleClick($open)
+    try { [void]$form.ShowDialog() } finally { $form.Dispose() }
+    $null
+}
