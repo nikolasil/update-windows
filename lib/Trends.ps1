@@ -1,33 +1,39 @@
-# Trends across runs: update-logs\trends.csv gets one row per run with measurements of the PC
-# (free space on C: for now), which warn about worrying changes and are charted in History.html.
-# To track something new: add a column in Add-TrendRow's caller (update.ps1) and a chart in
-# Write-HistoryPage.
+# Trends across runs: update-logs\disk-space.csv gets one row per drive per run with its free
+# space, which warns about worrying changes and is charted in History.html.
 
-function Get-TrendsPath { Join-Path $Run.LogRoot 'trends.csv' }
+function Get-DiskSpacePath { Join-Path $Run.LogRoot 'disk-space.csv' }
 
-function Get-TrendRows {
-    $path = Get-TrendsPath
+function Get-DiskSpaceRows {
+    $path = Get-DiskSpacePath
     if (Test-Path -LiteralPath $path) { @(Import-Csv -LiteralPath $path) } else { @() }
 }
 
-# Appends this run's measurements ($Values: column -> value) and drops rows older than two years.
-function Add-TrendRow([System.Collections.IDictionary]$Values) {
-    $row = [ordered]@{ Run = $Run.Started.ToString('yyyy-MM-dd HH:mm') }
-    # Numbers with a dot whatever the language of Windows, so they read back the same.
-    foreach ($k in $Values.Keys) {
-        $v = $Values[$k]
-        $row[$k] = if ($v -is [IFormattable]) { $v.ToString($null, [Globalization.CultureInfo]::InvariantCulture) } else { $v }
-    }
+# A drive's name for messages and charts: "C:", or "D: (Data)" when it has a label.
+function Get-DriveTitle($Drive) { if ($Drive.Label) { "$($Drive.Drive) ($($Drive.Label))" } else { "$($Drive.Drive)" } }
+
+# Appends this run's free space ($Drives, from Get-DiskSpace) and drops rows older than two years.
+function Add-DiskSpaceRows($Drives) {
+    $when = $Run.Started.ToString('yyyy-MM-dd HH:mm')
+    $inv = [Globalization.CultureInfo]::InvariantCulture   # numbers with a dot whatever the language of Windows
     $keepFrom = (Get-Date).AddYears(-2).ToString('yyyy-MM-dd')
-    $rows = @(Get-TrendRows | Where-Object { $_.Run -ge $keepFrom }) + [pscustomobject]$row
+    $rows = @(Get-DiskSpaceRows | Where-Object { $_.Run -ge $keepFrom })
+    foreach ($d in $Drives) {
+        $rows += [pscustomobject][ordered]@{
+            Run = $when; Drive = $d.Drive; Label = $d.Label
+            FreeGB = ([double]$d.FreeGB).ToString($inv); SizeGB = ([double]$d.SizeGB).ToString($inv)
+        }
+    }
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
-    $rows | Export-Csv -LiteralPath (Get-TrendsPath) -NoTypeInformation -Encoding UTF8
+    $rows | Export-Csv -LiteralPath (Get-DiskSpacePath) -NoTypeInformation -Encoding UTF8
 }
 
-# Free space and size of the Windows drive, in GB.
+# Free space and size of each local fixed drive, in GB, the Windows drive first:
+# @{ Drive = 'C:'; Label; FreeGB; SizeGB }.
 function Get-DiskSpace {
-    $d = Get-PSDrive $env:SystemDrive.TrimEnd(':')
-    @{ FreeGB = [math]::Round($d.Free / 1GB, 1); SizeGB = [math]::Round(($d.Free + $d.Used) / 1GB, 1) }
+    $disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop | Where-Object { $_.Size -gt 0 })
+    $disks | Sort-Object { $_.DeviceID -ne $env:SystemDrive }, DeviceID | ForEach-Object {
+        @{ Drive = $_.DeviceID; Label = "$($_.VolumeName)"; FreeGB = [math]::Round($_.FreeSpace / 1GB, 1); SizeGB = [math]::Round($_.Size / 1GB, 1) }
+    }
 }
 
 # Least-squares slope of Y over X (X in days): how much Y changes per day.
@@ -40,34 +46,37 @@ function Get-Slope([double[]]$X, [double[]]$Y) {
     if ($den -eq 0) { 0 } else { $num / $den }
 }
 
-# Warnings about free space on C:, from earlier runs' rows and the free space now:
+# Warnings about one drive ($Drive, from Get-DiskSpace), from earlier runs' rows and its free space now:
 # - it dropped by DiskDropWarnGB or more since the last run;
-# - at the rate of the last 30 days it will be below MinFreeSpaceGB (when runs are cancelled)
-#   within DiskForecastDays.
-function Get-DiskTrendWarnings($Rows, [double]$FreeGB, [hashtable]$Settings, [datetime]$Now = (Get-Date)) {
-    $drive = $env:SystemDrive
-    $rows = @($Rows | Where-Object { "$($_.FreeGB)" -match '^\d+(\.\d+)?$' } | Sort-Object Run)
-    if (-not $rows.Count) { return }
+# - at the rate of the last 30 days it will be below MinFreeSpaceGB within DiskForecastDays (on the
+#   Windows drive, that's when update runs are cancelled).
+function Get-DiskTrendWarnings($Rows, $Drive, [hashtable]$Settings, [datetime]$Now = (Get-Date)) {
+    $name = Get-DriveTitle $Drive
+    $freeGB = [double]$Drive.FreeGB
+    $mine = @($Rows | Where-Object { $_.Drive -eq $Drive.Drive -and "$($_.FreeGB)" -match '^\d+(\.\d+)?$' } | Sort-Object Run)
+    if (-not $mine.Count) { return }
 
-    $last = $rows[-1]
-    $drop = [double]$last.FreeGB - $FreeGB
+    $last = $mine[-1]
+    $drop = [double]$last.FreeGB - $freeGB
     if ($Settings.DiskDropWarnGB -gt 0 -and $drop -ge $Settings.DiskDropWarnGB) {
-        "$drive has $([math]::Round($drop, 1)) GB less free space than at the last run ($($last.Run)): $($last.FreeGB) -> $FreeGB GB."
+        "$name has $([math]::Round($drop, 1)) GB less free space than at the last run ($($last.Run)): $($last.FreeGB) -> $freeGB GB."
     }
 
-    if ($Settings.DiskForecastDays -gt 0 -and $FreeGB -gt $Settings.MinFreeSpaceGB) {
+    $min = $Settings.MinFreeSpaceGB
+    if ($Settings.DiskForecastDays -gt 0 -and $freeGB -gt $min) {
         $from = $Now.AddDays(-30)
-        $recent = @($rows | Where-Object { [datetime]$_.Run -ge $from })
+        $recent = @($mine | Where-Object { [datetime]$_.Run -ge $from })
         if ($recent.Count -ge 3) {
             $x = @($recent | ForEach-Object { ([datetime]$_.Run - $from).TotalDays }) + ($Now - $from).TotalDays
-            $y = @($recent | ForEach-Object { [double]$_.FreeGB }) + $FreeGB
+            $y = @($recent | ForEach-Object { [double]$_.FreeGB }) + $freeGB
             $span = $x[-1] - $x[0]
             $perDay = Get-Slope $x $y
             if ($span -ge 5 -and $perDay -lt -0.05) {
-                $days = [math]::Floor(($FreeGB - $Settings.MinFreeSpaceGB) / -$perDay)
+                $days = [math]::Floor(($freeGB - $min) / -$perDay)
                 if ($days -le $Settings.DiskForecastDays) {
-                    "$drive is filling up by about $([math]::Round(-$perDay, 1)) GB a day (last $([math]::Round($span)) days). " +
-                    "At that rate it will have less than $($Settings.MinFreeSpaceGB) GB free - when update runs are cancelled - in about $days days."
+                    $why = if ($Drive.Drive -eq $env:SystemDrive) { ' - when update runs are cancelled -' } else { '' }
+                    "$name is filling up by about $([math]::Round(-$perDay, 1)) GB a day (last $([math]::Round($span)) days). " +
+                    "At that rate it will have less than $min GB free$why in about $days days."
                 }
             }
         }

@@ -216,11 +216,21 @@ function Write-HistoryPage {
     $h += '<h1>Update history</h1>'
     $h += "<p class=`"sub`">$($runs.Count) runs.</p>"
 
-    # Trends: free space on C: (trends.csv) and how long runs take (history.csv). Hover a dot for its value.
+    # Trends: free space on each drive (disk-space.csv) and how long runs take (history.csv). Hover a
+    # dot for its value. The Windows drive first, then the others by letter.
     $min = $Run.Settings.MinFreeSpaceGB
-    $free = @(Get-TrendRows | Where-Object { "$($_.FreeGB)" -match '^\d+(\.\d+)?$' } | ForEach-Object { [pscustomobject]@{ Date = [datetime]$_.Run; Value = [double]$_.FreeGB } })
-    $h += "<h2>Free space on $env:SystemDrive (GB)</h2>"
-    $h += ConvertTo-SvgChart $free 'GB' $min "runs are cancelled below $min GB"
+    $space = @(Get-DiskSpaceRows | Where-Object { "$($_.FreeGB)" -match '^\d+(\.\d+)?$' })
+    $byDrive = @($space | Group-Object Drive | Sort-Object { $_.Name -ne $env:SystemDrive }, Name)
+    if (-not $byDrive.Count) {
+        $h += "<h2>Free space (GB)</h2>"
+        $h += ConvertTo-SvgChart @() 'GB'
+    }
+    foreach ($g in $byDrive) {
+        $latest = @($g.Group | Sort-Object Run)[-1]
+        $h += "<h2>Free space on $(ConvertTo-HtmlText (Get-DriveTitle $latest)) (GB of $($latest.SizeGB))</h2>"
+        $label = if ($g.Name -eq $env:SystemDrive) { "runs are cancelled below $min GB" } else { "warns when heading below $min GB" }
+        $h += ConvertTo-SvgChart @($g.Group | ForEach-Object { [pscustomobject]@{ Date = [datetime]$_.Run; Value = [double]$_.FreeGB } }) 'GB' $min $label
+    }
     $length = @($runs | ForEach-Object {
         [pscustomobject]@{ Date = [datetime]$_.Name; Value = [math]::Round((($_.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1) } })
     $h += '<h2>Run length (minutes)</h2>'

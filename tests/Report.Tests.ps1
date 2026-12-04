@@ -46,6 +46,16 @@ Describe 'Run history and reports' {
         $page | Should -Match '2026-01-01 10:00'
         $page | Should -Match 'cell-fail'
     }
+    It 'History.html charts the free space on each drive, the Windows drive first' {
+        $Run.Started = [datetime]'2026-01-01 10:00'
+        Add-DiskSpaceRows @(@{ Drive = 'D:'; Label = 'Data'; FreeGB = 200; SizeGB = 500 }, @{ Drive = $env:SystemDrive; Label = ''; FreeGB = 50; SizeGB = 400 })
+        $Run.Started = [datetime]'2026-01-02 10:00'
+        Add-DiskSpaceRows @(@{ Drive = 'D:'; Label = 'Data'; FreeGB = 190; SizeGB = 500 }, @{ Drive = $env:SystemDrive; Label = ''; FreeGB = 49; SizeGB = 400 })
+        $Run.Started = Get-Date
+        $page = Get-Content -LiteralPath (Write-HistoryPage) -Raw
+        $page | Should -Match "(?s)Free space on $env:SystemDrive \(GB of 400\).*runs are cancelled below.*Free space on D: \(Data\) \(GB of 500\).*warns when heading below"
+        Remove-Item -LiteralPath (Get-DiskSpacePath) -Force
+    }
     It 'history older than LogRetentionMonths is dropped' {
         $Run.Settings.LogRetentionMonths = 1
         Add-RunHistory

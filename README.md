@@ -101,12 +101,13 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 - `update-logs\Report\<month>\<date>_<time>.html`: this run's results, how long each step took
   against how long it usually takes, warnings, **what changed** (every app and package that was
   updated, added or removed, with old and new versions), suggestions, and links to each step's log.
-- `update-logs\History.html` (`update.cmd -History`): charts of the free space on `C:` and of how
-  long runs take, then every run in one table, to spot failures that keep coming back and steps
+- `update-logs\History.html` (`update.cmd -History`): charts of the free space on each drive and of
+  how long runs take, then every run in one table, to spot failures that keep coming back and steps
   that are getting slower.
-- `update-logs	rends.csv`: the free space on `C:` at each run. The run warns when it dropped by
-  `DiskDropWarnGB` (5) or more since the last run, or when, at the rate of the last 30 days, `C:`
-  will be below `MinFreeSpaceGB` within `DiskForecastDays` (30).
+- `update-logs\disk-space.csv`: the free space on each local fixed drive at each run. The run
+  warns when a drive's free space dropped by `DiskDropWarnGB` (5) or more since the last run, or
+  when, at the rate of the last 30 days, it will be below `MinFreeSpaceGB` within
+  `DiskForecastDays` (30). (Only `C:` running short cancels a run.)
 - `update-logs\App lists\<month>\<date>_<time>\before|after\`: winget, Chocolatey, npm, pip, VS
   Code, PowerShell module, Store app and installed-program lists. `winget import -i winget.json`
   reinstalls the apps.
@@ -135,7 +136,7 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 | `lib\Logging.ps1` | Log files and the end-of-run summary. |
 | `lib\Report.ps1` | Run history, app list comparison, the HTML report and `History.html`. |
 | `lib\Alerts.ps1` | Event Log entries and push notifications. |
-| `lib\Trends.ps1` | `trends.csv` (free space over time), its warnings and the `History.html` charts. |
+| `lib\Trends.ps1` | `disk-space.csv` (free space on each drive over time), its warnings and the `History.html` charts. |
 | `lib\Presence.ps1` | Whether someone is using the PC, waiting for that, and the morning summary. |
 | `lib\Session.ps1` | Admin rights, settings, lock, keep-awake, pre-run checks, scheduling, restarts, notifications. |
 | `lib\KnownTools.ps1` | Tools the script can suggest steps for when they show up on the PC. |

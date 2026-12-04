@@ -198,11 +198,12 @@ try {
         Usual          = @{}
         ReportPath     = $null
     }
-    # Free space on C: over time: warn about a sudden drop, or when it's heading for MinFreeSpaceGB.
+    # Free space on each drive over time: warn about a sudden drop, or one heading for MinFreeSpaceGB.
     try {
-        $disk = Get-DiskSpace
-        $info.Warnings += @(Get-DiskTrendWarnings @(Get-TrendRows) $disk.FreeGB $Settings)
-        Add-TrendRow ([ordered]@{ FreeGB = $disk.FreeGB; SizeGB = $disk.SizeGB })
+        $drives = @(Get-DiskSpace)
+        $before = @(Get-DiskSpaceRows)
+        foreach ($d in $drives) { $info.Warnings += @(Get-DiskTrendWarnings $before $d $Settings) }
+        Add-DiskSpaceRows $drives
     } catch { Write-Host "Couldn't record the free space: $_" -ForegroundColor Yellow }
     if ($appDir) {
         Write-Host ""

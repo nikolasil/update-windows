@@ -85,10 +85,10 @@
     MaxDaysWithoutRestart    = 14
     # List the biggest folders when C: has less than this many GB free. 0 = never.
     LargeFolderReportBelowGB = 30
-    # Warn when C: has this many GB less free space than at the last run. 0 = don't check.
+    # Warn when a drive has this many GB less free space than at the last run. 0 = don't check.
     DiskDropWarnGB           = 5
-    # Warn when, at the rate of the last 30 days, C: will be below MinFreeSpaceGB within this many
-    # days. 0 = don't check. History.html charts the free space over time.
+    # Warn when, at the rate of the last 30 days, a drive will be below MinFreeSpaceGB within this
+    # many days. 0 = don't check. History.html charts each drive's free space over time.
     DiskForecastDays         = 30
 
     # ----- Time limits -----
