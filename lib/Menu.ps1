@@ -40,7 +40,9 @@ function Get-LastReportPath([string]$LogRoot) {
 
 function Show-Menu([string]$Root) {
     $script = Join-Path $Root 'update.ps1'
-    while ($true) {
+    # The loop has a label: a plain "continue" inside the switch below would only leave the switch
+    # and carry on to start a run.
+    :menu while ($true) {
         $scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
         $items = Get-MenuItems $scheduled
         Clear-Host
@@ -52,30 +54,35 @@ function Show-Menu([string]$Root) {
         Write-Host ''
         $key = (Read-Host 'Choose').Trim().ToUpper()
         $item = $items | Where-Object { $_.Key -eq $key } | Select-Object -First 1
-        if (-not $item) { continue }
+        if (-not $item) { continue menu }
 
-        $runArgs = $item.Args
+        # Only an entry with Args (or "Update only" with words typed) starts update.ps1.
+        $runArgs = if ($item.ContainsKey('Args')) { , @($item.Args) } else { $null }
         switch ($item.Action) {
             'Quit' { return }
             'Only' {
-                $words = (Read-Host 'Words from the step names, separated by commas (e.g. winget,pip)').Trim()
-                if (-not $words) { continue }
-                $runArgs = @('-Only', $words)
+                $words = "$(Read-Host 'Words from the step names, separated by commas (e.g. winget,pip)')".Trim()
+                if ($words) { $runArgs = , @('-Only', $words) }
             }
             'Report' {
                 $report = Get-LastReportPath $Run.LogRoot
                 if ($report) { Start-Process $report } else { Read-Host 'No reports yet. Press Enter' | Out-Null }
-                continue
             }
             'History' {
                 $page = Join-Path $Run.LogRoot 'History.html'
                 if (Test-Path -LiteralPath $page) { Start-Process $page } else { Read-Host 'No runs recorded yet. Press Enter' | Out-Null }
-                continue
             }
         }
-        # A separate PowerShell, so each run starts fresh; it's already admin, so it stays in this window.
+        if ($null -eq $runArgs) { continue menu }
+
         Write-Host ''
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script @runArgs
+        Invoke-UpdateScript $script $runArgs
         if ('-List' -in $runArgs) { Read-Host 'Press Enter to go back to the menu' | Out-Null }
     }
+}
+
+# Runs update.ps1 in a separate PowerShell, so each run starts fresh; the menu is already admin,
+# so it stays in this window.
+function Invoke-UpdateScript([string]$Script, [string[]]$Arguments) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Script @Arguments
 }

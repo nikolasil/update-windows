@@ -1,6 +1,10 @@
 # Settings checks (lib\Settings.ps1), the settings window (lib\SettingsWindow.ps1, built but not
 # shown) and the menu (lib\Menu.ps1).
 
+# Mock bodies run in other scopes, so the answers they hand out are global (and removed afterwards).
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'Shared with mocks')]
+param()
+
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
 }
@@ -181,6 +185,47 @@ Describe 'Menu' {
         @{ Show = 'no runs'; Rows = @(); Text = 'Last run: none yet.' }
     ) {
         Get-LastRunText @($Rows | ForEach-Object { [pscustomobject]$_ }) | Should -Be $Text
+    }
+    Context 'choosing options' {
+        BeforeAll {
+            Mock Clear-Host { }
+            Mock Get-ScheduledTask { }
+            Mock Get-UpdateTaskStatus { 'Not scheduled.' }
+            Mock Get-RunHistory { @() }
+            Mock Start-Process { }
+            Mock Invoke-UpdateScript { }
+            # Answers typed at the prompts, in order.
+            function Invoke-MenuWith([string[]]$Typed) {
+                $global:typed = [System.Collections.Generic.Queue[string]]::new([string[]]$Typed)
+                Mock Read-Host { $global:typed.Dequeue() }
+                Show-Menu $RepoRoot 6>$null
+            }
+            $Run = @{ LogRoot = Join-Path $TestTemp 'menu-logs' }
+            New-Item -ItemType File -Force -Path (Join-Path $Run.LogRoot 'Report\2026-12\r.html') | Out-Null
+        }
+        AfterAll { Remove-Variable typed -Scope Global -ErrorAction SilentlyContinue }
+
+        It 'opening the report (5) or the history (6) runs nothing' {
+            Invoke-MenuWith '5', '6', 'Enter', 'q'
+            Should -Invoke Start-Process -Times 1 -Exactly
+            Should -Invoke Invoke-UpdateScript -Times 0 -Exactly
+        }
+        It '"Update only" with nothing typed runs nothing; with words it runs those steps' {
+            Invoke-MenuWith '3', '', '3', 'winget,pip', 'Q'
+            Should -Invoke Invoke-UpdateScript -Times 1 -Exactly
+            Should -Invoke Invoke-UpdateScript -Times 1 -Exactly -ParameterFilter { "$Arguments" -eq '-Only winget,pip' }
+        }
+        It 'an unknown key runs nothing' {
+            Invoke-MenuWith 'x', '', 'Q'
+            Should -Invoke Invoke-UpdateScript -Times 0 -Exactly
+        }
+        It '1 updates everything, 2 checks, 8 turns the schedule on' {
+            Invoke-MenuWith '1', '2', '8', 'Q'
+            Should -Invoke Invoke-UpdateScript -Times 3 -Exactly
+            Should -Invoke Invoke-UpdateScript -Times 1 -Exactly -ParameterFilter { -not $Arguments.Count }
+            Should -Invoke Invoke-UpdateScript -Times 1 -Exactly -ParameterFilter { "$Arguments" -eq '-Check' }
+            Should -Invoke Invoke-UpdateScript -Times 1 -Exactly -ParameterFilter { "$Arguments" -eq '-Schedule' }
+        }
     }
     It 'finds the newest report' {
         $logs = Join-Path $TestTemp 'menu-logs'
