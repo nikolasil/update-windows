@@ -1,0 +1,211 @@
+# The settings window (settings.cmd, update.ps1 -Settings): every setting on tabs by section, with
+# its help text from settings.psd1. Saving writes the settings that differ from settings.psd1 to
+# settings.local.psd1 and, when the schedule changed, offers to apply it.
+
+# "MinFreeSpaceGB" -> "Min free space GB"
+function Get-SettingLabel([string]$Name) {
+    $words = [regex]::Matches($Name, '[A-Z]{2,}s(?![a-z])|[A-Z]+(?![a-z])|[A-Z][a-z]+|[a-z]+|\d+') | ForEach-Object { $_.Value }
+    $text = ($words | ForEach-Object { if ($_ -cmatch '^[A-Z][a-z]') { $_.ToLower() } else { $_ } }) -join ' '
+    $text.Substring(0, 1).ToUpper() + $text.Substring(1)
+}
+
+# One control for a setting, plus how to read and set its value: @{ Control; Get; Set }.
+function New-SettingEditor([string]$Name) {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    switch (Get-SettingKind $Name) {
+        'bool' {
+            $c = New-Object Windows.Forms.CheckBox -Property @{ Text = 'Yes'; AutoSize = $true }
+            return @{ Control = $c; Get = { [bool]$c.Checked }.GetNewClosure(); Set = { param($v) $c.Checked = [bool]$v }.GetNewClosure() }
+        }
+        'int' {
+            $max = if ($SettingRanges.ContainsKey($Name)) { $SettingRanges[$Name][1] } else { 100000 }
+            $c = New-Object Windows.Forms.NumericUpDown -Property @{ Minimum = 0; Maximum = $max; Width = 90 }
+            return @{ Control = $c; Get = { [int]$c.Value }.GetNewClosure(); Set = { param($v) $c.Value = [math]::Min([decimal]$v, $c.Maximum) }.GetNewClosure() }
+        }
+        'choice' {
+            $c = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle = 'DropDownList'; Width = 140 }
+            [void]$c.Items.AddRange([object[]]$SettingChoices[$Name])
+            return @{ Control = $c; Get = { [string]$c.SelectedItem }.GetNewClosure(); Set = { param($v) $c.SelectedItem = [string]$v }.GetNewClosure() }
+        }
+        'days' {
+            $c = New-Object Windows.Forms.FlowLayoutPanel -Property @{ AutoSize = $true; WrapContents = $false }
+            $boxes = @{}
+            foreach ($d in $DayNames) {
+                $box = New-Object Windows.Forms.CheckBox -Property @{ Text = $d.Substring(0, 3); AutoSize = $true }
+                $boxes[$d] = $box; [void]$c.Controls.Add($box)
+            }
+            $all = New-Object Windows.Forms.LinkLabel -Property @{ Text = 'every day'; AutoSize = $true; Padding = '6,4,0,0' }
+            $all.add_LinkClicked({ foreach ($b in $boxes.Values) { $b.Checked = $true } }.GetNewClosure())
+            [void]$c.Controls.Add($all)
+            $names = $DayNames
+            return @{
+                Control = $c
+                Get     = { @($names | Where-Object { $boxes[$_].Checked }) }.GetNewClosure()
+                Set     = { param($v) foreach ($d in $names) { $boxes[$d].Checked = @($v) -contains $d } }.GetNewClosure()
+            }
+        }
+        'time' {
+            $c = New-Object Windows.Forms.DateTimePicker -Property @{ Format = 'Custom'; CustomFormat = 'HH:mm'; ShowUpDown = $true; Width = 80 }
+            return @{
+                Control = $c
+                Get     = { $c.Value.ToString('HH:mm') }.GetNewClosure()
+                Set     = { param($v) $c.Value = [datetime]::Today.Add([timespan]::Parse("$v")) }.GetNewClosure()
+            }
+        }
+        'list' {
+            $c = New-Object Windows.Forms.TextBox -Property @{ Multiline = $true; ScrollBars = 'Vertical'; Width = 300; Height = 64 }
+            return @{
+                Control = $c
+                Get     = { [string[]]@($c.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }.GetNewClosure()
+                Set     = { param($v) $c.Lines = [string[]]@($v) }.GetNewClosure()
+            }
+        }
+        'map' {
+            # "step name = minutes", one per line. A line that isn't a number of minutes keeps its text
+            # as the value, so Test-SettingValue reports it.
+            $c = New-Object Windows.Forms.TextBox -Property @{ Multiline = $true; ScrollBars = 'Vertical'; Width = 300; Height = 64 }
+            return @{
+                Control = $c
+                Get     = {
+                    $map = @{}
+                    foreach ($line in $c.Lines) {
+                        if ($line -match '^\s*(.+?)\s*=\s*(.*?)\s*$') {
+                            $step = $Matches[1]; $minutes = $Matches[2]
+                            $map[$step] = $(if ($minutes -match '^\d+$') { [int]$minutes } else { $minutes })
+                        }
+                        elseif ($line.Trim()) { $map[$line.Trim()] = '' }
+                    }
+                    $map
+                }.GetNewClosure()
+                Set     = { param($v) $c.Lines = [string[]]@($v.Keys | Sort-Object | ForEach-Object { "$_ = $($v[$_])" }) }.GetNewClosure()
+            }
+        }
+        default {
+            $c = New-Object Windows.Forms.TextBox -Property @{ Width = 420 }
+            return @{ Control = $c; Get = { $c.Text.Trim() }.GetNewClosure(); Set = { param($v) $c.Text = "$v" }.GetNewClosure() }
+        }
+    }
+}
+
+# Builds the window, filled with $Current; Reset puts a setting back to $Base (settings.psd1).
+# Returns @{ Form; Editors (name -> editor); SaveButton }; Show-SettingsWindow shows it.
+function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base) {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $font = New-Object Drawing.Font('Segoe UI', 9)
+    $form = New-Object Windows.Forms.Form -Property @{
+        Text = 'Update Windows - settings'; Width = 860; Height = 680; StartPosition = 'CenterScreen'; Font = $font
+        MinimumSize = New-Object Drawing.Size(700, 400)
+    }
+    $tabs = New-Object Windows.Forms.TabControl -Property @{ Dock = 'Fill' }
+    $tip = New-Object Windows.Forms.ToolTip
+    $editors = [ordered]@{}
+    $pages = [ordered]@{}
+
+    foreach ($name in $Help.Keys) {
+        $section = $Help[$name].Section
+        if (-not $pages.Contains($section)) {
+            $page = New-Object Windows.Forms.TabPage -Property @{ Text = $section; Padding = '8,8,8,8' }
+            $grid = New-Object Windows.Forms.TableLayoutPanel -Property @{ Dock = 'Fill'; AutoScroll = $true; ColumnCount = 2 }
+            [void]$grid.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent', 100)))
+            [void]$grid.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('AutoSize')))
+            [void]$page.Controls.Add($grid); [void]$tabs.TabPages.Add($page)
+            $pages[$section] = $grid
+        }
+        $grid = $pages[$section]
+
+        $editor = New-SettingEditor $name
+        $editors[$name] = $editor
+        & $editor.Set $Current[$name]
+
+        # Left: name, help text and the control. Right: a link back to settings.psd1's value.
+        $cell = New-Object Windows.Forms.FlowLayoutPanel -Property @{ FlowDirection = 'TopDown'; WrapContents = $false; AutoSize = $true; Margin = '0,0,0,14' }
+        $title = New-Object Windows.Forms.Label -Property @{ Text = Get-SettingLabel $name; AutoSize = $true; Font = (New-Object Drawing.Font($font, [Drawing.FontStyle]::Bold)) }
+        $tip.SetToolTip($title, "$name in settings.psd1")
+        [void]$cell.Controls.Add($title)
+        $text = $Help[$name].Help
+        if ((Get-SettingKind $name) -in 'list', 'map') { $text = ($text + $(if ((Get-SettingKind $name) -eq 'list') { ' One per line.' } else { " One 'step name = minutes' per line." })).Trim() }
+        if ($text) {
+            [void]$cell.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text = $text; AutoSize = $true; MaximumSize = New-Object Drawing.Size(640, 0); ForeColor = [Drawing.Color]::DimGray }))
+        }
+        [void]$cell.Controls.Add($editor.Control)
+
+        $reset = New-Object Windows.Forms.LinkLabel -Property @{ Text = 'default'; AutoSize = $true }
+        $tip.SetToolTip($reset, "Back to $(ConvertTo-SettingText $Base[$name]) (settings.psd1)")
+        $set = $editor.Set; $value = $Base[$name]
+        $reset.add_LinkClicked({ & $set $value }.GetNewClosure())
+
+        $row = $grid.RowCount
+        $grid.RowCount = $row + 1
+        [void]$grid.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+        $grid.Controls.Add($cell, 0, $row)
+        $grid.Controls.Add($reset, 1, $row)
+    }
+
+    $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Bottom'; FlowDirection = 'RightToLeft'; Height = 44; Padding = '8,6,8,6' }
+    $cancel = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Width = 90; DialogResult = 'Cancel' }
+    $save = New-Object Windows.Forms.Button -Property @{ Text = 'Save'; Width = 90 }
+    $note = New-Object Windows.Forms.Label -Property @{ Text = 'Saved to settings.local.psd1 (this PC only). "default" goes back to settings.psd1.'; AutoSize = $true; Padding = '0,7,12,0'; ForeColor = [Drawing.Color]::DimGray }
+    $bar.Controls.AddRange(@($cancel, $save, $note))
+    $form.Controls.Add($tabs); $form.Controls.Add($bar)
+    $form.AcceptButton = $save; $form.CancelButton = $cancel
+
+    @{ Form = $form; Editors = $editors; SaveButton = $save }
+}
+
+# The values in the window, and what's wrong with them (name -> reason).
+function Get-SettingsFormValues($Editors) {
+    $values = [ordered]@{}; $problems = [ordered]@{}
+    foreach ($name in $Editors.Keys) {
+        # @() keeps an empty or one-item list a list: PowerShell unrolls what a block returns (and what
+        # an if statement returns, so the assignment is inside each branch).
+        if ((Get-SettingKind $name) -in 'list', 'days') { $values[$name] = [string[]]@(& $Editors[$name].Get) }
+        else { $values[$name] = & $Editors[$name].Get }
+        if ($why = Test-SettingValue $name $values[$name]) { $problems[$name] = $why }
+    }
+    @{ Values = $values; Problems = $problems }
+}
+
+function Show-SettingsWindow([string]$Root) {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    [Windows.Forms.Application]::EnableVisualStyles()
+    $mainPath = Join-Path $Root 'settings.psd1'
+    $localPath = Join-Path $Root 'settings.local.psd1'
+    $base = Read-Settings $mainPath $null
+    $current = Read-Settings $mainPath $localPath
+    $ui = New-SettingsForm (Get-SettingsHelp $mainPath) $current $base
+    $form = $ui.Form; $editors = $ui.Editors
+
+    # No GetNewClosure here: the handler runs inside this function (during ShowDialog), so it sees
+    # these variables and the script's functions; a closure would see neither of the functions.
+    $ui.SaveButton.add_Click({
+        $r = Get-SettingsFormValues $editors
+        if ($r.Problems.Count) {
+            $list = ($r.Problems.Keys | ForEach-Object { "- $(Get-SettingLabel $_): $($r.Problems[$_])" }) -join "`n"
+            [void][Windows.Forms.MessageBox]::Show($form, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning')
+            return
+        }
+        try { [void](Save-LocalSettings $localPath $r.Values $base) }
+        catch { [void][Windows.Forms.MessageBox]::Show($form, "Couldn't save settings.local.psd1: $_", 'Settings', 'OK', 'Error'); return }
+        $form.Tag = $r.Values
+        $form.DialogResult = 'OK'
+    })
+
+    if ($form.ShowDialog() -ne 'OK') { return }
+    $saved = $form.Tag
+    Write-Host 'Settings saved to settings.local.psd1.' -ForegroundColor Green
+
+    # A new schedule only applies once the task is registered again (that needs admin rights).
+    $scheduleChanged = @('ScheduleDays', 'ScheduleTime', 'ScheduleWakePC') |
+        Where-Object { (ConvertTo-SettingText $saved[$_]) -ne (ConvertTo-SettingText $current[$_]) }
+    if (-not $scheduleChanged) { return }
+    $scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+    $question = if ($scheduled) { 'The schedule changed. Apply it now? (Windows asks for admin rights.)' }
+                else { 'Scheduled runs are off. Turn them on with this schedule now? (Windows asks for admin rights.)' }
+    if ([Windows.Forms.MessageBox]::Show($question, 'Settings', 'YesNo', 'Question') -eq 'Yes') {
+        $script = Join-Path $Root 'update.ps1'
+        if (Test-IsAdmin) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Schedule }
+        else { Restart-Elevated $script @{ Schedule = $true } }
+    } else {
+        Write-Host 'The new schedule applies after enable-schedule.cmd runs.'
+    }
+}

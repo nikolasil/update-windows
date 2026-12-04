@@ -1,10 +1,11 @@
-# Settings for update.ps1. Delete a line to use its default.
+# Settings for update.ps1. Easiest: double-click settings.cmd to change them in a window.
+# Delete a line to use its default.
 # For private values (PushNotifyUrl), create settings.local.psd1 next to this file with just those
 # lines inside @{ }. It overrides this file and is not committed to git.
 @{
     # ----- Schedule (run enable-schedule.cmd after changing these) -----
 
-    # Days and time for the weekly unattended run. It runs while you're signed in; if the PC was
+    # Days and time for the scheduled unattended run (all seven days = every day). It runs while you're signed in; if the PC was
     # off at that time, it runs as soon as possible afterwards. It doesn't start on battery.
     ScheduleDays             = @('Sunday')
     ScheduleTime             = '03:00'

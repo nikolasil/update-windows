@@ -14,23 +14,48 @@ Double-click `update.cmd`. It asks for admin rights once, checks the PC is ready
 shows a summary and a Windows notification (click it to open the run's report), and saves logs in
 `update-logs\`.
 
+Or double-click **`menu.cmd`** for a menu of everything: update, check what would update, update
+only some steps, show the steps, open the last report or the history, settings, and turning the
+scheduled runs on or off. It shows whether runs are scheduled and how the last run went.
+
+| Double-click | What it does |
+|---|---|
+| `update.cmd` | Update everything. |
+| `menu.cmd` | The menu. |
+| `settings.cmd` | Change the settings in a window. |
+| `enable-schedule.cmd` / `disable-schedule.cmd` | Switch the scheduled runs on or off. |
+
 ```powershell
 .\update.cmd -List                    # show the steps and whether each would run
 .\update.cmd -Check                   # show what would be updated, installing nothing
 .\update.cmd -Only winget,pip         # run only steps whose names contain these words
 .\update.cmd -Skip docker,"Disk cleanup"
 .\update.cmd -History                 # open the history of past runs
+.\update.cmd -Menu                    # the menu (same as menu.cmd)
+.\update.cmd -Settings                # the settings window (same as settings.cmd)
 .\update.cmd -Schedule                # run by itself on a schedule (same as enable-schedule.cmd)
 .\update.cmd -Unschedule              # stop the scheduled runs (same as disable-schedule.cmd)
 .\update.cmd -Unattended              # never wait for Enter
 ```
 
-Settings are in `settings.psd1`, with a comment on each. Private values (such as `PushNotifyUrl`)
-go in `settings.local.psd1` next to it, which overrides `settings.psd1` and isn't committed:
+### Settings
+
+Double-click `settings.cmd`: a window with every setting on tabs (Schedule, Restarting, Checks
+before the run, ...), each with its explanation. **Save** writes the settings you changed to
+`settings.local.psd1` (this PC only, not committed); `settings.psd1` keeps the defaults, and
+"default" next to a setting goes back to its value there. When the schedule changed, it offers to
+apply it (Windows asks for admin rights).
+
+Editing the files by hand works too: `settings.psd1` has a comment on each setting, and
+`settings.local.psd1` overrides it, e.g. for private values:
 
 ```powershell
 @{ PushNotifyUrl = 'https://ntfy.sh/<a long random topic name>' }
 ```
+
+Each run checks both files. A misspelled name (`ScheduelTime`) is reported with the right one, and a
+value that doesn't fit (`MinFreeSpaceGB = 'ten'`, `ScheduleTime = '25:00'`) is reported and the
+earlier one used instead; the run's report lists these too.
 
 ### Scheduled runs
 
@@ -77,7 +102,11 @@ disabled, or another installation is running. `-Check` only needs the internet.
 | `update.cmd` | Double-click launcher; passes options through to `update.ps1`. |
 | `enable-schedule.cmd`, `disable-schedule.cmd` | Double-click to switch the scheduled runs on or off. |
 | `update.ps1` | Entry point: admin check, settings, lock, checks, app lists, the steps, summary. |
+| `menu.cmd`, `settings.cmd` | Double-click: the menu, the settings window. |
 | `settings.psd1` | Your settings. Defaults are in `Get-DefaultSettings` in `lib\Session.ps1`. |
+| `lib\Settings.ps1` | Checks setting values, reads the help text from `settings.psd1`, writes `settings.local.psd1`. |
+| `lib\SettingsWindow.ps1` | The settings window. |
+| `lib\Menu.ps1` | The menu. |
 | `steps\` | One file per step, run in file-name order: updates up to `799`, health checks `800`-`899`, disk cleanup `900`. |
 | `lib\Runner.ps1` | Loads step files and runs each step (own runspace, time limit, log, result). |
 | `lib\StepHelpers.ps1` | Functions you can use inside steps (`Set-StepNote`, `Test-Tool`, ...). |

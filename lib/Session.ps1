@@ -74,19 +74,30 @@ function Get-DefaultSettings {
 
 # Returns the defaults merged with settings.psd1, then settings.local.psd1 (each if it exists and
 # can be read). settings.local.psd1 is not committed: it's for private values such as PushNotifyUrl.
+# Settings files are checked as they are read (Test-SettingValue in lib\Settings.ps1): a value that
+# doesn't fit keeps the one before it (settings.psd1's, or the default). What was wrong is left in
+# $SettingProblems, for update.ps1 to show and put in the report.
 function Read-Settings([string]$Path, [string]$LocalPath) {
     $settings = Get-DefaultSettings
+    $script:SettingProblems = @()
     foreach ($p in @($Path, $LocalPath)) {
         if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }
+        $file = Split-Path $p -Leaf
         try {
-            $fromFile = Import-PowerShellDataFile -LiteralPath $p
+            $fromFile = Import-PowerShellDataFile -LiteralPath $p -ErrorAction Stop
         } catch {
-            Write-Host "Couldn't read $(Split-Path $p -Leaf) ($_) - its settings are ignored." -ForegroundColor Yellow
+            $script:SettingProblems += "Couldn't read $file ($($_.Exception.Message)) - its settings are ignored."
             continue
         }
         foreach ($k in $fromFile.Keys) {
-            if ($settings.ContainsKey($k)) { $settings[$k] = $fromFile[$k] }
-            else { Write-Host "$(Split-Path $p -Leaf): unknown setting '$k' ignored." -ForegroundColor Yellow }
+            if (-not $settings.ContainsKey($k)) {
+                $near = Get-ClosestSettingName $k
+                $script:SettingProblems += "${file}: unknown setting '$k' ignored$(if ($near) { " (did you mean ${near}?)" })."
+            } elseif ($why = Test-SettingValue $k $fromFile[$k]) {
+                $script:SettingProblems += "${file}: $k $why - using $(ConvertTo-SettingText $settings[$k]) instead."
+            } else {
+                $settings[$k] = $fromFile[$k]
+            }
         }
     }
     $settings

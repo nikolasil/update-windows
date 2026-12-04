@@ -9,7 +9,7 @@
 param()
 
 $RepoRoot = Split-Path $PSScriptRoot -Parent
-foreach ($lib in 'StepHelpers', 'Session', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts') {
+foreach ($lib in 'StepHelpers', 'Session', 'Settings', 'SettingsWindow', 'Menu', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts') {
     . (Join-Path $RepoRoot "lib\$lib.ps1")
 }
 

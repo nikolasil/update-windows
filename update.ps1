@@ -6,8 +6,10 @@
 #   -List                 show the steps and whether each would run, without running anything
 #   -Check                show what would be updated, without installing anything
 #   -History              open the page with every past run (update-logs\History.html)
-#   -Schedule             run every week by itself (ScheduleDays / ScheduleTime in settings.psd1)
-#   -Unschedule           stop the weekly runs
+#   -Menu                 a menu of everything below (menu.cmd)
+#   -Settings             a window to change the settings (settings.cmd)
+#   -Schedule             run by itself on ScheduleDays at ScheduleTime (enable-schedule.cmd)
+#   -Unschedule           stop the scheduled runs (disable-schedule.cmd)
 #   -Unattended           never wait for Enter (used by the scheduled runs)
 #
 # The steps themselves live in steps\ (one file each, run in file-name order); see README.md.
@@ -19,6 +21,8 @@ param(
     [switch]$List,
     [switch]$Check,
     [switch]$History,
+    [switch]$Menu,
+    [Alias('Settings')][switch]$EditSettings,   # $Settings is the settings themselves
     [switch]$Schedule,
     [switch]$Unschedule,
     [switch]$Unattended
@@ -26,6 +30,9 @@ param(
 
 . (Join-Path $PSScriptRoot 'lib\StepHelpers.ps1')
 . (Join-Path $PSScriptRoot 'lib\Session.ps1')
+. (Join-Path $PSScriptRoot 'lib\Settings.ps1')
+. (Join-Path $PSScriptRoot 'lib\SettingsWindow.ps1')
+. (Join-Path $PSScriptRoot 'lib\Menu.ps1')
 . (Join-Path $PSScriptRoot 'lib\Logging.ps1')
 . (Join-Path $PSScriptRoot 'lib\Runner.ps1')
 . (Join-Path $PSScriptRoot 'lib\Discovery.ps1')
@@ -38,8 +45,9 @@ if ($History) {
     exit
 }
 
-# Relaunch as administrator once, so installers don't each ask for admin rights.
-if (-not $List -and -not (Test-IsAdmin)) {
+# Relaunch as administrator once, so installers don't each ask for admin rights. Listing the steps
+# and changing settings don't need it (the settings window asks only to apply a new schedule).
+if (-not $List -and -not $EditSettings -and -not (Test-IsAdmin)) {
     Restart-Elevated $PSCommandPath $PSBoundParameters
     exit
 }
@@ -61,18 +69,30 @@ $Run = @{
 $Settings = $Run.Settings   # for the steps' When conditions
 $LogRoot  = $Run.LogRoot
 
+if ($EditSettings) {
+    Show-SettingsWindow $PSScriptRoot
+    exit
+}
+# Problems in the settings files (a typo, a value that doesn't fit); the report lists them too.
+foreach ($p in $SettingProblems) { Write-Host $p -ForegroundColor Yellow }
+
+if ($Menu) {
+    Show-Menu $PSScriptRoot
+    exit
+}
+
 if ($Schedule) {
     Register-UpdateTask $PSCommandPath $Settings
     $days = if (@($Settings.ScheduleDays | Select-Object -Unique).Count -ge 7) { 'day' } else { $Settings.ScheduleDays -join ', ' }
     Write-Host "Updates will run every $days at $($Settings.ScheduleTime) (while you're signed in)." -ForegroundColor Green
     Write-Host (Get-UpdateTaskStatus)
-    Write-Host 'To change it: edit ScheduleDays / ScheduleTime in settings.psd1, then run enable-schedule.cmd again.'
+    Write-Host 'To change it: settings.cmd (Schedule), or edit ScheduleDays / ScheduleTime and run enable-schedule.cmd again.'
     Write-Host 'To stop it: disable-schedule.cmd'
     Wait-ForUser 'Press Enter to close'
     exit
 }
 if ($Unschedule) {
-    if (Unregister-UpdateTask) { Write-Host 'The weekly runs are switched off.' -ForegroundColor Green } else { Write-Host 'There were no scheduled runs.' }
+    if (Unregister-UpdateTask) { Write-Host 'The scheduled runs are switched off.' -ForegroundColor Green } else { Write-Host 'There were no scheduled runs.' }
     Wait-ForUser 'Press Enter to close'
     exit
 }
@@ -155,7 +175,7 @@ try {
     }
 
     $info = @{
-        Warnings       = $preflight.Warnings
+        Warnings       = @($SettingProblems) + @($preflight.Warnings)
         Suggestions    = $suggestions
         NewSuggestions = $newSuggestions
         Restart        = Test-RestartPending
