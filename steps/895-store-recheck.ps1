@@ -1,0 +1,45 @@
+# The Store apps the "Microsoft Store apps" step left waiting for the Store (winget can't update
+# them here): near the end of the run, asks the Store to look again and says which caught up. One
+# that has waited StoreWaitWarnDays or more gets a warning: the Store's own scan isn't getting to it.
+@{
+    Name     = 'Store apps, second look'
+    Requires = 'winget'
+    Timeout  = 5
+    Run      = {
+        $waiting = @(Get-StepState 'store-waiting' | ForEach-Object { $_ } | Where-Object { $_ })   # (a saved list comes back as one item)
+        if (-not $waiting.Count) { Set-StepNote 'nothing waiting for the Store'; return }
+        Write-Host "Waiting for the Store since earlier: $(($waiting | ForEach-Object { $_.Name }) -join ', ')"
+        try {
+            $r = Get-CimInstance -Namespace 'root\cimv2\mdm\dmmap' -ClassName 'MDM_EnterpriseModernAppManagement_AppManagement01' -ErrorAction Stop |
+                Invoke-CimMethod -MethodName UpdateScanMethod -ErrorAction Stop
+            if ($r.ReturnValue -eq 0) { Write-Host 'Asked the Store to look for updates again.' }
+        } catch { Write-Host "Couldn't ask the Store to look again ($_)." }
+
+        # Give it up to two minutes.
+        $ids = @($waiting | ForEach-Object { "$($_.Id)" })
+        for ($i = 0; $i -lt 5; $i++) {
+            if ($i) { Start-Sleep -Seconds 30 }
+            $behind = @(ConvertFrom-WingetTable @(winget upgrade --source msstore --accept-source-agreements --disable-interactivity 2>$null) |
+                Where-Object { $ids -contains "$($_.Id)" })
+            $global:LASTEXITCODE = 0
+            if (-not $behind.Count) { break }
+        }
+
+        $still = @(Merge-StoreWaiting $waiting $behind)
+        $caught = @($waiting | Where-Object { @($behind | ForEach-Object { "$($_.Id)" }) -notcontains "$($_.Id)" })
+        foreach ($c in $caught) { Write-Host "$($c.Name): the Store updated it (was waiting for $($c.Available))." }
+        $warnDays = $Settings.StoreWaitWarnDays
+        foreach ($s in $still) {
+            $days = ((Get-Date).Date - [datetime]$s.Since).Days
+            $line = "$($s.Name) $($s.Version) -> $($s.Available): still waiting for the Store$(if ($days) { " ($days day(s))" })"
+            if ($warnDays -gt 0 -and $days -ge $warnDays) {
+                Write-Warning "$line - the Store's own scan isn't getting to it. Open the Store's Downloads (ms-windows-store://downloadsandupdates) and press Get updates."
+            } else { Write-Host $line }
+        }
+        Save-StepState 'store-waiting' $still
+        $parts = @()
+        if ($caught.Count) { $parts += "caught up: $(($caught | ForEach-Object { $_.Name }) -join ', ')" }
+        if ($still.Count) { $parts += "still waiting: $(($still | ForEach-Object { "$($_.Name) (since $($_.Since))" }) -join ', ')" }
+        Set-StepNote ($parts -join '; ')
+    }
+}

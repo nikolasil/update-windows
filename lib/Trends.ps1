@@ -325,6 +325,24 @@ function Format-HealthScore($Health) {
     "Health $($Health.Score)/100 - " + ((@($Health.Parts) | ForEach-Object { "$($_.Name) $($_.Points)/$($_.Of)$(if ($_.Why) { " ($($_.Why))" })" }) -join ', ')
 }
 
+# How far the health score fell since the saved one ($Previous, Get-SavedHealthScore) when it fell by
+# $MinDrop points or more: @{ From; To; When (of the previous one); Lost (lines such as "Backups 15 ->
+# 8 (no backups found)"); Text }; $null otherwise, or when $MinDrop is 0.
+function Get-HealthDrop($Previous, $Health, [int]$MinDrop) {
+    if ($MinDrop -le 0 -or -not $Previous -or -not $Health) { return $null }
+    $drop = [int]$Previous.Score - [int]$Health.Score
+    if ($drop -lt $MinDrop) { return $null }
+    $before = @{}
+    foreach ($p in @($Previous.Parts)) { $before["$($p.Name)"] = [int]$p.Points }
+    $lost = @(foreach ($p in @($Health.Parts)) {
+        if ($before.ContainsKey("$($p.Name)") -and [int]$p.Points -lt $before["$($p.Name)"]) {
+            "$($p.Name) $($before["$($p.Name)"]) -> $($p.Points)$(if ($p.Why) { " ($($p.Why))" })"
+        }
+    })
+    $text = "Health score down $drop points: $($Previous.Score) -> $($Health.Score) since $($Previous.When)$(if ($lost.Count) { ". $($lost -join '; ')" })."
+    @{ From = [int]$Previous.Score; To = [int]$Health.Score; When = "$($Previous.When)"; Lost = $lost; Text = $text }
+}
+
 # The last health score, kept in update-logs\state\health.json: @{ When; Score; Parts } or $null.
 function Save-HealthScore($Health, [string]$LogRoot = $Run.LogRoot) {
     if (-not $Health) { return }

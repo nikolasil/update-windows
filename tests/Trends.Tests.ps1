@@ -269,3 +269,24 @@ Describe 'Charts with several lines' {
         ConvertTo-SvgChart $pts 'apps' | Should -Match '<title>week 1: 1 apps</title>'
     }
 }
+
+Describe 'Health score drops' {
+    BeforeAll {
+        $before = [pscustomobject]@{ When = '2026-12-03 03:00'; Score = 93; Parts = @(
+            [pscustomobject]@{ Name = 'Backups'; Points = 15; Of = 15; Why = '' }, [pscustomobject]@{ Name = 'Security'; Points = 30; Of = 30; Why = '' }) }
+    }
+    It 'says how far it fell and what took the points' {
+        $now = @{ Score = 80; Parts = @([pscustomobject]@{ Name = 'Backups'; Points = 2; Of = 15; Why = 'no backups found' }, [pscustomobject]@{ Name = 'Security'; Points = 30; Of = 30; Why = '' }) }
+        $d = Get-HealthDrop $before $now 10
+        $d.From | Should -Be 93
+        $d.To | Should -Be 80
+        @($d.Lost) | Should -Be @('Backups 15 -> 2 (no backups found)')
+        $d.Text | Should -Be 'Health score down 13 points: 93 -> 80 since 2026-12-03 03:00. Backups 15 -> 2 (no backups found).'
+    }
+    It 'stays quiet for a small drop, a rise, no earlier score, or when turned off' {
+        Get-HealthDrop $before @{ Score = 85; Parts = @() } 10 | Should -BeNullOrEmpty
+        Get-HealthDrop $before @{ Score = 99; Parts = @() } 10 | Should -BeNullOrEmpty
+        Get-HealthDrop $null @{ Score = 10; Parts = @() } 10 | Should -BeNullOrEmpty
+        Get-HealthDrop $before @{ Score = 10; Parts = @() } 0 | Should -BeNullOrEmpty
+    }
+}

@@ -776,3 +776,19 @@ Describe 'Dark windows' {
     }
     It 'reads whether Windows uses the dark theme' { Test-DarkMode | Should -BeOfType [bool] }
 }
+
+Describe 'Dark menus' {
+    It 'makes a right-click menu dark, and light again' {
+        $menu = New-Object Windows.Forms.ContextMenuStrip
+        $item = $menu.Items.Add('Open')
+        $sub = $item.DropDownItems.Add('Biggest files')
+        try {
+            Set-MenuTheme $menu -Dark
+            $menu.Renderer.ColorTable.ToolStripDropDownBackground.ToArgb() | Should -Be ([Drawing.Color]::FromArgb(43, 43, 43)).ToArgb()
+            $sub.ForeColor.ToArgb() | Should -Be ([Drawing.Color]::FromArgb(232, 232, 232)).ToArgb()
+            Set-MenuTheme $menu -Dark:$false
+            $menu.Renderer.ColorTable | Should -Not -BeOfType [UpdateWindows.DarkMenuColors]
+            $item.ForeColor | Should -Be ([Drawing.SystemColors]::MenuText)
+        } finally { $menu.Dispose() }
+    }
+}

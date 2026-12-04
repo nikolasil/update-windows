@@ -99,7 +99,7 @@ function Show-TrayIcon([string]$Root) {
     [void](& $add 'Check what would update' { Start-Process (Join-Path $Root 'update.cmd') -ArgumentList '-Check' })
     $stopItem = & $add 'Stop the run' {
         $q = 'Stop the run? The step running now is stopped, and the steps after it are not run.'
-        if ([Windows.Forms.MessageBox]::Show($q, 'Update Windows', 'YesNo', 'Warning') -eq 'Yes') { Request-RunStop $Run.LogRoot }
+        if ((Show-Message @($q, 'Update Windows', 'YesNo', 'Warning')) -eq 'Yes') { Request-RunStop $Run.LogRoot }
     }
     [void](& $add 'Menu' { Start-Process (Join-Path $Root 'menu.cmd') })
     # The menu's windows by themselves (update.ps1 -Window; it asks for admin rights like the menu).
@@ -113,6 +113,7 @@ function Show-TrayIcon([string]$Root) {
     [void]$menu.Items.Add('-')
     [void](& $add 'Close the tray icon' { $tray.Visible = $false; [Windows.Forms.Application]::Exit() })
     $tray.ContextMenuStrip = $menu
+    $menu.add_Opening({ Set-MenuTheme $menu })   # dark or light, as Windows is now
     $tray.add_DoubleClick({ & $open (Get-LastReportPath $Run.LogRoot) 'No reports yet.' })
 
     # Refresh every 20 seconds; the icon only changes when the status does.

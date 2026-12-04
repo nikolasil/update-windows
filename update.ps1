@@ -29,6 +29,7 @@ param(
     [switch]$Unattended,
     [switch]$MorningSummary,  # used by scheduled runs: show the last run's results once someone is back
     [switch]$Tray,            # the status icon by the clock (tray.cmd)
+    [switch]$Doctor,          # quick checks of what runs depend on (winget, internet, schedule, ...)
     [string]$Window           # one of the menu's windows by itself: Biggest, Duplicates, Logs, ...
 )
 
@@ -56,7 +57,7 @@ if ($History) {
 
 # Relaunch as administrator once, so installers don't each ask for admin rights. Listing the steps
 # and changing settings don't need it (the settings window asks only to apply a new schedule).
-if (-not $List -and -not $EditSettings -and -not $MorningSummary -and -not $Tray -and -not (Test-IsAdmin)) {
+if (-not $List -and -not $EditSettings -and -not $MorningSummary -and -not $Tray -and -not $Doctor -and -not (Test-IsAdmin)) {
     Restart-Elevated $PSCommandPath $PSBoundParameters
     exit
 }
@@ -94,6 +95,10 @@ if ($Tray) {
 
 if ($EditSettings) {
     Show-SettingsWindow $PSScriptRoot
+    exit
+}
+if ($Doctor) {
+    Show-DoctorReport @(Get-DoctorChecks $Settings $Run.LogRoot @($SettingProblems))
     exit
 }
 # Problems in the settings files (a typo, a value that doesn't fit); the report lists them too.
@@ -155,6 +160,8 @@ try {
     Clear-RunProgress   # a request to stop left from before doesn't count
 
     Remove-OldLogs $Settings.LogRetentionMonths
+    $zipped = @(Compress-OldLogs $Run.LogRoot $Settings.CompressLogsAfterMonths)
+    if ($zipped.Count) { Write-Host "Zipped $($zipped.Count) month(s) of logs (e.g. $($zipped[0]).zip)." }
     foreach ($gone in @(Remove-RetiredLogs)) { Write-Host "Removed the logs of the old '$gone' step (it's one step per Python now)." }
 
     # Scheduled runs don't start while someone is using the PC (up to WaitWhileInUseMinutes).
@@ -282,6 +289,12 @@ try {
         $info.Health = Get-HealthScore (Get-LatestStatuses (Get-RunHistory) $Run.Results) $info.Drives $Settings
         if ($info.Health) {
             $Run.Trends.Add([pscustomobject]@{ Measure = 'Health score'; Item = ''; Value = $info.Health.Score })
+            # A big drop since the last run: a warning in the report, and a notification (HealthDropAlert).
+            $drop = Get-HealthDrop (Get-SavedHealthScore) $info.Health $Settings.HealthDropAlert
+            if ($drop) {
+                $info.Warnings += $drop.Text
+                try { Send-HealthDropAlert $drop } catch { Write-Host "Couldn't send the health alert: $_" -ForegroundColor Yellow }
+            }
             Save-HealthScore $info.Health
         }
         $measured = $Run.Trends.ToArray()

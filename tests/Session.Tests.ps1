@@ -235,3 +235,73 @@ Describe 'Clearing all runs' {
         Get-RunDataItems (Join-Path $TestTemp 'nothing-here') | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Zipping old logs' {
+    BeforeAll {
+        $logs = Join-Path $TestTemp 'zip-logs'
+        foreach ($f in 'winget apps\2026-08\2026-08-02.log', 'winget apps\2026-08\2026-08-09.log', 'winget apps\2026-11\2026-11-02.log',
+                       'Full run\2026-09\2026-09-01_030000.log', 'Report\2026-08\2026-08-02_030000.html', 'Odd step\2026-08\data.json') {
+            $p = Join-Path $logs $f
+            New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
+            Set-Content -LiteralPath $p -Value "log $f" -Encoding UTF8
+        }
+        $zipped = @(Compress-OldLogs $logs 2 ([datetime]'2026-12-04'))
+    }
+    It 'zips the log months before last month, and removes their folders' {
+        @($zipped | Sort-Object) | Should -Be @('Full run\2026-09', 'winget apps\2026-08')
+        Join-Path $logs 'winget apps\2026-08.zip' | Should -Exist
+        Join-Path $logs 'winget apps\2026-08' | Should -Not -Exist
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $a = [IO.Compression.ZipFile]::OpenRead((Join-Path $logs 'winget apps\2026-08.zip'))
+        try { @($a.Entries | ForEach-Object Name | Sort-Object) | Should -Be @('2026-08-02.log', '2026-08-09.log') } finally { $a.Dispose() }
+    }
+    It 'leaves last month, reports and folders with other files as they are' {
+        Join-Path $logs 'winget apps\2026-11\2026-11-02.log' | Should -Exist
+        Join-Path $logs 'Report\2026-08\2026-08-02_030000.html' | Should -Exist
+        Join-Path $logs 'Odd step\2026-08\data.json' | Should -Exist
+    }
+    It 'adds to the zip when a month comes back' {
+        $p = Join-Path $logs 'winget apps\2026-08\2026-08-30.log'
+        New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
+        Set-Content -LiteralPath $p -Value 'late' -Encoding UTF8
+        @(Compress-OldLogs $logs 2 ([datetime]'2026-12-04')) | Should -Be @('winget apps\2026-08')
+        $a = [IO.Compression.ZipFile]::OpenRead((Join-Path $logs 'winget apps\2026-08.zip'))
+        try { @($a.Entries).Count | Should -Be 3 } finally { $a.Dispose() }
+    }
+    It 'zips nothing when turned off' { @(Compress-OldLogs $logs 0) | Should -HaveCount 0 }
+    It 'deletes zipped months older than LogRetentionMonths' {
+        $was = $Run.LogRoot
+        $Run.LogRoot = $logs
+        try {
+            Mock Get-Date { [datetime]'2027-03-01' } -ParameterFilter { -not $Format }
+            Remove-OldLogs 6
+            Join-Path $logs 'winget apps\2026-08.zip' | Should -Not -Exist
+            Join-Path $logs 'Full run\2026-09.zip' | Should -Exist
+        } finally { $Run.LogRoot = $was }
+    }
+}
+
+Describe 'Doctor' {
+    BeforeAll {
+        $offline = { 'no route to host' }
+        $online = { $null }
+    }
+    It 'checks winget, the internet, the schedule, settings, free space and the logs folder' {
+        $checks = @(Get-DoctorChecks (Get-DefaultSettings) (Join-Path $TestTemp 'doctor-logs') @() $online)
+        foreach ($c in 'Administrator', 'winget', 'Internet', 'Schedule', 'Settings', 'Free space', 'Logs folder', 'PowerShell') { @($checks | ForEach-Object Check) | Should -Contain $c }
+        ($checks | Where-Object Check -eq 'Internet').Status | Should -Be 'ok'
+        ($checks | Where-Object Check -eq 'Logs folder').Status | Should -Be 'ok'
+    }
+    It 'says what to fix' {
+        $s = Get-DefaultSettings
+        $s.MinFreeSpaceGB = 100000
+        $checks = @(Get-DoctorChecks $s (Join-Path $TestTemp 'doctor-logs') @('settings.psd1: unknown setting X ignored.') $offline)
+        ($checks | Where-Object Check -eq 'Internet').Detail | Should -BeLike "*can't reach winget's servers (no route to host)*"
+        ($checks | Where-Object Check -eq 'Settings').Status | Should -Be 'warn'
+        ($checks | Where-Object Check -eq 'Free space').Status | Should -Be 'fail'
+    }
+    It 'prints a line for each check' {
+        $out = Show-DoctorReport @([pscustomobject]@{ Status = 'ok'; Check = 'winget'; Detail = 'v1' }, [pscustomobject]@{ Status = 'fail'; Check = 'Internet'; Detail = 'down' }) 6>&1
+        "$out" | Should -BeLike '*OK *winget*v1*FIX *Internet*down*1 thing(s) to look at.*'
+    }
+}

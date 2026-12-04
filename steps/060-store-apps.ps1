@@ -31,11 +31,13 @@
             # What's still behind, for the Store to do.
             $behind = @(ConvertFrom-WingetTable @(winget upgrade --source msstore --accept-source-agreements --disable-interactivity 2>$null))
             $global:LASTEXITCODE = 0
+            # For the "Store apps, second look" step near the end of the run.
+            Save-StepState 'store-waiting' @(Merge-StoreWaiting (Get-StepState 'store-waiting') $behind)
             if ($behind.Count) {
                 Write-Host ''
                 Write-Host "Waiting for the Store (winget can't update $(if ($behind.Count -eq 1) { 'it' } else { 'them' }) here):"
                 foreach ($b in $behind) { Write-Host "  $($b.Name) $($b.Version) -> $($b.Available)" }
-                Write-Host "The Store's own scan should get to them; to do it now, open the Store's Downloads (ms-windows-store://downloadsandupdates) and press Get updates."
+                Write-Host "The Store's own scan should get to them (they're checked again near the end of the run); to do it now, open the Store's Downloads (ms-windows-store://downloadsandupdates) and press Get updates."
                 $notes += "waiting for the Store: $(($behind | ForEach-Object { $_.Name }) -join ', ')"
             }
         }

@@ -202,3 +202,103 @@ function Set-WindowTheme([Windows.Forms.Form]$Form, [switch]$Dark = (Test-DarkMo
     }
     & $add $Form
 }
+
+# ----- Menus and messages -----
+
+function Add-DarkMenuType {
+    if ('UpdateWindows.DarkMenuColors' -as [type]) { return }
+    Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+using System.Drawing;
+using System.Windows.Forms;
+namespace UpdateWindows {
+    // The colours of a dark right-click menu.
+    public class DarkMenuColors : ProfessionalColorTable {
+        static readonly Color Back = Color.FromArgb(43, 43, 43), Hover = Color.FromArgb(65, 65, 65), Line = Color.FromArgb(80, 80, 80);
+        public override Color ToolStripDropDownBackground { get { return Back; } }
+        public override Color ImageMarginGradientBegin { get { return Back; } }
+        public override Color ImageMarginGradientMiddle { get { return Back; } }
+        public override Color ImageMarginGradientEnd { get { return Back; } }
+        public override Color MenuBorder { get { return Line; } }
+        public override Color MenuItemBorder { get { return Hover; } }
+        public override Color MenuItemSelected { get { return Hover; } }
+        public override Color MenuItemSelectedGradientBegin { get { return Hover; } }
+        public override Color MenuItemSelectedGradientEnd { get { return Hover; } }
+        public override Color MenuItemPressedGradientBegin { get { return Hover; } }
+        public override Color MenuItemPressedGradientEnd { get { return Hover; } }
+        public override Color SeparatorDark { get { return Line; } }
+        public override Color SeparatorLight { get { return Back; } }
+    }
+}
+'@
+}
+
+# A right-click menu in Windows' theme (dark or light): call it as the menu opens, so it follows a
+# change of theme while the tray icon runs.
+function Set-MenuTheme([Windows.Forms.ToolStrip]$Menu, [switch]$Dark = (Test-DarkMode)) {
+    if ($Dark) {
+        Add-DarkMenuType
+        $Menu.Renderer = New-Object Windows.Forms.ToolStripProfessionalRenderer (New-Object UpdateWindows.DarkMenuColors)
+    } else {
+        $Menu.Renderer = New-Object Windows.Forms.ToolStripProfessionalRenderer
+    }
+    $text = if ($Dark) { $script:DarkColors.Text } else { [Drawing.SystemColors]::MenuText }
+    $set = {
+        param($items)
+        foreach ($i in $items) {
+            $i.ForeColor = $text
+            if ($i -is [Windows.Forms.ToolStripMenuItem] -and $i.DropDownItems.Count) {
+                $i.DropDown.Renderer = $Menu.Renderer
+                & $set $i.DropDownItems
+            }
+        }
+    }
+    & $set $Menu.Items
+}
+
+# A message, like [Windows.Forms.MessageBox]::Show, but dark when Windows uses the dark theme. Takes
+# the same values in one array: @([owner,] text, title, buttons ('OK', 'YesNo', 'YesNoCancel',
+# 'OKCancel'), icon ('Information', 'Warning', 'Error', 'Question')). Returns the button pressed
+# ([Windows.Forms.DialogResult]).
+function Show-Message([object[]]$Parts, [switch]$Dark = (Test-DarkMode)) {
+    $p = @($Parts)
+    $owner = $null
+    # An owner first (or $null for none, from callers that may have one).
+    if ($p.Count -ge 2 -and ($null -eq $p[0] -or $p[0] -is [Windows.Forms.IWin32Window])) { $owner = $p[0]; $p = @($p[1..($p.Count - 1)]) }
+    $text = "$($p[0])"
+    $title = if ($p.Count -gt 1) { "$($p[1])" } else { 'Update Windows' }
+    $buttons = if ($p.Count -gt 2) { "$($p[2])" } else { 'OK' }
+    $icon = if ($p.Count -gt 3) { "$($p[3])" } else { 'None' }
+    if (-not $Dark) {
+        if ($owner) { return [Windows.Forms.MessageBox]::Show($owner, $text, $title, $buttons, $icon) }
+        return [Windows.Forms.MessageBox]::Show($text, $title, $buttons, $icon)
+    }
+
+    $form = New-Object Windows.Forms.Form -Property @{
+        Text = $title; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; ShowInTaskbar = (-not $owner)
+        StartPosition = $(if ($owner) { 'CenterParent' } else { 'CenterScreen' }); AutoSize = $true; AutoSizeMode = 'GrowAndShrink'
+        Font = New-Object Drawing.Font('Segoe UI', 9); Padding = '12,12,12,8'
+    }
+    $layout = New-Object Windows.Forms.TableLayoutPanel -Property @{ AutoSize = $true; ColumnCount = 2; RowCount = 2; Dock = 'Fill' }
+    $sysIcon = switch ($icon) {
+        { $_ -in 'Information', 'Asterisk' } { [Drawing.SystemIcons]::Information }
+        { $_ -in 'Warning', 'Exclamation' } { [Drawing.SystemIcons]::Warning }
+        { $_ -in 'Error', 'Hand', 'Stop' } { [Drawing.SystemIcons]::Error }
+        'Question' { [Drawing.SystemIcons]::Question }
+    }
+    if ($sysIcon) {
+        $layout.Controls.Add((New-Object Windows.Forms.PictureBox -Property @{ Image = $sysIcon.ToBitmap(); SizeMode = 'AutoSize'; Margin = '0,0,12,0' }), 0, 0)
+    }
+    $label = New-Object Windows.Forms.Label -Property @{ Text = $text; AutoSize = $true; MaximumSize = New-Object Drawing.Size(480, 0); Margin = '0,2,0,12' }
+    $layout.Controls.Add($label, 1, 0)
+    $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ FlowDirection = 'RightToLeft'; AutoSize = $true; Dock = 'Fill'; Margin = '0,0,0,0' }
+    $names = switch ($buttons) { 'YesNo' { 'Yes', 'No' } 'YesNoCancel' { 'Yes', 'No', 'Cancel' } 'OKCancel' { 'OK', 'Cancel' } default { , 'OK' } }
+    $made = @(foreach ($n in $names) { New-Object Windows.Forms.Button -Property @{ Text = $n; DialogResult = $n; Width = 80 } })
+    for ($i = $made.Count - 1; $i -ge 0; $i--) { $bar.Controls.Add($made[$i]) }
+    $layout.Controls.Add($bar, 0, 1)
+    $layout.SetColumnSpan($bar, 2)
+    $form.Controls.Add($layout)
+    $form.AcceptButton = $made[0]
+    $form.CancelButton = $made[-1]
+    Set-WindowTheme $form -Dark
+    try { if ($owner) { $form.ShowDialog($owner) } else { $form.ShowDialog() } } finally { $form.Dispose() }
+}

@@ -90,6 +90,7 @@ output is shown in one piece when it ends.
 | Leftovers of uninstalled apps | Big folders uninstalled apps left in AppData, ProgramData and Program Files. | `LeftoversMinMB` |
 | Duplicate files | Big files stored more than once (program and game folders left out). | `DuplicateFilesEveryDays` |
 | Browser extensions | Chrome, Edge, Brave and Firefox extensions; warns about new ones. | `CheckBrowserExtensions` |
+| Store apps, second look | The Store apps left waiting for the Store: asks the Store to look again near the end of the run, says which caught up, and warns about one that has waited too long. | `StoreWaitWarnDays` |
 
 ### Cleanup
 
@@ -131,17 +132,20 @@ window of their own; the menu stays open.
   someone helping with a problem: the last run's report, transcript and summary, the logs of the
   steps that failed or warned, `history.csv`, and `system.txt` (Windows version, PC, and the
   settings that differ from the defaults). Never `settings.local.psd1` or private values such as
-  `PushNotifyUrl`; a log line that holds one has it blanked.
+  `PushNotifyUrl`; a log line that holds one has it blanked. The newest five bundles are kept.
 - **Go back to an older version**: pick a winget, npm, pip, VS Code, Chocolatey or PowerShell module
   update from a run to put the version from before back, and optionally keep it there
   (`KeepPackages`).
 - Clearing all runs and the history (to the Recycle Bin; the driver backups and `state` stay).
 
-The menu and its windows follow Windows' dark theme (Settings > Personalization > Colors > app
-mode).
+The menu, its windows, its messages and the tray icon's menu follow Windows' dark theme (Settings >
+Personalization > Colors > app mode).
 
 **Setup**
 - Settings, the scheduled runs, the desktop shortcut, the tray icon.
+- **Check this setup** (`update.cmd -Doctor`): quick checks of what runs need - winget and its
+  sources, the internet, the schedule and how its last run ended, the settings files, free space,
+  the logs folder, a pending restart - with what to do about each one that isn't OK.
 - **Choose what starts with Windows**: a switch for each startup app, like Task Manager.
 - **Install apps from a run's lists**: installs what was installed at a run (winget, Chocolatey,
   npm, pip, VS Code, PowerShell modules; the newest versions or the same ones), for a new PC or to
@@ -230,6 +234,8 @@ say so, with the line of its output that most likely says why.
   runs, steps that warned or failed, every app updated (first and last version), added or removed,
   free space at the first and last run, crashes, and drive wear.
 - **Weekly digest** (`WeeklyDigest`): a notification summing up the past week.
+- **Health drop** (`HealthDropAlert`): a notification (and a push notification) when the health
+  score falls 10 points or more since the last run, with what took the points; the report warns too.
 - **Push notifications** (`PushNotifyUrl`): ntfy, Discord, Slack or Telegram; by default only when
   a step fails or the run is cancelled (`PushNotifyWhen`).
 - **Windows Event Log**: Application log, source `UpdateWindows` (1000 OK, 1001 warnings, 1002 a
@@ -238,6 +244,8 @@ say so, with the line of its output that most likely says why.
   drive heading below `MinFreeSpaceGB` within `DiskForecastDays`), `trends.csv` (the other
   measurements), `history.csv` (every step of every run), and `state\` (what the checks saw last
   time, to point out what's new).
+- **Old logs**: kept for `LogRetentionMonths`; months longer ago than `CompressLogsAfterMonths` are
+  zipped (`<step>\<month>.zip`, about a tenth of the space).
 - **App lists** (`update-logs\App lists\<month>\<date>_<time>\before|after\`): winget, Chocolatey,
   npm, pip, VS Code, PowerShell module, Store app and installed-program lists.
 - **Driver backups** (`update-logs\Driver backups\<date>\`): at most `DriverBackupsToKeep` of them
@@ -259,6 +267,7 @@ say so, with the line of its output that most likely says why.
 .\update.cmd -Schedule                # run on a schedule (enable-schedule.cmd)
 .\update.cmd -Unschedule              # stop the scheduled runs (disable-schedule.cmd)
 .\update.cmd -Unattended              # never wait for Enter
+.\update.cmd -Doctor                  # check winget, the internet, the schedule, settings and space
 ```
 
 ## Layout
@@ -356,6 +365,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-Tests.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-Tests.ps1 -Filter '*winget*'
 Invoke-ScriptAnalyzer -Path . -Recurse -Settings .\PSScriptAnalyzerSettings.psd1
 ```
+
+The test files run side by side, each in a PowerShell of its own (about half a minute in all;
+`-AtOnce 1` runs them one after another with every test's name).
 
 `tests\Steps.Tests.ps1` runs the steps against fake program output, so nothing on the PC is
 updated; add a test there when you add or change a step.

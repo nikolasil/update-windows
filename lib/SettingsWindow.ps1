@@ -327,11 +327,11 @@ function Show-SettingsWindow([string]$Root) {
         $r = Get-SettingsFormValues $editors
         if ($r.Problems.Count) {
             $list = ($r.Problems.Keys | ForEach-Object { "- $(Get-SettingLabel $_): $($r.Problems[$_])" }) -join "`n"
-            [void][Windows.Forms.MessageBox]::Show($form, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning')
+            [void](Show-Message @($form, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning'))
             return
         }
         try { [void](Save-LocalSettings $localPath $r.Values $base) }
-        catch { [void][Windows.Forms.MessageBox]::Show($form, "Couldn't save settings.local.psd1: $_", 'Settings', 'OK', 'Error'); return }
+        catch { [void](Show-Message @($form, "Couldn't save settings.local.psd1: $_", 'Settings', 'OK', 'Error')); return }
         $form.Tag = $r.Values
         $form.DialogResult = 'OK'
     })
@@ -341,7 +341,7 @@ function Show-SettingsWindow([string]$Root) {
         $r = Get-SettingsFormValues $editors
         if ($r.Problems.Count) {
             $list = ($r.Problems.Keys | ForEach-Object { "- $(Get-SettingLabel $_): $($r.Problems[$_])" }) -join "`n"
-            [void][Windows.Forms.MessageBox]::Show($form, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning')
+            [void](Show-Message @($form, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning'))
             return
         }
         $dialog = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = $fileFilter; FileName = "update-windows-settings-$env:COMPUTERNAME.psd1" }
@@ -350,8 +350,8 @@ function Show-SettingsWindow([string]$Root) {
             $names = @(Save-LocalSettings $dialog.FileName $r.Values $base @(
                 "# Update Windows settings exported from $env:COMPUTERNAME on $(Get-Date -Format 'yyyy-MM-dd')."
                 '# Import them in the settings window (Import...), or copy this file to settings.local.psd1.'))
-            [void][Windows.Forms.MessageBox]::Show($form, "Exported $($names.Count) setting(s) that differ from the defaults to:`n$($dialog.FileName)", 'Settings', 'OK', 'Information')
-        } catch { [void][Windows.Forms.MessageBox]::Show($form, "Couldn't export the settings: $_", 'Settings', 'OK', 'Error') }
+            [void](Show-Message @($form, "Exported $($names.Count) setting(s) that differ from the defaults to:`n$($dialog.FileName)", 'Settings', 'OK', 'Information'))
+        } catch { [void](Show-Message @($form, "Couldn't export the settings: $_", 'Settings', 'OK', 'Error')) }
         finally { $dialog.Dispose() }
     })
     $ui.ImportButton.add_Click({
@@ -363,9 +363,9 @@ function Show-SettingsWindow([string]$Root) {
             $ui.Note.Text = 'Imported: Save keeps it.'
             $ui.Note.ForeColor = Get-ThemeColor ([Drawing.Color]::FromArgb(154, 103, 0))
             if ($r.Problems.Count) {
-                [void][Windows.Forms.MessageBox]::Show($form, "Imported, except:`n`n$(($r.Problems | ForEach-Object { "- $_" }) -join "`n")", 'Settings', 'OK', 'Warning')
+                [void](Show-Message @($form, "Imported, except:`n`n$(($r.Problems | ForEach-Object { "- $_" }) -join "`n")", 'Settings', 'OK', 'Warning'))
             }
-        } catch { [void][Windows.Forms.MessageBox]::Show($form, "Couldn't import the settings: $_", 'Settings', 'OK', 'Error') }
+        } catch { [void](Show-Message @($form, "Couldn't import the settings: $_", 'Settings', 'OK', 'Error')) }
         finally { $dialog.Dispose() }
     })
 
@@ -376,16 +376,16 @@ function Show-SettingsWindow([string]$Root) {
             $r = Get-SettingsFormValues $editors
             $saved = Read-Settings $mainPath $localPath
             if ((Get-ChangedSettings $r.Values $saved).Count) {
-                $answer = [Windows.Forms.MessageBox]::Show($form, "Save your changes first? The cleanup uses the saved settings.", 'Settings', 'YesNoCancel', 'Question')
+                $answer = (Show-Message @($form, "Save your changes first? The cleanup uses the saved settings.", 'Settings', 'YesNoCancel', 'Question'))
                 if ($answer -eq 'Cancel') { return }
                 if ($answer -eq 'Yes') {
                     if ($r.Problems.Count) {
                         $list = ($r.Problems.Keys | ForEach-Object { "- $(Get-SettingLabel $_): $($r.Problems[$_])" }) -join "`n"
-                        [void][Windows.Forms.MessageBox]::Show($form, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning')
+                        [void](Show-Message @($form, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning'))
                         return
                     }
                     try { [void](Save-LocalSettings $localPath $r.Values $base) }
-                    catch { [void][Windows.Forms.MessageBox]::Show($form, "Couldn't save settings.local.psd1: $_", 'Settings', 'OK', 'Error'); return }
+                    catch { [void](Show-Message @($form, "Couldn't save settings.local.psd1: $_", 'Settings', 'OK', 'Error')); return }
                 }
             }
             Start-UpdateScript (Join-Path $Root 'update.ps1') @('-Only', 'Disk cleanup') $false
@@ -414,7 +414,7 @@ function Show-SettingsWindow([string]$Root) {
     $scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
     $question = if ($scheduled) { 'The schedule changed. Apply it now? (Windows asks for admin rights.)' }
                 else { 'Scheduled runs are off. Turn them on with this schedule now? (Windows asks for admin rights.)' }
-    if ([Windows.Forms.MessageBox]::Show($question, 'Settings', 'YesNo', 'Question') -eq 'Yes') {
+    if ((Show-Message @($question, 'Settings', 'YesNo', 'Question')) -eq 'Yes') {
         $script = Join-Path $Root 'update.ps1'
         if (Test-IsAdmin) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Schedule }
         else { Restart-Elevated $script @{ Schedule = $true } }

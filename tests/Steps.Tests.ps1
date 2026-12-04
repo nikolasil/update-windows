@@ -711,6 +711,61 @@ Describe 'Microsoft Store apps' {
         Set-Fake winget { $global:LASTEXITCODE = 0 }
         (Invoke-StepBody $step @{ Settings = (New-TestSettings) }).Note | Should -Be '0 updated via winget'
     }
+    It 'remembers since when each app waits for the Store' {
+        $old = @([pscustomobject]@{ Name = 'Viber'; Id = 'V1'; Since = '2026-11-20' }, [pscustomobject]@{ Name = 'Gone'; Id = 'G1'; Since = '2026-11-01' })
+        $behind = @([pscustomobject]@{ Name = 'Viber'; Id = 'V1'; Version = '1'; Available = '2' }, [pscustomobject]@{ Name = 'New'; Id = 'N1'; Version = '3'; Available = '4' })
+        $m = @(Merge-StoreWaiting $old $behind ([datetime]'2026-12-04'))
+        @($m | ForEach-Object Name) | Should -Be @('Viber', 'New')
+        $m[0].Since | Should -Be '2026-11-20'
+        $m[1].Since | Should -Be '2026-12-04'
+        @(Merge-StoreWaiting $old @()) | Should -HaveCount 0
+    }
+}
+
+Describe 'Store apps, second look' {
+    BeforeAll {
+        $step = Get-TestStep 'Store apps, second look'
+        $logs = Join-Path $TestTemp 'store-recheck'
+        function Set-Waiting($Items) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $logs 'state') | Out-Null
+            ConvertTo-Json -InputObject @($Items) -Depth 3 | Set-Content -LiteralPath (Join-Path $logs 'state\store-waiting.json') -Encoding UTF8
+        }
+    }
+    BeforeEach { Mock Get-CimInstance { throw 'no MDM' }; Mock Start-Sleep { } }
+
+    It 'has nothing to do when nothing waits' {
+        Set-Waiting @()
+        Set-Fake winget { $global:LASTEXITCODE = 0 }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = $logs }).Note | Should -Be 'nothing waiting for the Store'
+        @(Get-FakeCalls winget) | Should -HaveCount 0
+    }
+    It 'says which apps the Store caught up with, and which still wait' {
+        $today = (Get-Date).ToString('yyyy-MM-dd')
+        Set-Waiting @(@{ Name = 'Viber'; Id = 'V1'; Version = '1'; Available = '2'; Since = $today }, @{ Name = 'Maps'; Id = 'M1'; Version = '5'; Available = '6'; Since = $today })
+        Set-Fake winget {
+            'Name  Id  Version  Available'
+            '----------------------------'
+            'Maps  M1  5        6'
+            $global:LASTEXITCODE = 0
+        }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = $logs }
+        $r.Note | Should -Be "caught up: Viber; still waiting: Maps (since $today)"
+        $r.Output | Should -Contain 'Viber: the Store updated it (was waiting for 2).'
+        @($r.Output -like 'WARNING:*') | Should -BeNullOrEmpty
+        $saved = @(Get-Content -LiteralPath (Join-Path $logs 'state\store-waiting.json') -Raw | ConvertFrom-Json | ForEach-Object { $_ })
+        @($saved | ForEach-Object Name) | Should -Be @('Maps')
+    }
+    It 'warns about an app that has waited StoreWaitWarnDays or more' {
+        Set-Waiting @(@{ Name = 'Maps'; Id = 'M1'; Version = '5'; Available = '6'; Since = (Get-Date).AddDays(-9).ToString('yyyy-MM-dd') })
+        Set-Fake winget {
+            'Name  Id  Version  Available'
+            '----------------------------'
+            'Maps  M1  5        6'
+            $global:LASTEXITCODE = 0
+        }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ StoreWaitWarnDays = 7 }); LogRoot = $logs }
+        @($r.Output -like 'WARNING:*Maps 5 -> 6: still waiting for the Store (9 day(s))*') | Should -HaveCount 1
+    }
 }
 
 Describe 'Downloads folder' {

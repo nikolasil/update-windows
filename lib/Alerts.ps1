@@ -79,6 +79,16 @@ function Send-PushNotification([string]$Title, [string]$Body) {
     }
 }
 
+# A notification, and a push notification when PushNotifyUrl is set, about a health score that fell
+# ($Drop from Get-HealthDrop). Not in QuietHours.
+function Send-HealthDropAlert($Drop) {
+    if (-not $Drop -or (Test-NotificationsQuiet)) { return }
+    $title = "PC health down to $($Drop.To)/100"
+    $body = "From $($Drop.From) at the run of $($Drop.When).$(if ($Drop.Lost.Count) { "`n" + ($Drop.Lost -join "`n") })"
+    Show-Toast $title $body (Join-Path $Run.LogRoot 'Dashboard.html')
+    if ($Run.Settings.PushNotifyUrl) { Send-PushNotification "${env:COMPUTERNAME}: $title" $body }
+}
+
 # Event log entry + push notification for a finished run.
 function Send-RunAlerts([hashtable]$Info) {
     $failed = @($Run.Results.Keys | Where-Object { $Run.Results[$_] -notlike 'OK*' })

@@ -5,11 +5,11 @@
 
 # Asks a question in a message box over $Owner: 'Yes', 'No' or 'Cancel'.
 function Show-MenuQuestion($Owner, [string]$Text, [string]$Buttons = 'YesNo', [string]$Icon = 'Question') {
-    "$([Windows.Forms.MessageBox]::Show($Owner, $Text, 'Update Windows', $Buttons, $Icon))"
+    "$((Show-Message @($Owner, $Text, 'Update Windows', $Buttons, $Icon)))"
 }
 
 function Show-MenuMessage($Owner, [string]$Text, [string]$Icon = 'Information') {
-    [void][Windows.Forms.MessageBox]::Show($Owner, $Text, 'Update Windows', 'OK', $Icon)
+    [void](Show-Message @($Owner, $Text, 'Update Windows', 'OK', $Icon))
 }
 
 # A window with a line of text at the top, a list in the middle and buttons at the bottom right:
@@ -152,7 +152,7 @@ function New-UndoForm($Runs) {
 
 # Fills the window with what changed in the run $Entry (Get-AppListRuns), the ones that can go back first.
 function Set-UndoView($Ui, $Entry) {
-    $changes = @(Compare-AppLists $Entry.Before $Entry.After)
+    $changes = @(Get-RunAppChanges $Entry)
     $rows = @($changes | Where-Object { Get-UndoCommand $_ }) + @($changes | Where-Object { -not (Get-UndoCommand $_) })
     $can = @($changes | Where-Object { Get-UndoCommand $_ }).Count
     $Ui.Summary.Text = $(if (-not $changes.Count) { "Nothing changed version in the run on $($Entry.Run)." }
@@ -617,7 +617,7 @@ function Show-MenuWindow([string]$Root, [string]$Action) {
     [Windows.Forms.Application]::EnableVisualStyles()
     $item = Get-MenuItems $false | Where-Object { $_.Action -eq $Action } | Select-Object -First 1
     $msg = if ($item) { Invoke-MenuItem $item $Root @() } else { "No menu entry '$Action'." }
-    if ($msg) { [void][Windows.Forms.MessageBox]::Show("$msg", 'Update Windows') }
+    if ($msg) { [void](Show-Message @("$msg", 'Update Windows')) }
 }
 
 # ----- Dashboard (the PC's state at a glance) -----
@@ -717,8 +717,8 @@ function Show-Dashboard([string]$Root) {
         $btn.add_Click({
             param($s)
             $item = $items | Where-Object { $_.Key -eq $s.Tag } | Select-Object -First 1
-            $msg = Invoke-MenuItem $item $Root @() { param($q) [Windows.Forms.MessageBox]::Show($q, 'Update Windows', 'YesNo', 'Question') -eq 'Yes' }
-            if ($msg) { [void][Windows.Forms.MessageBox]::Show("$msg", 'Update Windows') }
+            $msg = Invoke-MenuItem $item $Root @() { param($q) (Show-Message @($q, 'Update Windows', 'YesNo', 'Question')) -eq 'Yes' }
+            if ($msg) { [void](Show-Message @("$msg", 'Update Windows')) }
         }.GetNewClosure())
     }
     # Up to date while it's open (a run may finish meanwhile).

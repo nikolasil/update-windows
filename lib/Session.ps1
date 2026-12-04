@@ -36,6 +36,7 @@ function Wait-ForUser([string]$Prompt) {
 function Get-DefaultSettings {
     @{
         LogRetentionMonths       = 6
+        CompressLogsAfterMonths  = 2
         TempFileAgeDays          = 7
         RecycleBinAgeDays        = 30
         ClearPackageCaches       = $true
@@ -88,6 +89,7 @@ function Get-DefaultSettings {
         GraphicsDriverMaxAgeDays = 365
         BiosMaxAgeDays           = 730
         BoardDriverMaxAgeDays    = 365
+        StoreWaitWarnDays        = 7
         UpgradeAllPipPackages    = $true
         UpgradeNodeToLts         = $true
         SystemFileCheckEveryDays = 30
@@ -107,6 +109,7 @@ function Get-DefaultSettings {
         PushNotifyUrl            = ''
         PushNotifyWhen           = 'problems'
         WeeklyDigest             = 'Monday'
+        HealthDropAlert          = 10
         SuggestNewSteps          = $true
         IgnoredSuggestions       = @()
     }
@@ -390,4 +393,78 @@ function Show-Toast([string]$Title, [string]$Body, [string]$OpenPath) {
     } catch {
         Write-Host "(Couldn't show a notification: $_)"
     }
+}
+
+# ----- Doctor (update.cmd -Doctor) -----
+
+# Quick checks of what runs depend on, each @{ Status = 'ok' | 'warn' | 'fail'; Check; Detail (what
+# to do when it isn't ok) }. $Problems: the settings files' problems (Read-Settings). $Online: a
+# scriptblock that returns $null when the internet works, else why not (tests replace it).
+function Get-DoctorChecks([hashtable]$Settings, [string]$LogRoot, [string[]]$Problems = @(), [scriptblock]$Online) {
+    $row = { param($s, $c, $d) [pscustomobject]@{ Status = $s; Check = $c; Detail = $d } }
+    if (-not $Online) {
+        $Online = {
+            try {
+                $r = [Net.WebRequest]::Create('https://cdn.winget.microsoft.com/cache/source.msix'); $r.Method = 'HEAD'; $r.Timeout = 10000
+                $r.GetResponse().Close(); $null
+            } catch { "$($_.Exception.InnerException.Message)".Trim() + "$(if (-not $_.Exception.InnerException) { $_.Exception.Message })" }
+        }
+    }
+
+    if (Test-IsAdmin) { & $row 'ok' 'Administrator' 'running as administrator' }
+    else { & $row 'ok' 'Administrator' 'not now - fine: a run asks for it by itself' }
+
+    $winget = Get-Command winget -ErrorAction SilentlyContinue
+    if (-not $winget) {
+        & $row 'fail' 'winget' 'not found - install "App Installer" from the Microsoft Store'
+    } else {
+        $version = "$(winget --version 2>$null)".Trim()
+        $sources = @(winget source list 2>$null | Out-String -Stream)
+        $global:LASTEXITCODE = 0
+        $missing = @('winget', 'msstore' | Where-Object { -not ($sources -match "^$_\s") })
+        if ($missing.Count) { & $row 'warn' 'winget' "$version, missing source(s): $($missing -join ', ') - run: winget source reset --force (as administrator)" }
+        else { & $row 'ok' 'winget' "$version, sources winget and msstore" }
+    }
+
+    $why = & $Online
+    if ($why) { & $row 'fail' 'Internet' "can't reach winget's servers ($why)" } else { & $row 'ok' 'Internet' "reaches winget's servers" }
+
+    $task = Get-UpdateTaskStatus
+    if ($task -like 'Not scheduled*') { & $row 'warn' 'Schedule' $task }
+    elseif ($task -match 'result (\d+)\)' -and $Matches[1] -notin '0', '267009', '267011') { & $row 'warn' 'Schedule' "$task - the last scheduled run ended with an error; see its report" }
+    else { & $row 'ok' 'Schedule' $task }
+
+    if ($Problems.Count) { & $row 'warn' 'Settings' ($Problems -join ' ') } else { & $row 'ok' 'Settings' 'settings.psd1 and settings.local.psd1 read without problems' }
+
+    $drive = Get-PSDrive $env:SystemDrive.TrimEnd(':') -ErrorAction SilentlyContinue
+    if ($drive) {
+        $free = [math]::Round($drive.Free / 1GB, 1)
+        if ($free -lt $Settings.MinFreeSpaceGB) { & $row 'fail' 'Free space' "$free GB free on $env:SystemDrive - runs are cancelled below $($Settings.MinFreeSpaceGB) GB; Clean up now in the menu frees some" }
+        elseif ($free -lt 2 * $Settings.MinFreeSpaceGB) { & $row 'warn' 'Free space' "$free GB free on $env:SystemDrive - getting close to $($Settings.MinFreeSpaceGB) GB, where runs are cancelled" }
+        else { & $row 'ok' 'Free space' "$free GB free on $env:SystemDrive" }
+    }
+
+    try {
+        New-Item -ItemType Directory -Force -Path $LogRoot -ErrorAction Stop | Out-Null
+        $probe = Join-Path $LogRoot ".doctor-$PID.tmp"
+        Set-Content -LiteralPath $probe -Value 'x' -ErrorAction Stop; Remove-Item -LiteralPath $probe -Force
+        & $row 'ok' 'Logs folder' "$LogRoot can be written to"
+    } catch { & $row 'fail' 'Logs folder' "can't write to $LogRoot ($($_.Exception.Message))" }
+
+    if (Test-RunInProgress) { & $row 'warn' 'Runs' 'a run is going on now - another one waits until it ends' }
+    if (Test-RestartPending) { & $row 'warn' 'Restart' 'Windows is waiting for a restart - some updates only finish after one' }
+    & $row 'ok' 'PowerShell' "Windows PowerShell $($PSVersionTable.PSVersion)"
+}
+
+# Prints the Doctor's checks: one line each, what to do under the ones that aren't OK.
+function Show-DoctorReport($Checks) {
+    $colour = @{ ok = 'Green'; warn = 'Yellow'; fail = 'Red' }
+    $label = @{ ok = 'OK  '; warn = 'LOOK'; fail = 'FIX ' }
+    foreach ($c in @($Checks)) {
+        Write-Host "$($label[$c.Status]) " -ForegroundColor $colour[$c.Status] -NoNewline
+        Write-Host ("{0,-14} {1}" -f $c.Check, $c.Detail)
+    }
+    $bad = @($Checks | Where-Object Status -ne 'ok')
+    Write-Host ''
+    Write-Host $(if ($bad.Count) { "$($bad.Count) thing(s) to look at." } else { 'All good.' })
 }

@@ -406,6 +406,14 @@ Describe 'Support bundle' {
         $entries['system.txt'] | Should -BeLike '*MinFreeSpaceGB = 33*'
         $entries['system.txt'] | Should -Not -BeLike '*PushNotifyUrl*'
     }
+    It 'keeps only the newest bundles' {
+        foreach ($d in 1..5) { Set-Content -LiteralPath (Join-Path $logs "Support\support-2026-11-0${d}_1200.zip") -Value 'old' }
+        Mock Remove-FileToRecycleBin { Remove-Item -LiteralPath $Path }
+        $z = Export-SupportBundle $logs $settings ([datetime]'2026-12-05 09:00') -Keep 3
+        @(Get-ChildItem -LiteralPath (Join-Path $logs 'Support') -Filter '*.zip' | ForEach-Object Name | Sort-Object) |
+            Should -Be @('support-2026-11-05_1200.zip', 'support-2026-12-04_1700.zip', 'support-2026-12-05_0900.zip')
+        $z | Should -BeLike '*support-2026-12-05_0900.zip'
+    }
     It 'is not made when there are no runs' {
         Export-SupportBundle (Join-Path $TestTemp 'no-logs') (Get-DefaultSettings) | Should -BeNullOrEmpty
     }

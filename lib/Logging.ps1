@@ -20,9 +20,40 @@ function Remove-OldLogs([int]$KeepMonths) {
     $old = @(Get-ChildItem -LiteralPath $Run.LogRoot -Directory -ErrorAction SilentlyContinue |
         Get-ChildItem -Directory |
         Where-Object { $_.Name -match '^\d{4}-\d{2}$' -and $_.Name -lt $keepFrom })
+    # Months zipped by Compress-OldLogs.
+    $old += @(Get-ChildItem -LiteralPath $Run.LogRoot -Directory -ErrorAction SilentlyContinue |
+        Get-ChildItem -File -Filter '*.zip' |
+        Where-Object { $_.BaseName -match '^\d{4}-\d{2}$' -and $_.BaseName -lt $keepFrom })
     if ($old.Count) {
         $old | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
         Write-Host "Deleted $($old.Count) log folder(s) from before $keepFrom."
+    }
+}
+
+# Zips the log month folders (<folder>\<yyyy-MM>\) of months more than $AfterMonths months ago
+# into <folder>\<yyyy-MM>.zip, then removes the folder once the zip holds every file. Only folders
+# of logs (.log and .txt files): reports, app lists, backups and state stay as they are. Returns the
+# folders zipped ("Full run\2026-09").
+function Compress-OldLogs([string]$LogRoot, [int]$AfterMonths, [datetime]$Now = (Get-Date)) {
+    if ($AfterMonths -le 0) { return }
+    $before = $Now.AddMonths(1 - $AfterMonths).ToString('yyyy-MM')
+    $keep = 'Report', 'App lists', 'Driver backups', 'state', 'Monthly', 'Support', 'Cleanup records'
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    foreach ($folder in @(Get-ChildItem -LiteralPath $LogRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $keep -notcontains $_.Name })) {
+        foreach ($month in @(Get-ChildItem -LiteralPath $folder.FullName -Directory | Where-Object { $_.Name -match '^\d{4}-\d{2}$' -and $_.Name -lt $before })) {
+            $files = @(Get-ChildItem -LiteralPath $month.FullName -Recurse -File)
+            if (-not $files.Count -or @($files | Where-Object { $_.Extension -notin '.log', '.txt' }).Count) { continue }
+            $zip = Join-Path $folder.FullName "$($month.Name).zip"
+            try {
+                if (Test-Path -LiteralPath $zip) { Compress-Archive -Path (Join-Path $month.FullName '*') -DestinationPath $zip -Update -ErrorAction Stop }
+                else { Compress-Archive -Path (Join-Path $month.FullName '*') -DestinationPath $zip -ErrorAction Stop }
+                $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+                try { $names = @($archive.Entries | ForEach-Object { $_.Name }) } finally { $archive.Dispose() }
+                if (@($files | Where-Object { $names -notcontains $_.Name }).Count) { continue }
+                Remove-Item -LiteralPath $month.FullName -Recurse -Force -ErrorAction Stop
+                "$($folder.Name)\$($month.Name)"
+            } catch { Write-Warning "Couldn't zip the logs in $($month.FullName): $_" }
+        }
     }
 }
 

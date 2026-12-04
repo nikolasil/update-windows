@@ -173,6 +173,9 @@
     # Warn when a motherboard driver (chipset, network, sound) is older than this many days, with
     # the board maker's download page. 0 = don't check.
     BoardDriverMaxAgeDays    = 365
+    # Warn when a Store app has waited this many days for the Store to update it (winget can't
+    # update some Store apps; the "Store apps, second look" step checks them). 0 = never warn.
+    StoreWaitWarnDays        = 7
 
     # ----- Time limits -----
 
@@ -194,6 +197,9 @@
 
     # Log folders (and run history) older than this many months are deleted.
     LogRetentionMonths       = 6
+    # Logs of months longer ago than this are zipped (<step>\<month>.zip): they take about a tenth
+    # of the space. The menu's log window shows the months not zipped yet. 0 = never zip.
+    CompressLogsAfterMonths  = 2
 
     # Save lists of installed apps before and after each run, to show what changed in the report.
     SaveAppLists             = $true
@@ -217,6 +223,9 @@
     # first run on or after this day, as a Windows notification and a push notification (when
     # PushNotifyUrl is set). 'never' = no digest.
     WeeklyDigest             = 'Monday'
+    # A notification (and a push notification, when PushNotifyUrl is set) when the health score
+    # drops this many points or more since the last run, with what took the points. 0 = never.
+    HealthDropAlert          = 10
 
     # ----- Suggestions -----
 

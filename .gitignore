@@ -8,4 +8,4 @@ suggested-steps/
 settings.local.psd1
 
 # Written by tests\Invoke-Tests.ps1 in CI.
-tests/test-results.xml
+tests/test-results*.xml

@@ -1,9 +1,13 @@
 # Runs every test in tests\ (Pester 5 or newer). Updates nothing; no admin rights needed.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-Tests.ps1
+# The test files run side by side, each in a PowerShell of its own (-AtOnce of them at a time; 1 runs
+# them one after another in this one, with every test's name shown).
 # Exits with the number of failed tests (0 = all passed).
 param(
     # Run only tests whose full name matches, e.g. "*winget*".
-    [string]$Filter
+    [string]$Filter,
+    # How many test files run at the same time.
+    [int]$AtOnce = [math]::Min(6, [math]::Max(1, [Environment]::ProcessorCount))
 )
 
 $pester = Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]'5.0' } | Sort-Object Version -Descending | Select-Object -First 1
@@ -12,14 +16,82 @@ if (-not $pester) {
     Write-Host '  Install-Module Pester -Scope CurrentUser -Force -SkipPublisherCheck'
     exit 1
 }
-Import-Module $pester.Path -Force
 
-$config = New-PesterConfiguration
-$config.Run.Path = $PSScriptRoot
-$config.Run.PassThru = $true
-$config.Output.Verbosity = 'Detailed'
-if ($Filter) { $config.Filter.FullName = $Filter }
-if ($env:CI) { $config.TestResult.Enabled = $true; $config.TestResult.OutputPath = Join-Path $PSScriptRoot 'test-results.xml' }
+# One after another, in this PowerShell.
+if ($AtOnce -le 1) {
+    Import-Module $pester.Path -Force
+    $config = New-PesterConfiguration
+    $config.Run.Path = $PSScriptRoot
+    $config.Run.PassThru = $true
+    $config.Output.Verbosity = 'Detailed'
+    if ($Filter) { $config.Filter.FullName = $Filter }
+    if ($env:CI) { $config.TestResult.Enabled = $true; $config.TestResult.OutputPath = Join-Path $PSScriptRoot 'test-results.xml' }
+    $result = Invoke-Pester -Configuration $config
+    exit $result.FailedCount
+}
 
-$result = Invoke-Pester -Configuration $config
-exit $result.FailedCount
+# Side by side: the biggest files first, so a long one doesn't start last.
+$files = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.Tests.ps1' | Sort-Object Length -Descending)
+$work = Join-Path ([IO.Path]::GetTempPath()) "update-windows-test-run-$PID"
+New-Item -ItemType Directory -Force -Path $work | Out-Null
+$started = Get-Date
+$running = @{}
+$done = New-Object 'System.Collections.Generic.List[object]'
+$queue = New-Object 'System.Collections.Generic.Queue[object]'
+foreach ($f in $files) { $queue.Enqueue($f) }
+try {
+    while ($queue.Count -or $running.Count) {
+        while ($queue.Count -and $running.Count -lt $AtOnce) {
+            $f = $queue.Dequeue()
+            $name = $f.BaseName -replace '\.Tests$'
+            $counts = Join-Path $work "$name.json"
+            $xml = if ($env:CI) { Join-Path $PSScriptRoot "test-results-$name.xml" } else { '' }
+            # Each file in a PowerShell of its own; it writes its counts and failures to $counts.
+            $script = @"
+`$ErrorActionPreference = 'Continue'
+Import-Module '$($pester.Path)' -Force
+`$c = New-PesterConfiguration
+`$c.Run.Path = '$($f.FullName)'
+`$c.Run.PassThru = `$true
+`$c.Output.Verbosity = 'None'
+$(if ($Filter) { "`$c.Filter.FullName = '$($Filter -replace "'", "''")'" })
+$(if ($xml) { "`$c.TestResult.Enabled = `$true; `$c.TestResult.OutputPath = '$xml'" })
+`$r = Invoke-Pester -Configuration `$c 3>`$null
+@{ Passed = `$r.PassedCount; Failed = `$r.FailedCount; Skipped = `$r.SkippedCount
+   Failures = @(`$r.Failed | ForEach-Object { `$_.ExpandedPath + ': ' + `$_.ErrorRecord[0].Exception.Message }) } |
+    ConvertTo-Json -Depth 3 | Set-Content -LiteralPath '$counts' -Encoding UTF8
+"@
+            $scriptPath = Join-Path $work "$name.ps1"
+            Set-Content -LiteralPath $scriptPath -Value $script -Encoding UTF8
+            $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$scriptPath`"" `
+                -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $work "$name.out") -RedirectStandardError (Join-Path $work "$name.err")
+            $running[$name] = @{ Process = $p; Counts = $counts; Started = Get-Date }
+        }
+        Start-Sleep -Milliseconds 300
+        foreach ($name in @($running.Keys)) {
+            $r = $running[$name]
+            if (-not $r.Process.HasExited) { continue }
+            $running.Remove($name)
+            $c = if (Test-Path -LiteralPath $r.Counts) { Get-Content -LiteralPath $r.Counts -Raw | ConvertFrom-Json }
+            if (-not $c) {
+                $err = (Get-Content -LiteralPath (Join-Path $work "$name.err") -ErrorAction SilentlyContinue) -join "`n"
+                $c = [pscustomobject]@{ Passed = 0; Failed = 1; Skipped = 0; Failures = @("${name}: the tests didn't finish. $err") }
+            }
+            $secs = [math]::Round(((Get-Date) - $r.Started).TotalSeconds)
+            $colour = if ($c.Failed) { 'Red' } else { 'Green' }
+            Write-Host ("{0,-10} {1,4} passed, {2} failed  ({3} s)" -f $name, $c.Passed, $c.Failed, $secs) -ForegroundColor $colour
+            foreach ($x in @($c.Failures)) { Write-Host "  $x" -ForegroundColor Red }
+            $done.Add($c)
+        }
+    }
+} finally {
+    foreach ($r in $running.Values) { if (-not $r.Process.HasExited) { $r.Process.Kill() } }
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+$passed = ($done | Measure-Object Passed -Sum).Sum
+$failed = ($done | Measure-Object Failed -Sum).Sum
+$skipped = ($done | Measure-Object Skipped -Sum).Sum
+Write-Host ''
+Write-Host "Tests: $passed passed, $failed failed$(if ($skipped) { ", $skipped skipped" }), in $([math]::Round(((Get-Date) - $started).TotalSeconds)) s." -ForegroundColor $(if ($failed) { 'Red' } else { 'Green' })
+exit $failed

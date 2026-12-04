@@ -992,7 +992,8 @@ function Test-PrivateSetting([string]$Name) { $Name -match 'Url$|Token|Password|
 # day's summary, the logs of the steps that failed or warned in it, history.csv, and system.txt (the
 # Windows version, the PC, and the settings that differ from the defaults). Never settings.local.psd1
 # or private values (Test-PrivateSetting). Returns the zip's path, or $null when there are no runs.
-function Export-SupportBundle([string]$LogRoot, [hashtable]$Settings, [datetime]$Now = (Get-Date)) {
+# The newest $Keep bundles stay; older ones go to the Recycle Bin.
+function Export-SupportBundle([string]$LogRoot, [hashtable]$Settings, [datetime]$Now = (Get-Date), [int]$Keep = 5) {
     $newest = { param($dir, $filter) Get-ChildItem -LiteralPath (Join-Path $LogRoot $dir) -Recurse -File -Filter $filter -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1 }
     $history = Join-Path $LogRoot 'history.csv'
     $rows = if (Test-Path -LiteralPath $history) { @(Import-Csv -LiteralPath $history) } else { @() }
@@ -1046,6 +1047,8 @@ function Export-SupportBundle([string]$LogRoot, [hashtable]$Settings, [datetime]
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         $zip = Join-Path $dir "support-$($Now.ToString('yyyy-MM-dd_HHmm')).zip"
         Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
+        @(Get-ChildItem -LiteralPath $dir -Filter 'support-*.zip' -File | Sort-Object Name -Descending | Select-Object -Skip $Keep) |
+            ForEach-Object { Remove-FileToRecycleBin $_.FullName }
         $zip
     } finally {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
@@ -1098,7 +1101,7 @@ function Get-MonthSummary([string]$Month, $History, $Trends, $Space, $Changes) {
 # Writes update-logs\Monthly\<Month>.html (this month's by default) and returns its path.
 function Write-MonthPage([string]$Month = (Get-Date -Format 'yyyy-MM')) {
     $changes = @(foreach ($r in @(Get-AppListRuns $Run.LogRoot | Where-Object { $_.Run.StartsWith($Month) -and $_.Before -and $_.After } | Sort-Object Run)) {
-        Compare-AppLists $r.Before $r.After
+        Get-RunAppChanges $r
     })
     $spacePath = Join-Path $Run.LogRoot 'disk-space.csv'
     $space = if (Test-Path -LiteralPath $spacePath) { @(Import-Csv -LiteralPath $spacePath) } else { @() }

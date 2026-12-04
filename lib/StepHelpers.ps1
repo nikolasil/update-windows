@@ -70,6 +70,20 @@ function Get-WingetArgs {
     '--accept-source-agreements', '--accept-package-agreements', '--silent', '--disable-interactivity'
 }
 
+# The Store apps waiting for the Store (rows of ConvertFrom-WingetTable, $Behind), each with Since:
+# the day it was first seen waiting, kept from $Old (the list saved last time). Apps no longer
+# behind are dropped.
+function Merge-StoreWaiting($Old, $Behind, [datetime]$Now = (Get-Date)) {
+    $since = @{}
+    foreach ($o in @($Old | Where-Object { $_ })) { $since["$($o.Id)"] = "$($o.Since)" }
+    foreach ($b in @($Behind | Where-Object { $_ })) {
+        [pscustomobject]@{
+            Name = "$($b.Name)"; Id = "$($b.Id)"; Version = "$($b.Version)"; Available = "$($b.Available)"
+            Since = $(if ($since["$($b.Id)"]) { $since["$($b.Id)"] } else { $Now.ToString('yyyy-MM-dd') })
+        }
+    }
+}
+
 # The rows of a table winget prints (winget upgrade, winget list): Name, Id, Version, Available,
 # cut at the header's column starts. Lines before the header and after the table are left out.
 function ConvertFrom-WingetTable([string[]]$Lines) {
@@ -766,8 +780,9 @@ function Get-StagedBrowserVersion([string]$ExePath) {
 # Starts the browser's updater and waits (up to $WaitSeconds) for the new version: @{ State =
 # 'updated' (it's in use now), 'staged' (applies when the browser restarts), 'waiting' (nothing yet)
 # or 'failed'; Version; Why }.
+# (From the temp folder: Google's updater writes a debug.log wherever it starts.)
 function Update-Browser($Browser, $Updater, [version]$Want, [int]$WaitSeconds = 240) {
-    try { [void](Start-Process -FilePath $Updater.Path -ArgumentList $Updater.Arguments -WindowStyle Hidden -PassThru -ErrorAction Stop) }
+    try { [void](Start-Process -FilePath $Updater.Path -ArgumentList $Updater.Arguments -WorkingDirectory ([IO.Path]::GetTempPath()) -WindowStyle Hidden -PassThru -ErrorAction Stop) }
     catch { return @{ State = 'failed'; Why = "$_" } }
     $deadline = (Get-Date).AddSeconds($WaitSeconds)
     do {

@@ -51,6 +51,8 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = "Moves every run's report and logs, the history and its charts to the Recycle Bin (asks first). The driver backups are kept." }
         @{ Key = 'list'; Tab = 'Reports'; Label = 'Show the steps'; Args = @('-List'); Wait = $true
            Help = "Every step, whether it would run, and its time limit; and tools found that aren't updated yet." }
+        @{ Key = 'doctor'; Tab = 'Setup'; Label = 'Check this setup'; Args = @('-Doctor'); Wait = $true
+           Help = "Quick checks of what runs need: winget and its sources, the internet, the schedule, the settings, free space, the logs folder." }
         @{ Key = 'settings'; Tab = 'Setup'; Label = 'Settings'; Args = @('-Settings')
            Help = 'Change the settings in a window: schedule, restarting, checks, what gets updated, alerts.' }
         @{ Key = 'startup'; Tab = 'Setup'; Label = 'Choose what starts with Windows'; Action = 'Startup'
@@ -392,7 +394,7 @@ function Get-GamingServicesRepairCommand {
 
 function Show-RestorePoints {
     try { $points = Get-RestorePoints }
-    catch { [void][Windows.Forms.MessageBox]::Show("Couldn't read the restore points: $_", 'Update Windows', 'OK', 'Warning'); return }
+    catch { [void](Show-Message @("Couldn't read the restore points: $_", 'Update Windows', 'OK', 'Warning')); return }
     $ui = New-RestorePointsForm $points (Get-RestorePointSpace)
     $ui.OpenButton.add_Click({ Start-Process rstrui.exe })
     # No GetNewClosure: the handler runs during ShowDialog, inside this function.
@@ -402,7 +404,7 @@ function Show-RestorePoints {
         try { $message = New-RestorePointNow }
         finally { $ui.Form.UseWaitCursor = $false; $ui.CreateButton.Enabled = $true }
         try { Set-RestorePointsView $ui (Get-RestorePoints) (Get-RestorePointSpace) } catch { }
-        [void][Windows.Forms.MessageBox]::Show($ui.Form, $message, 'Update Windows', 'OK', 'Information')
+        [void](Show-Message @($ui.Form, $message, 'Update Windows', 'OK', 'Information'))
     })
     Set-WindowTheme $ui.Form
     try { [void]$ui.Form.ShowDialog() } finally { $ui.Form.Dispose() }
@@ -449,10 +451,10 @@ function Show-Menu([string]$Root) {
             param($button)
             $scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
             $item = Get-MenuItems $scheduled (Test-Shortcut 'Desktop') (Test-Shortcut 'Tray') | Where-Object { $_.Key -eq $button.Tag }
-            $ask = { param($Question) [Windows.Forms.MessageBox]::Show($form, $Question, 'Update Windows', 'YesNo', 'Warning') -eq 'Yes' }
+            $ask = { param($Question) (Show-Message @($form, $Question, 'Update Windows', 'YesNo', 'Warning')) -eq 'Yes' }
             try { $message = Invoke-MenuItem $item $Root ([string[]]@($steps.CheckedItems | ForEach-Object { "$_" })) $ask }
             catch { $message = "That didn't work: $_" }
-            if ($message) { [void][Windows.Forms.MessageBox]::Show($form, $message, 'Update Windows', 'OK', 'Information') }
+            if ($message) { [void](Show-Message @($form, $message, 'Update Windows', 'OK', 'Information')) }
             Update-MenuForm $ui
         })
     }
