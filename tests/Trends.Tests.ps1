@@ -157,6 +157,13 @@ Describe 'trends.csv' {
         $rows[0].Run | Should -Be $Run.Started.ToString('yyyy-MM-dd HH:mm')
         $rows[1].Value | Should -Be '4'
     }
+    It 'takes the list update.ps1 keeps ($Run.Trends)' {
+        $list = New-Object 'System.Collections.Generic.List[object]'
+        $list.Add([pscustomobject]@{ Measure = 'Apps updated'; Item = ''; Value = 0 })
+        Add-TrendRows $list
+        @(Get-TrendRows).Count | Should -Be 1
+        @(Get-TrendWarnings @() $list).Count | Should -Be 0
+    }
     It 'warns about a drive wearing fast' {
         $rows = @(0..3 | ForEach-Object { [pscustomobject]@{ Run = $Now.AddDays(-20 + $_).ToString('yyyy-MM-dd HH:mm'); Measure = 'Drive wear %'; Item = 'SSD'; Value = '3' } })
         @(Get-TrendWarnings $rows @([pscustomobject]@{ Measure = 'Drive wear %'; Item = 'SSD'; Value = '9' }) $Now)[0] | Should -BeLike 'SSD wore 6% in the last 30 days (now 9% worn)*'

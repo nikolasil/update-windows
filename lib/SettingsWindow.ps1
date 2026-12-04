@@ -10,8 +10,59 @@ function Get-SettingLabel([string]$Name) {
 }
 
 # One control for a setting, plus how to read and set its value: @{ Control; Get; Set }.
-function New-SettingEditor([string]$Name) {
+# $StepNames: the steps to pick from for DisabledSteps and StepTimeouts.
+function New-SettingEditor([string]$Name, [string[]]$StepNames = @()) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $names = @($StepNames)
+    if ($Name -eq 'DisabledSteps') {
+        # Tick the steps. A name from before that isn't a step's whole name (a part of one, or a
+        # step since removed) stays in the list, ticked, so saving doesn't drop it.
+        $c = New-Object Windows.Forms.CheckedListBox -Property @{ CheckOnClick = $true; Width = 320; Height = 170 }
+        return @{
+            Control = $c
+            Get     = { [string[]]@($c.CheckedItems | ForEach-Object { "$_" }) }.GetNewClosure()
+            Set     = {
+                param($v)
+                $picked = @($v | Where-Object { $_ })
+                $c.Items.Clear()
+                foreach ($n in @($names) + @($picked | Where-Object { $names -notcontains $_ })) { [void]$c.Items.Add($n, ($picked -contains $n)) }
+            }.GetNewClosure()
+        }
+    }
+    if ($Name -eq 'StepTimeouts') {
+        # A table: pick a step in the first column, type its minutes in the second. A number that
+        # isn't one keeps its text as the value, so Test-SettingValue reports it.
+        $c = New-Object Windows.Forms.DataGridView -Property @{
+            Width = 420; Height = 150; RowHeadersVisible = $false; AutoSizeColumnsMode = 'Fill'
+            BackgroundColor = [Drawing.SystemColors]::Window; SelectionMode = 'FullRowSelect'; EditMode = 'EditOnEnter'
+        }
+        $stepColumn = New-Object Windows.Forms.DataGridViewComboBoxColumn -Property @{ HeaderText = 'Step'; FillWeight = 75; FlatStyle = 'Flat' }
+        [void]$stepColumn.Items.AddRange([object[]]$names)
+        $minutesColumn = New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ HeaderText = 'Minutes'; FillWeight = 25 }
+        [void]$c.Columns.Add($stepColumn); [void]$c.Columns.Add($minutesColumn)
+        return @{
+            Control = $c
+            Get     = {
+                $map = @{}
+                foreach ($row in $c.Rows) {
+                    if ($row.IsNewRow) { continue }
+                    $step = "$($row.Cells[0].Value)".Trim(); $minutes = "$($row.Cells[1].Value)".Trim()
+                    if (-not $step -and -not $minutes) { continue }
+                    $map[$step] = $(if ($minutes -match '^\d+$') { [int]$minutes } else { $minutes })
+                }
+                $map
+            }.GetNewClosure()
+            Set     = {
+                param($v)
+                $c.Rows.Clear()
+                foreach ($k in @($v.Keys | Sort-Object)) {
+                    # A name that isn't a step's (yet) still has to be one of the column's choices.
+                    if (-not $c.Columns[0].Items.Contains($k)) { [void]$c.Columns[0].Items.Add($k) }
+                    [void]$c.Rows.Add($k, "$($v[$k])")
+                }
+            }.GetNewClosure()
+        }
+    }
     switch (Get-SettingKind $Name) {
         'bool' {
             $c = New-Object Windows.Forms.CheckBox -Property @{ Text = 'Yes'; AutoSize = $true }
@@ -89,7 +140,7 @@ function New-SettingEditor([string]$Name) {
 
 # Builds the window, filled with $Current; Reset puts a setting back to $Base (settings.psd1).
 # Returns @{ Form; Editors (name -> editor); SaveButton }; Show-SettingsWindow shows it.
-function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base) {
+function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[]]$StepNames = @()) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $font = New-Object Drawing.Font('Segoe UI', 9)
     $form = New-Object Windows.Forms.Form -Property @{
@@ -113,7 +164,7 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base) {
         }
         $grid = $pages[$section]
 
-        $editor = New-SettingEditor $name
+        $editor = New-SettingEditor $name $StepNames
         $editors[$name] = $editor
         & $editor.Set $Current[$name]
 
@@ -123,7 +174,12 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base) {
         $tip.SetToolTip($title, "$name in settings.psd1")
         [void]$cell.Controls.Add($title)
         $text = $Help[$name].Help
-        if ((Get-SettingKind $name) -in 'list', 'map') { $text = ($text + $(if ((Get-SettingKind $name) -eq 'list') { ' One per line.' } else { " One 'step name = minutes' per line." })).Trim() }
+        $how = switch ($name) {
+            'DisabledSteps' { ' Tick the steps.' }
+            'StepTimeouts' { ' Pick a step in the last row and type its minutes; to remove one, select its row and press Delete.' }
+            default { if ((Get-SettingKind $name) -eq 'list') { ' One per line.' } elseif ((Get-SettingKind $name) -eq 'map') { " One 'name = value' per line." } }
+        }
+        $text = ($text + $how).Trim()
         if ($text) {
             [void]$cell.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text = $text; AutoSize = $true; MaximumSize = New-Object Drawing.Size(640, 0); ForeColor = [Drawing.Color]::DimGray }))
         }
@@ -172,7 +228,7 @@ function Show-SettingsWindow([string]$Root) {
     $localPath = Join-Path $Root 'settings.local.psd1'
     $base = Read-Settings $mainPath $null
     $current = Read-Settings $mainPath $localPath
-    $ui = New-SettingsForm (Get-SettingsHelp $mainPath) $current $base
+    $ui = New-SettingsForm (Get-SettingsHelp $mainPath) $current $base (Get-StepNames $Root)
     $form = $ui.Form; $editors = $ui.Editors
 
     # No GetNewClosure here: the handler runs inside this function (during ShowDialog), so it sees

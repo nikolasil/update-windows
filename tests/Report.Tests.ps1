@@ -46,6 +46,21 @@ Describe 'Run history and reports' {
         $page | Should -Match '2026-01-01 10:00'
         $page | Should -Match 'cell-fail'
     }
+    It 'History.html has a bar of links to its sections and starts with the last run' {
+        $page = Get-Content -LiteralPath (Write-HistoryPage) -Raw
+        $page | Should -Match '(?s)<nav class="top">.*href="#last">Last run</a>.*href="#space">Disk space</a>.*href="#runs">Runs</a>.*href="#every">Every run</a></nav>'
+        $page | Should -Match '(?s)id="last">Last run: .*<span class="fail">1 failed</span>.*<span class="fail">Exit</span>: FAILED \(exit code 3\)'
+        $page | Should -Match '(?s)id="space">.*id="runs">.*id="every">'
+        $page | Should -Match 'id="m-2026-01"><th colspan="4">January 2026</th>'
+    }
+    It 'History.html links each run to its report' {
+        $dir = Join-Path (Join-Path $Run.LogRoot 'Report') '2026-01'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir '2026-01-02_100012.html') -Value 'x'
+        $page = Get-Content -LiteralPath (Write-HistoryPage) -Raw
+        $page | Should -Match '<a href="Report/2026-01/2026-01-02_100012.html">2026-01-02 10:00</a>'
+        $page | Should -Not -Match '<a href="[^"]*">2026-01-01 10:00</a>'
+    }
     It 'History.html charts the free space on each drive, the Windows drive first' {
         $Run.Started = [datetime]'2026-01-01 10:00'
         Add-DiskSpaceRows @(@{ Drive = 'D:'; Label = 'Data'; FreeGB = 200; SizeGB = 500 }, @{ Drive = $env:SystemDrive; Label = ''; FreeGB = 50; SizeGB = 400 })

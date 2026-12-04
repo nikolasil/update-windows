@@ -113,7 +113,9 @@ function Add-TrendRows($Values) {
     $inv = [Globalization.CultureInfo]::InvariantCulture
     $keepFrom = (Get-Date).AddYears(-2).ToString('yyyy-MM-dd')
     $rows = @(Get-TrendRows | Where-Object { $_.Run -ge $keepFrom })
-    foreach ($v in @($Values)) {
+    # No @() around $Values: on a List (as $Run.Trends is) Windows PowerShell fails with "Argument
+    # types do not match".
+    foreach ($v in $Values) {
         $rows += [pscustomobject][ordered]@{ Run = $when; Measure = $v.Measure; Item = $v.Item; Value = ([double]$v.Value).ToString($inv) }
     }
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null

@@ -121,7 +121,8 @@ Describe 'Saving settings.local.psd1' {
 Describe 'Settings window' {
     BeforeAll {
         $base = Read-Settings (Join-Path $RepoRoot 'settings.psd1') $null
-        $ui = New-SettingsForm (Get-SettingsHelp (Join-Path $RepoRoot 'settings.psd1')) $base $base
+        $stepNames = @('winget apps', 'Docker cleanup', 'Disk cleanup')
+        $ui = New-SettingsForm (Get-SettingsHelp (Join-Path $RepoRoot 'settings.psd1')) $base $base $stepNames
     }
     AfterAll { $ui.Form.Dispose() }
 
@@ -139,7 +140,8 @@ Describe 'Settings window' {
         & $ui.Editors.ScheduleTime.Set '04:30'
         & $ui.Editors.RestartWhenNeeded.Set 'auto'
         $ui.Editors.WingetExclude.Control.Text = "Foo.Bar`r`n`r`n  Baz.Qux  "
-        $ui.Editors.StepTimeouts.Control.Text = "winget apps = 90`r`nDocker cleanup=5"
+        $grid = $ui.Editors.StepTimeouts.Control
+        [void]$grid.Rows.Add('winget apps', '90'); [void]$grid.Rows.Add('Docker cleanup', ' 5 ')
         $v = (Get-SettingsFormValues $ui.Editors).Values
         $v.ScheduleDays | Should -HaveCount 7
         $v.ScheduleTime | Should -Be '04:30'
@@ -149,11 +151,36 @@ Describe 'Settings window' {
         $v.StepTimeouts['Docker cleanup'] | Should -Be 5
     }
     It 'reports values that do not fit' {
-        $ui.Editors.StepTimeouts.Control.Text = 'winget apps = soon'
+        & $ui.Editors.StepTimeouts.Set @{ 'winget apps' = 'soon' }
         $ui.Editors.PushNotifyUrl.Control.Text = 'ntfy.sh/topic'
         & $ui.Editors.ScheduleDays.Set @()
         $p = (Get-SettingsFormValues $ui.Editors).Problems
         @($p.Keys) | Sort-Object | Should -Be @('PushNotifyUrl', 'ScheduleDays', 'StepTimeouts')
+    }
+    It 'offers the steps to tick for DisabledSteps, keeping names that are not a whole step name' {
+        $editor = $ui.Editors.DisabledSteps
+        & $editor.Set @('Docker', 'Disk cleanup')
+        @($editor.Control.Items) | Should -Be @('winget apps', 'Docker cleanup', 'Disk cleanup', 'Docker')
+        & $editor.Get | Should -Be @('Disk cleanup', 'Docker')
+        $editor.Control.SetItemChecked(0, $true)
+        (Get-SettingsFormValues $ui.Editors).Values.DisabledSteps | Should -Be @('winget apps', 'Disk cleanup', 'Docker')
+        & $editor.Set @()
+        @(& $editor.Get).Count | Should -Be 0
+    }
+    It 'offers the steps to pick for StepTimeouts, and shows the saved ones' {
+        $editor = $ui.Editors.StepTimeouts
+        @($editor.Control.Columns[0].Items) | Should -Be @('winget apps', 'Docker cleanup', 'Disk cleanup')
+        & $editor.Set @{ 'Old step' = 30; 'winget apps' = 90 }
+        $editor.Control.Rows.Count - 1 | Should -Be 2   # and the empty row to add one
+        $editor.Control.Columns[0].Items | Should -Contain 'Old step'
+        $v = & $editor.Get
+        $v['Old step'] | Should -Be 30
+        $v['winget apps'] | Should -Be 90
+    }
+    It 'gets the steps from the steps folder, in the order they run' {
+        $names = Get-StepNames $RepoRoot
+        $names[0] | Should -Be 'Restore point'
+        $names | Should -Contain 'winget apps'
     }
     It 'labels <Name> as "<Label>"' -ForEach @(
         @{ Name = 'MinFreeSpaceGB'; Label = 'Min free space GB' }
@@ -167,21 +194,28 @@ Describe 'Menu' {
         @{ Scheduled = $true;  State = 'on';  Word = 'off'; Arg = '-Unschedule' }
         @{ Scheduled = $false; State = 'off'; Word = 'on';  Arg = '-Schedule' }
     ) {
-        $item = Get-MenuItems $Scheduled | Where-Object Key -eq '8'
+        $item = Get-MenuItems $Scheduled | Where-Object Key -eq 'schedule'
         $item.Label | Should -BeLike "*$Word"
         $item.Args | Should -Be @($Arg)
     }
-    It 'offers to <Word> the shortcuts' -ForEach @(
-        @{ On = $true; Word = 'Remove'; Action = 'NoShortcuts' }
-        @{ On = $false; Word = 'Add'; Action = 'Shortcuts' }
+    It 'offers to <Desktop> the desktop shortcut and <Tray> the tray icon' -ForEach @(
+        @{ HasDesktop = $true; HasTray = $false; Desktop = 'Remove'; Tray = 'Show'; Actions = @('NoDesktop', 'Tray') }
+        @{ HasDesktop = $false; HasTray = $true; Desktop = 'Add'; Tray = 'Stop'; Actions = @('Desktop', 'NoTray') }
     ) {
-        $item = Get-MenuItems $false $On | Where-Object Key -eq '9'
-        $item.Label | Should -BeLike "$Word*"
-        $item.Action | Should -Be $Action
+        $items = Get-MenuItems $false $HasDesktop $HasTray
+        ($items | Where-Object Key -eq 'desktop').Label | Should -BeLike "$Desktop*"
+        ($items | Where-Object Key -eq 'tray').Label | Should -BeLike "$Tray*"
+        @(($items | Where-Object Key -eq 'desktop').Action, ($items | Where-Object Key -eq 'tray').Action) | Should -Be $Actions
     }
-    It 'has unique keys' {
-        $keys = @(Get-MenuItems $false | ForEach-Object { $_.Key })
-        @($keys | Select-Object -Unique).Count | Should -Be $keys.Count
+    It 'has unique keys, and every entry has a tab, a label, help and something to do' {
+        $items = @(Get-MenuItems $false)
+        @($items.Key | Select-Object -Unique).Count | Should -Be $items.Count
+        foreach ($i in $items) {
+            $i.Tab | Should -BeIn @('Update', 'Reports', 'Setup')
+            $i.Label | Should -Not -BeNullOrEmpty
+            $i.Help | Should -Not -BeNullOrEmpty
+            ($i.ContainsKey('Args') -or $i.Action) | Should -BeTrue
+        }
     }
     It 'sums up the last run: <Show>' -ForEach @(
         @{ Show = 'all OK'; Rows = @(@{ Run = '2026-12-01 03:00'; Step = 'Old'; Status = 'FAILED (x)' }, @{ Run = '2026-12-02 03:00'; Step = 'A'; Status = 'OK' }, @{ Run = '2026-12-02 03:00'; Step = 'B'; Status = 'OK' })
@@ -194,56 +228,95 @@ Describe 'Menu' {
     ) {
         Get-LastRunText @($Rows | ForEach-Object { [pscustomobject]$_ }) | Should -Be $Text
     }
-    Context 'choosing options' {
+    Context 'the window' {
         BeforeAll {
-            Mock Clear-Host { }
             Mock Get-ScheduledTask { }
             Mock Get-UpdateTaskStatus { 'Not scheduled.' }
-            Mock Get-RunHistory { @() }
+            Mock Test-Shortcut { $false }
+            Mock Test-RunInProgress { $false }
+            Mock Get-RunHistory { [pscustomobject]@{ Run = '2026-12-02 03:00'; Step = 'pip'; Status = 'FAILED (x)' } }
+            $ui = New-MenuForm $RepoRoot
+            Update-MenuForm $ui
+        }
+        AfterAll { $ui.Form.Dispose() }
+        It 'lists every step to tick' {
+            @($ui.Steps.Items) | Should -Be (Get-StepNames $RepoRoot)
+        }
+        It 'has the Update, Reports and Setup tabs' {
+            @($ui.Tabs.TabPages | ForEach-Object Text) | Should -Be @('Update', 'Reports', 'Setup')
+        }
+        It 'has a button for every entry, labelled for the current state' {
+            $ui.Buttons.Count | Should -Be @(Get-MenuItems $false).Count
+            $ui.Buttons['schedule'].Text | Should -Be 'Turn the scheduled runs on'
+            $ui.Buttons['tray'].Text | Should -Be 'Show the tray icon'
+        }
+        It 'relabels a switch, with its help, when its state changes' {
+            Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = 'x' } }
+            Update-MenuForm $ui
+            $ui.Buttons['schedule'].Text | Should -Be 'Turn the scheduled runs off'
+            $ui.Helps['schedule'].Text | Should -BeLike 'Stop updating by itself*'
+        }
+        It 'shows the last run, in red after a failure, and the schedule' {
+            $ui.LastRun.Text | Should -Be 'Last run: 2026-12-02 03:00 - 1 step(s) failed: pip.'
+            $ui.LastRun.ForeColor.R | Should -Be 209
+            $ui.Status.Text | Should -Be 'Not scheduled.'
+        }
+        It 'says when a run is going on' {
+            Mock Test-RunInProgress { $true }
+            Update-MenuForm $ui
+            $ui.LastRun.Text | Should -Be 'A run is going on...'
+        }
+    }
+    Context 'what the buttons do' {
+        BeforeAll {
             Mock Start-Process { }
-            Mock Invoke-UpdateScript { }
-            Mock Test-ShortcutsOn { $false }
-            Mock Set-Shortcuts { }
-            # Answers typed at the prompts, in order.
-            function Invoke-MenuWith([string[]]$Typed) {
-                $global:typed = [System.Collections.Generic.Queue[string]]::new([string[]]$Typed)
-                Mock Read-Host { $global:typed.Dequeue() }
-                Show-Menu $RepoRoot 6>$null
-            }
+            Mock Set-Shortcut { }
             $Run = @{ LogRoot = Join-Path $TestTemp 'menu-logs' }
             New-Item -ItemType File -Force -Path (Join-Path $Run.LogRoot 'Report\2026-12\r.html') | Out-Null
+            function Get-TestMenuItem([string]$Key) { Get-MenuItems $false | Where-Object Key -eq $Key }
         }
-        AfterAll { Remove-Variable typed -Scope Global -ErrorAction SilentlyContinue }
-
-        It 'opening the report (5) or the history (6) runs nothing' {
-            Invoke-MenuWith '5', '6', 'Enter', 'q'
-            Should -Invoke Start-Process -Times 1 -Exactly
-            Should -Invoke Invoke-UpdateScript -Times 0 -Exactly
+        It 'runs update.ps1 with the entry''s options, in a window of its own' {
+            Invoke-MenuItem (Get-TestMenuItem 'check') $RepoRoot '' | Should -BeNullOrEmpty
+            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'powershell.exe' -and ($ArgumentList -join ' ') -like "*update.ps1' -Check" }
         }
-        It '"Update only" with nothing typed runs nothing; with words it runs those steps' {
-            Invoke-MenuWith '3', '', '3', 'winget,pip', 'Q'
-            Should -Invoke Invoke-UpdateScript -Times 1 -Exactly
-            Should -Invoke Invoke-UpdateScript -Times 1 -Exactly -ParameterFilter { "$Arguments" -eq '-Only winget,pip' }
+        It 'passes the options the way update.ps1 reads them' {
+            # Run the command the menu builds, with update.ps1 replaced by a script that echoes what it gets.
+            $echo = Join-Path $TestTemp 'echo args.ps1'
+            Set-Content -LiteralPath $echo -Value 'param([string[]]$Only, [switch]$List) "List=$List Only=$($Only -join ''|'')"'
+            Mock Start-Process { $global:menuCommand = $ArgumentList[-1] }
+            Start-UpdateScript $echo @('-List') $false
+            & ([scriptblock]::Create($global:menuCommand)) | Should -Be 'List=True Only='
+            Start-UpdateScript $echo @('-Only', "winget,it's") $false
+            & ([scriptblock]::Create($global:menuCommand)) | Should -Be "List=False Only=winget,it's"
+            Remove-Variable menuCommand -Scope Global
         }
-        It 'an unknown key runs nothing' {
-            Invoke-MenuWith 'x', '', 'Q'
-            Should -Invoke Invoke-UpdateScript -Times 0 -Exactly
+        It 'keeps the window of "Show the steps" open' {
+            [void](Invoke-MenuItem (Get-TestMenuItem 'list') $RepoRoot '')
+            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ' ') -like "*update.ps1' -List; Read-Host*" }
         }
-        It '9 adds the shortcuts and runs nothing' {
-            Invoke-MenuWith '9', '', 'Q'
-            Should -Invoke Set-Shortcuts -Times 1 -Exactly -ParameterFilter { -not $Remove }
-            Should -Invoke Invoke-UpdateScript -Times 0 -Exactly
+        It '"Update only the ticked steps" needs a ticked step, and runs those steps' {
+            Invoke-MenuItem (Get-TestMenuItem 'only') $RepoRoot @() | Should -BeLike 'Tick the steps*'
+            Should -Invoke Start-Process -Times 0 -Exactly
+            [void](Invoke-MenuItem (Get-TestMenuItem 'only') $RepoRoot @('winget apps', 'Node.js'))
+            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ' ') -like "*update.ps1' -Only 'winget apps,Node.js'" }
         }
-        It '1 updates everything, 2 checks, 8 turns the schedule on' {
-            Invoke-MenuWith '1', '2', '8', 'Q'
-            Should -Invoke Invoke-UpdateScript -Times 3 -Exactly
-            Should -Invoke Invoke-UpdateScript -Times 1 -Exactly -ParameterFilter { -not $Arguments.Count }
-            Should -Invoke Invoke-UpdateScript -Times 1 -Exactly -ParameterFilter { "$Arguments" -eq '-Check' }
-            Should -Invoke Invoke-UpdateScript -Times 1 -Exactly -ParameterFilter { "$Arguments" -eq '-Schedule' }
+        It 'opens the last report, or says there is none' {
+            [void](Invoke-MenuItem (Get-TestMenuItem 'report') $RepoRoot '')
+            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -like '*r.html' }
+            $Run = @{ LogRoot = Join-Path $TestTemp 'no-logs' }
+            Invoke-MenuItem (Get-TestMenuItem 'report') $RepoRoot '' | Should -Be 'No reports yet.'
+            Invoke-MenuItem (Get-TestMenuItem 'history') $RepoRoot '' | Should -Be 'No runs recorded yet.'
+        }
+        It 'adds the desktop shortcut and the tray icon' {
+            [void](Invoke-MenuItem (Get-TestMenuItem 'desktop') $RepoRoot '')
+            [void](Invoke-MenuItem (Get-TestMenuItem 'tray') $RepoRoot '')
+            Should -Invoke Set-Shortcut -Times 1 -Exactly -ParameterFilter { $Which -eq 'Desktop' -and -not $Remove }
+            Should -Invoke Set-Shortcut -Times 1 -Exactly -ParameterFilter { $Which -eq 'Tray' -and -not $Remove }
+            Should -Invoke Start-Process -Times 0 -Exactly
         }
     }
     It 'finds the newest report' {
-        $logs = Join-Path $TestTemp 'menu-logs'
+        $logs = Join-Path $TestTemp 'menu-logs2'
         $old = New-Item -ItemType File -Force -Path (Join-Path $logs 'Report\2026-11\old.html')
         $old.LastWriteTime = (Get-Date).AddDays(-5)
         New-Item -ItemType File -Force -Path (Join-Path $logs 'Report\2026-12\new.html') | Out-Null

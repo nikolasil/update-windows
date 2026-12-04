@@ -130,6 +130,11 @@ $ReportStyle = @'
   .box { border-left: 4px solid #9a6700; background: #fff8c5; padding: .5rem 1rem; margin: 1rem 0; }
   .box.red { border-color: #d1242f; background: #ffebe9; }
   a { color: #0969da; }
+  h3 { font-size: 1rem; margin-top: 1.5rem; }
+  nav.top { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; padding: .6rem 0; background: #fff; border-bottom: 1px solid #d1d9e0; }
+  nav.top a { text-decoration: none; } nav.top a:hover { text-decoration: underline; } nav.top a.home { font-weight: 600; color: inherit; }
+  h2[id], h3[id], tr.month { scroll-margin-top: 3.5rem; }
+  .jump a { margin-right: 1rem; } tr.month th { background: #eaeef2; }
   svg .grid { stroke: #d1d9e0; } svg .axis { fill: #59636e; font-size: 11px; }
   svg .series { fill: none; stroke: #0969da; stroke-width: 2; } svg .dot { fill: #0969da; }
   svg .limit { stroke: #d1242f; stroke-dasharray: 5 4; }
@@ -146,6 +151,7 @@ $ReportStyle = @'
     .sub { color: #9198a1; } .ok { color: #3fb950; } .warn { color: #d29922; } .fail { color: #f85149; }
     .cell-ok { background: #12261e; } .cell-warn { background: #272115; } .cell-fail { background: #2d1214; }
     .box { background: #272115; } .box.red { background: #2d1214; } a { color: #4493f8; }
+    nav.top { background: #0d1117; border-color: #30363d; } tr.month th { background: #21262d; }
   }
 </style>
 '@
@@ -206,7 +212,22 @@ function Write-RunReport([hashtable]$Info) {
     $path
 }
 
-# Rewrites History.html from history.csv: one row per run (newest first), one column per step.
+# The report of each run, by its Run text ('yyyy-MM-dd HH:mm'): a link relative to History.html.
+function Get-ReportLinks {
+    $links = @{}
+    $dir = Join-Path $Run.LogRoot 'Report'
+    if (-not (Test-Path -LiteralPath $dir)) { return $links }
+    foreach ($f in Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.html' -File) {
+        if ($f.BaseName -match '^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})') {
+            $links["$($Matches[1]) $($Matches[2]):$($Matches[3])"] = "Report/$($f.Directory.Name)/$($f.Name)"
+        }
+    }
+    $links
+}
+
+# Rewrites History.html from history.csv: a bar of links at the top that stays in view, the last run,
+# then charts in sections (disk space, runs, health) and one row per run (newest first, by month),
+# each linking to its report.
 function Write-HistoryPage {
     $rows = @(Get-RunHistory)
     $path = Join-Path $Run.LogRoot 'History.html'
@@ -217,40 +238,71 @@ function Write-HistoryPage {
     $rows | Where-Object { $_.Status -like 'OK*' } | Group-Object Step | ForEach-Object {
         $usual[$_.Name] = Get-Median @($_.Group | ForEach-Object { [double]$_.Minutes })
     }
+    $reports = Get-ReportLinks
+    $nav = [ordered]@{}   # id -> link text, in page order
+    $b = @()
 
-    $h = @("<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>Update history</title>$ReportStyle</head><body>")
-    $h += '<h1>Update history</h1>'
-    $h += "<p class=`"sub`">$($runs.Count) runs.</p>"
+    # The last run: how it went, what didn't go well, and its report.
+    if ($runs.Count) {
+        $last = $runs[0]
+        $nav['last'] = 'Last run'
+        $total = [math]::Round((($last.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1)
+        $bad = @($last.Group | Where-Object { (Get-StatusClass $_.Status) -ne 'ok' } | Sort-Object { (Get-StatusClass $_.Status) -ne 'fail' }, Step)
+        $failed = @($bad | Where-Object { (Get-StatusClass $_.Status) -eq 'fail' }).Count
+        $result = if ($failed) { "<span class=`"fail`">$failed failed</span>" }
+                  elseif ($bad.Count) { "<span class=`"warn`">$($bad.Count) with warnings</span>" }
+                  else { '<span class="ok">all OK</span>' }
+        $b += "<h2 id=`"last`">Last run: $(ConvertTo-HtmlText $last.Name)</h2>"
+        $link = if ($reports[$last.Name]) { " <a href=`"$($reports[$last.Name])`">Open its report</a>" }
+        $b += "<p>$($last.Group.Count) steps, $total min, $result.$link</p>"
+        if ($bad.Count) {
+            $b += '<ul>'
+            foreach ($x in $bad) {
+                $b += "<li><span class=`"$(Get-StatusClass $x.Status)`">$(ConvertTo-HtmlText $x.Step)</span>: " +
+                      "$(ConvertTo-HtmlText $x.Status)$(if ($x.Note) { " - $(ConvertTo-HtmlText $x.Note)" })</li>"
+            }
+            $b += '</ul>'
+        }
+    }
 
-    # Trends: free space on each drive (disk-space.csv) and how long runs take (history.csv). Hover a
-    # dot for its value. The Windows drive first, then the others by letter.
+    # Free space on each drive (disk-space.csv), the Windows drive first, then the others by letter.
+    # Hover a dot for its value.
+    $nav['space'] = 'Disk space'
+    $b += '<h2 id="space">Disk space</h2>'
     $min = $Run.Settings.MinFreeSpaceGB
     $space = @(Get-DiskSpaceRows | Where-Object { "$($_.FreeGB)" -match '^\d+(\.\d+)?$' })
     $byDrive = @($space | Group-Object Drive | Sort-Object { $_.Name -ne $env:SystemDrive }, Name)
+    if ($byDrive.Count -gt 1) {
+        $b += '<p class="jump">' + (($byDrive | ForEach-Object { "<a href=`"#drive-$($_.Name.TrimEnd(':'))`">$($_.Name)</a>" }) -join ' ') + '</p>'
+    }
     if (-not $byDrive.Count) {
-        $h += "<h2>Free space (GB)</h2>"
-        $h += ConvertTo-SvgChart @() 'GB'
+        $b += '<h3>Free space (GB)</h3>'
+        $b += ConvertTo-SvgChart @() 'GB'
     }
     foreach ($g in $byDrive) {
         $latest = @($g.Group | Sort-Object Run)[-1]
-        $h += "<h2>Free space on $(ConvertTo-HtmlText (Get-DriveTitle $latest)) (GB of $($latest.SizeGB))</h2>"
+        $b += "<h3 id=`"drive-$($g.Name.TrimEnd(':'))`">Free space on $(ConvertTo-HtmlText (Get-DriveTitle $latest)) (GB of $($latest.SizeGB))</h3>"
         $label = if ($g.Name -eq $env:SystemDrive) { "runs are cancelled below $min GB" } else { "warns when heading below $min GB" }
-        $h += ConvertTo-SvgChart @($g.Group | ForEach-Object { [pscustomobject]@{ Date = [datetime]$_.Run; Value = [double]$_.FreeGB } }) 'GB' $min $label
+        $b += ConvertTo-SvgChart @($g.Group | ForEach-Object { [pscustomobject]@{ Date = [datetime]$_.Run; Value = [double]$_.FreeGB } }) 'GB' $min $label
     }
+
+    # How long runs take (history.csv) and how many apps they update (trends.csv).
+    $nav['runs'] = 'Runs'
+    $b += '<h2 id="runs">Runs</h2>'
     $length = @($runs | ForEach-Object {
         [pscustomobject]@{ Date = [datetime]$_.Name; Value = [math]::Round((($_.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1) } })
-    $h += '<h2>Run length (minutes)</h2>'
-    $h += ConvertTo-SvgChart $length 'min'
+    $b += '<h3>Run length (minutes)</h3>'
+    $b += ConvertTo-SvgChart $length 'min'
 
     # Measurements from trends.csv; a chart shows up once its measure has been recorded.
     $trendRows = @(Get-TrendRows)
     $charts = @(
-        @{ Title = 'Apps updated per week'; Measures = @('Apps updated'); By = 'Measure'; Weekly = $true; Unit = 'apps' }
-        @{ Title = 'Crashes per week'; Measures = @('Blue screens', 'Unexpected shutdowns', 'App crashes', 'App hangs'); By = 'Measure'; Weekly = $true; Unit = '' }
-        @{ Title = 'Startup time (seconds)'; Measures = @('Startup seconds'); By = 'Measure'; Unit = 's' }
-        @{ Title = 'Drive wear (%)'; Measures = @('Drive wear %'); By = 'Item'; Unit = '%' }
-        @{ Title = 'Drive temperature (C)'; Measures = @('Drive temperature C'); By = 'Item'; Unit = 'C' }
-        @{ Title = 'Battery capacity (% of new)'; Measures = @('Battery capacity %'); By = 'Measure'; Unit = '%' }
+        @{ Section = 'runs'; Title = 'Apps updated per week'; Measures = @('Apps updated'); By = 'Measure'; Weekly = $true; Unit = 'apps' }
+        @{ Section = 'health'; Title = 'Crashes per week'; Measures = @('Blue screens', 'Unexpected shutdowns', 'App crashes', 'App hangs'); By = 'Measure'; Weekly = $true; Unit = '' }
+        @{ Section = 'health'; Title = 'Startup time (seconds)'; Measures = @('Startup seconds'); By = 'Measure'; Unit = 's' }
+        @{ Section = 'health'; Title = 'Drive wear (%)'; Measures = @('Drive wear %'); By = 'Item'; Unit = '%' }
+        @{ Section = 'health'; Title = 'Drive temperature (C)'; Measures = @('Drive temperature C'); By = 'Item'; Unit = 'C' }
+        @{ Section = 'health'; Title = 'Battery capacity (% of new)'; Measures = @('Battery capacity %'); By = 'Measure'; Unit = '%' }
     )
     foreach ($c in $charts) {
         $pts = @(Get-TrendPoints $trendRows $c.Measures $c.By)
@@ -258,33 +310,59 @@ function Write-HistoryPage {
         if ($c.Weekly) { $pts = @(ConvertTo-WeeklyPoints $pts) }
         # One measure on its own needs no legend.
         if ($c.By -eq 'Measure' -and $c.Measures.Count -eq 1) { $pts = @($pts | ForEach-Object { $_.Series = ''; $_ }) }
-        $h += "<h2>$($c.Title)</h2>"
-        $h += ConvertTo-SvgChart $pts $c.Unit
+        if ($c.Section -eq 'health' -and -not $nav.Contains('health')) {
+            $nav['health'] = 'Health'
+            $b += '<h2 id="health">Health</h2>'
+        }
+        $b += "<h3>$($c.Title)</h3>"
+        $b += ConvertTo-SvgChart $pts $c.Unit
     }
 
-    $h += '<h2>Every run</h2>'
-    $h += "<p class=`"sub`">Each cell is the step's minutes, coloured by its result; hover for its note. " +
-          'Bold: more than twice as long as the step usually takes.</p>'
-    $h += '<div style="overflow-x:auto"><table><thead><tr><th>Run</th><th>Total min</th>'
-    foreach ($s in $steps) { $h += "<th>$(ConvertTo-HtmlText $s)</th>" }
-    $h += '</tr></thead><tbody><tr><td><em>usually</em></td><td></td>'
-    foreach ($s in $steps) { $h += "<td class=`"num`"><em>$(if ($null -ne $usual[$s]) { [math]::Round($usual[$s], 1) })</em></td>" }
-    $h += '</tr>'
+    # Every run, newest first, in months; the month links jump to each.
+    $nav['every'] = 'Every run'
+    $months = @($runs | ForEach-Object { $_.Name.Substring(0, 7) } | Select-Object -Unique)
+    $monthName = { param($m) ([datetime]"$m-01").ToString('MMMM yyyy', [Globalization.CultureInfo]::InvariantCulture) }
+    $b += '<h2 id="every">Every run</h2>'
+    $b += "<p class=`"sub`">Each cell is the step's minutes, coloured by its result; hover for its note. " +
+          'Bold: more than twice as long as the step usually takes. Click a run to open its report.</p>'
+    if ($months.Count -gt 1) {
+        $b += '<p class="jump">' + (($months | ForEach-Object { "<a href=`"#m-$_`">$(& $monthName $_)</a>" }) -join ' ') + '</p>'
+    }
+    $b += '<div style="overflow-x:auto"><table><thead><tr><th>Run</th><th>Total min</th>'
+    foreach ($s in $steps) { $b += "<th>$(ConvertTo-HtmlText $s)</th>" }
+    $b += '</tr></thead><tbody><tr><td><em>usually</em></td><td></td>'
+    foreach ($s in $steps) { $b += "<td class=`"num`"><em>$(if ($null -ne $usual[$s]) { [math]::Round($usual[$s], 1) })</em></td>" }
+    $b += '</tr>'
+    $month = $null
     foreach ($r in $runs) {
+        if ($r.Name.Substring(0, 7) -ne $month) {
+            $month = $r.Name.Substring(0, 7)
+            $b += "<tr class=`"month`" id=`"m-$month`"><th colspan=`"$($steps.Count + 2)`">$(& $monthName $month)</th></tr>"
+        }
         $byStep = @{}; foreach ($x in $r.Group) { $byStep[$x.Step] = $x }
         $total = [math]::Round((($r.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1)
-        $h += "<tr><td style=`"white-space:nowrap`">$(ConvertTo-HtmlText $r.Name)</td><td class=`"num`">$total</td>"
+        $name = ConvertTo-HtmlText $r.Name
+        if ($reports[$r.Name]) { $name = "<a href=`"$($reports[$r.Name])`">$name</a>" }
+        $b += "<tr><td style=`"white-space:nowrap`">$name</td><td class=`"num`">$total</td>"
         foreach ($s in $steps) {
             $x = $byStep[$s]
-            if (-not $x) { $h += '<td></td>'; continue }
+            if (-not $x) { $b += '<td></td>'; continue }
             $m = [double]$x.Minutes
             $slow = $null -ne $usual[$s] -and $m -gt 2 * $usual[$s] -and $m - $usual[$s] -ge 2
             $text = if ($slow) { "<strong>$m</strong>" } else { "$m" }
-            $h += "<td class=`"num cell-$(Get-StatusClass $x.Status)`" title=`"$(ConvertTo-HtmlText "$($x.Status) - $($x.Note)")`">$text</td>"
+            $b += "<td class=`"num cell-$(Get-StatusClass $x.Status)`" title=`"$(ConvertTo-HtmlText "$($x.Status) - $($x.Note)")`">$text</td>"
         }
-        $h += '</tr>'
+        $b += '</tr>'
     }
-    $h += '</tbody></table></div></body></html>'
+    $b += '</tbody></table></div>'
+
+    $h = @("<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>Update history</title>$ReportStyle</head><body>")
+    $h += '<nav class="top"><a class="home" href="#">Update history</a>' +
+          (($nav.Keys | ForEach-Object { "<a href=`"#$_`">$($nav[$_])</a>" }) -join '') + '</nav>'
+    $h += '<h1>Update history</h1>'
+    $h += "<p class=`"sub`">$($runs.Count) runs.</p>"
+    $h += $b
+    $h += '</body></html>'
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
     Set-Content -LiteralPath $path -Value $h -Encoding UTF8
     $path

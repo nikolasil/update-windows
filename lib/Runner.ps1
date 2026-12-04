@@ -32,6 +32,9 @@ function Get-StepDefinitions([string]$Directory) {
     }
 }
 
+# The steps' names in the order they run: what the menu and the settings window offer to pick from.
+function Get-StepNames([string]$Root) { [string[]]@(Get-StepDefinitions (Join-Path $Root 'steps') | ForEach-Object { $_.Name }) }
+
 # True when the name matches -Only (if given) and matches neither -Skip nor DisabledSteps.
 function Test-StepSelected([string]$Name) {
     $matchesAny = { param($patterns) foreach ($p in $patterns) { if ($p -and $Name -like "*$p*") { return $true } }; $false }

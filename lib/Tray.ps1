@@ -1,16 +1,16 @@
 # The tray icon (tray.cmd, update.ps1 -Tray): a dot by the clock showing how the last run went -
 # green all OK, yellow warnings, red a step failed, blue a run is going on, grey no runs yet - with
 # a right-click menu to start a run, open the report, the history, the menu or the settings.
-# Shortcuts (menu.cmd, option 9): "Update Windows" on the desktop, and the tray icon at sign-in.
+# Shortcuts (menu.cmd, options 9 and 0): "Update Windows" on the desktop, and the tray icon at sign-in.
 
 $TrayShortcutName = 'Update Windows tray.lnk'
 $DesktopShortcutName = 'Update Windows.lnk'
 
 # True while an update run is going on (it holds the lock from Enter-SingleRun in lib\Session.ps1).
-function Test-RunInProgress {
+function Test-RunInProgress([string]$LockName = 'Global\UpdateWindowsScript') {
     $m = $null
     try {
-        if ([Threading.Mutex]::TryOpenExisting('Global\UpdateWindowsScript', [ref]$m)) { $m.Dispose(); return $true }
+        if ([Threading.Mutex]::TryOpenExisting($LockName, [ref]$m)) { $m.Dispose(); return $true }
         $false
     } catch [UnauthorizedAccessException] {
         $true   # it exists, made by the run as administrator
@@ -115,33 +115,32 @@ function Get-ShortcutPaths {
     }
 }
 
-function Test-ShortcutsOn { Test-Path -LiteralPath (Get-ShortcutPaths).Desktop }
+# Whether a shortcut is there: 'Desktop' (the menu, on the desktop) or 'Tray' (the tray icon at sign-in).
+function Test-Shortcut([ValidateSet('Desktop', 'Tray')][string]$Which) { Test-Path -LiteralPath (Get-ShortcutPaths)[$Which] }
 
-# Adds (or with -Remove, removes) the desktop shortcut to the menu and the tray icon at sign-in,
-# and starts (or leaves running) the tray icon.
-function Set-Shortcuts([string]$Root, [switch]$Remove) {
-    $paths = Get-ShortcutPaths
+# Adds (or with -Remove, removes) one shortcut: 'Desktop' opens the menu; 'Tray' starts the tray icon
+# when you sign in, and adding it starts the tray icon now too.
+function Set-Shortcut([ValidateSet('Desktop', 'Tray')][string]$Which, [string]$Root, [switch]$Remove) {
+    $path = (Get-ShortcutPaths)[$Which]
+    $what = if ($Which -eq 'Desktop') { "the 'Update Windows' shortcut on the desktop" } else { 'the tray icon at sign-in' }
     if ($Remove) {
-        foreach ($p in $paths.Values) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
-        Write-Host 'Removed the desktop shortcut and the tray icon at sign-in (close the running one from its menu).'
+        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        Write-Host "Removed $what.$(if ($Which -eq 'Tray') { ' To close the one running now, right-click it > Close the tray icon.' })" -ForegroundColor Green
         return
     }
-    $shell = New-Object -ComObject WScript.Shell
-    $icon = "$env:SystemRoot\System32\imageres.dll,229"
-    $lnk = $shell.CreateShortcut($paths.Desktop)
-    $lnk.TargetPath = Join-Path $Root 'menu.cmd'
+    $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
     $lnk.WorkingDirectory = $Root
-    $lnk.IconLocation = $icon
-    $lnk.Description = 'Update Windows: update everything, check, reports, settings'
+    $lnk.IconLocation = "$env:SystemRoot\System32\imageres.dll,229"
+    if ($Which -eq 'Desktop') {
+        $lnk.TargetPath = Join-Path $Root 'menu.cmd'
+        $lnk.Description = 'Update Windows: update everything, check, reports, settings'
+    } else {
+        $lnk.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $lnk.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $Root 'update.ps1')`" -Tray"
+        $lnk.WindowStyle = 7   # minimized
+        $lnk.Description = 'Update Windows tray icon'
+    }
     $lnk.Save()
-    $lnk = $shell.CreateShortcut($paths.Tray)
-    $lnk.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $lnk.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $Root 'update.ps1')`" -Tray"
-    $lnk.WorkingDirectory = $Root
-    $lnk.IconLocation = $icon
-    $lnk.WindowStyle = 7   # minimized
-    $lnk.Description = 'Update Windows tray icon'
-    $lnk.Save()
-    Start-Process $paths.Tray
-    Write-Host "Added 'Update Windows' to the desktop, and the tray icon (it starts when you sign in; it's running now)." -ForegroundColor Green
+    if ($Which -eq 'Tray') { Start-Process $path }   # only one tray icon runs, so this is safe if it's already there
+    Write-Host "Added $what.$(if ($Which -eq 'Tray') { " It's running now." })" -ForegroundColor Green
 }

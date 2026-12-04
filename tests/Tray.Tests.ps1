@@ -29,7 +29,14 @@ Describe 'Tray status' {
     It 'draws an icon for each status' {
         foreach ($c in 'green', 'yellow', 'red', 'blue', 'gray') { New-StatusIcon $c | Should -BeOfType [Drawing.Icon] }
     }
-    It 'sees no run going on' { Test-RunInProgress | Should -BeFalse }
+    It 'sees a run going on while it holds the lock' {
+        # A lock of its own: a real run may be going on while the tests run.
+        $name = "Local\UpdateWindowsTest-$(Get-Random)"
+        Test-RunInProgress $name | Should -BeFalse
+        $lock = New-Object Threading.Mutex($true, $name)
+        try { Test-RunInProgress $name | Should -BeTrue } finally { $lock.ReleaseMutex(); $lock.Dispose() }
+        Test-RunInProgress $name | Should -BeFalse
+    }
 }
 
 Describe 'Shortcuts' {
@@ -37,5 +44,24 @@ Describe 'Shortcuts' {
         $p = Get-ShortcutPaths
         $p.Desktop | Should -BeLike "$([Environment]::GetFolderPath('Desktop'))\Update Windows.lnk"
         $p.Tray | Should -BeLike "$([Environment]::GetFolderPath('Startup'))\Update Windows tray.lnk"
+    }
+    It 'are added and removed one at a time' {
+        $dir = Join-Path $TestTemp "lnk-$(Get-Random)"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Mock Get-ShortcutPaths { @{ Desktop = Join-Path $dir 'd.lnk'; Tray = Join-Path $dir 't.lnk' } }
+        Mock Start-Process { }
+        Mock Write-Host { }
+        Set-Shortcut 'Desktop' $RepoRoot
+        Test-Shortcut 'Desktop' | Should -BeTrue
+        Test-Shortcut 'Tray' | Should -BeFalse
+        Should -Invoke Start-Process -Times 0 -Exactly
+        Set-Shortcut 'Tray' $RepoRoot
+        Test-Shortcut 'Tray' | Should -BeTrue
+        Should -Invoke Start-Process -Times 1 -Exactly   # the tray icon starts right away
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Get-ShortcutPaths).Desktop)
+        $lnk.TargetPath | Should -Be (Join-Path $RepoRoot 'menu.cmd')
+        Set-Shortcut 'Desktop' $RepoRoot -Remove
+        Test-Shortcut 'Desktop' | Should -BeFalse
+        Test-Shortcut 'Tray' | Should -BeTrue
     }
 }

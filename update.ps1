@@ -225,8 +225,9 @@ try {
     # apps this run updated.
     try {
         if ($null -ne $info.Changes) { $Run.Trends.Add([pscustomobject]@{ Measure = 'Apps updated'; Item = ''; Value = @($info.Changes).Count }) }
-        $info.Warnings += @(Get-TrendWarnings @(Get-TrendRows) $Run.Trends)
-        Add-TrendRows $Run.Trends
+        $measured = $Run.Trends.ToArray()
+        $info.Warnings += @(Get-TrendWarnings @(Get-TrendRows) $measured)
+        Add-TrendRows $measured
     } catch { Write-Host "Couldn't record the trends: $_" -ForegroundColor Yellow }
     # The report is a bonus: a problem writing it mustn't hide the summary.
     try {

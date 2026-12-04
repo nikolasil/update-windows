@@ -17,9 +17,13 @@ Double-click `update.cmd`. It asks for admin rights once, checks the PC is ready
 shows a summary and a Windows notification (click it to open the run's report), and saves logs in
 `update-logs\`.
 
-Or double-click **`menu.cmd`** for a menu of everything: update, check what would update, update
-only some steps, show the steps, open the last report or the history, settings, and turning the
-scheduled runs on or off. It shows whether runs are scheduled and how the last run went.
+Or double-click **`menu.cmd`** for a window with everything, on three tabs like the settings
+window: **Update** (everything, check what would update, only the steps you tick), **Reports** (the last
+report, the history, the steps) and **Setup** (settings, the scheduled runs, the desktop shortcut,
+the tray icon). Its top line says how the last run went (green, yellow or red) and whether runs
+are scheduled, and stays current. Runs open in a window of their own; the menu stays open. In the
+settings window too, steps are picked from a list: tick the ones to never run (Disabled steps), and
+choose a step from a drop-down to give it its own time limit (Step timeouts).
 
 | Double-click | What it does |
 |---|---|
@@ -30,8 +34,10 @@ scheduled runs on or off. It shows whether runs are scheduled and how the last r
 | `tray.cmd` | A dot by the clock: green, yellow or red for the last run, blue while one runs. |
 
 The tray icon's right-click menu opens the last report (or double-click it), the history, starts
-a run or a check, and opens the menu or the settings. Menu option 9 adds an **Update Windows**
-shortcut to the desktop and starts the tray icon when you sign in (option 9 again removes both).
+a run or a check, and opens the menu or the settings. In the menu's Setup tab, "Add a desktop
+shortcut" puts **Update Windows** on the desktop (it opens the menu), and "Show the tray icon"
+starts the tray icon now and whenever you sign in. Each button says "Remove" or "Stop" once it's
+on, to undo it.
 
 ```powershell
 .\update.cmd -List                    # show the steps and whether each would run
@@ -108,10 +114,12 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 - `update-logs\Report\<month>\<date>_<time>.html`: this run's results, how long each step took
   against how long it usually takes, warnings, **what changed** (every app and package that was
   updated, added or removed, with old and new versions), suggestions, and links to each step's log.
-- `update-logs\History.html` (`update.cmd -History`): charts of the free space on each drive, how
-  long runs take, apps updated and crashes per week, startup time, and each drive's wear and
-  temperature; then every run in one table, to spot failures that keep coming back and steps that
-  are getting slower. Hover a dot for its value.
+- `update-logs\History.html` (`update.cmd -History`): a bar of links at the top that stays in view
+  (Last run, Disk space, Runs, Health, Every run). It starts with the last run, what didn't go well
+  in it and a link to its report; then charts of the free space on each drive, how long runs take,
+  apps updated and crashes per week, startup time, and each drive's wear and temperature; then every
+  run in one table, by month, to spot failures that keep coming back and steps that are getting
+  slower. Click a run to open its report; hover a dot for its value.
 - `update-logs\disk-space.csv`: the free space on each local fixed drive at each run. The run
   warns when a drive's free space dropped by `DiskDropWarnGB` (5) or more since the last run
   (naming the folders that grew most), or when, at the rate of the last 30 days, it will be below

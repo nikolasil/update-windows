@@ -1,4 +1,4 @@
 @echo off
-rem Double-click this for a menu of everything: update, check, show the steps, reports, settings,
-rem and turning the scheduled runs on or off. Asks for admin rights once.
+rem Double-click this for a window with everything: update, check, reports, the steps, settings,
+rem the scheduled runs, the desktop shortcut and the tray icon. Asks for admin rights once.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0update.ps1" -Menu
