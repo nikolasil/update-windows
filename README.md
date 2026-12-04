@@ -111,15 +111,29 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 
 ### Reports and alerts
 
-- `update-logs\Report\<month>\<date>_<time>.html`: this run's results, how long each step took
-  against how long it usually takes, warnings, **what changed** (every app and package that was
-  updated, added or removed, with old and new versions), suggestions, and links to each step's log.
+- `update-logs\Report\<month>\<date>_<time>.html`: this run's report, with a bar of links at the
+  top that stays in view:
+  - warnings, and which steps got worse or better **since the last run**;
+  - each step's result, how long it took against how long it usually takes, its note and its log;
+  - **what changed**: every app and package that was updated, added or removed, with old and new
+    versions;
+  - **each step's output**: its last lines, with the warnings and errors picked out; steps that
+    warned or failed are open (click a step's name to jump there);
+  - this run's **measurements** (drive wear and temperature, battery, startup time, crashes) against
+    the last ones;
+  - **free space** on each drive and its change since the last run, and the folders that grew;
+  - the steps that **didn't run** and why, suggestions, and the **run details**: when it started and
+    finished, whether the schedule or you started it, the Windows version and build, and when the
+    PC last started. Links go to the previous run's report and to all runs.
 - `update-logs\History.html` (`update.cmd -History`): a bar of links at the top that stays in view
-  (Last run, Disk space, Runs, Health, Every run). It starts with the last run, what didn't go well
-  in it and a link to its report; then charts of the free space on each drive, how long runs take,
-  apps updated and crashes per week, startup time, and each drive's wear and temperature; then every
-  run in one table, by month, to spot failures that keep coming back and steps that are getting
-  slower. Click a run to open its report; hover a dot for its value.
+  (Last run, Disk space, Runs, Health, Steps, Every run). It starts with the last run, what didn't
+  go well in it and a link to its report, and lists steps that **keep coming back** (warned or
+  failed in 3 of their last 5 runs); then charts of the free space on each drive, how long runs
+  take, apps updated and crashes per week, startup time, and each drive's wear and temperature;
+  then **each step's record** (how often it worked, its last 10 results as coloured squares, its
+  usual minutes and its last problem); then every run in one table, by month, with how many apps it
+  updated, to spot steps that are getting slower. Click a run to open its report; hover a dot or
+  square for its value.
 - `update-logs\disk-space.csv`: the free space on each local fixed drive at each run. The run
   warns when a drive's free space dropped by `DiskDropWarnGB` (5) or more since the last run
   (naming the folders that grew most), or when, at the rate of the last 30 days, it will be below

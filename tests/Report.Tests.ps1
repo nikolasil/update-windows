@@ -13,6 +13,9 @@ Describe 'Run history and reports' {
             Export-Csv -LiteralPath (Get-HistoryPath) -NoTypeInformation -Encoding UTF8
         $Run.Results['Ok'] = 'OK'; $Run.Minutes['Ok'] = 5; $Run.Notes['Ok'] = 'did a thing'
         $Run.Results['Exit'] = 'FAILED (exit code 3)'; $Run.Minutes['Exit'] = 1.5
+        $Run.Output['Ok'] = @('hello', 'all good')
+        $Run.Output['Exit'] = @('working', 'ERROR: disk <full>', 'bye')
+        $Run.Skipped['Docker cleanup'] = 'docker is not installed'
         $Run.Settings.LogRetentionMonths = 1200
         Add-RunHistory
         $rows = @(Get-RunHistory)
@@ -20,7 +23,12 @@ Describe 'Run history and reports' {
         $slow = @(Get-SlowSteps $usual)
         $changes = @([pscustomobject]@{ List = 'Programs'; Name = 'Firefox <x>'; Before = '133.0'; After = '134.0' })
         $report = Write-RunReport @{ Warnings = @('Running on battery & stuff'); Suggestions = @(@{ Name = 'Fake <tool>'; Note = 'n' })
-                                     Restart = $true; Slow = $slow; Usual = $usual; Changes = $changes }
+                                     Restart = $true; Slow = $slow; Usual = $usual; Changes = $changes
+                                     Drives = @(@{ Drive = 'C:'; Label = ''; FreeGB = 40; SizeGB = 500 })
+                                     DrivesBefore = @([pscustomobject]@{ Run = '2026-01-01 10:00'; Drive = 'C:'; FreeGB = '45.5'; SizeGB = '500' })
+                                     Grown = @([pscustomobject]@{ Path = 'C:\Users\me\Downloads'; Bytes = 3GB })
+                                     Measured = @([pscustomobject]@{ Measure = 'Startup seconds'; Item = ''; Value = '31' })
+                                     TrendsBefore = @([pscustomobject]@{ Run = '2026-01-01 10:00'; Measure = 'Startup seconds'; Item = ''; Value = '25.5' }) }
         $html = Get-Content -LiteralPath $report -Raw
     }
 
@@ -41,6 +49,55 @@ Describe 'Run history and reports' {
         $html | Should -Match 'Firefox &lt;x&gt;</td><td>133\.0</td><td>134\.0'
         $html | Should -Match 'Fake &lt;tool&gt;'
     }
+    It 'the report has a bar of links to its sections' {
+        $html | Should -Match '(?s)<nav class="top">.*href="#steps">Steps</a>.*href="#changes">.*href="#output">.*href="#measurements">.*href="#disk">.*href="#skipped">.*href="#suggestions">.*href="#details">.*History\.html">All runs</a></nav>'
+    }
+    It 'the report says what got worse since the last run' {
+        $html | Should -Match 'class="box red"><strong>Since the last run</strong> \(2026-01-03 10:00\): worse: Exit <span class="fail">'
+    }
+    It "the report shows each step's output, open when it failed, with the lines to look at" {
+        $html | Should -Match '<td><a href="#out-1">Exit</a></td>'
+        $html | Should -Match '(?s)<details id="out-0"><summary>.*all good</pre></details>'
+        $html | Should -Match '(?s)<details id="out-1" open>.*1 to look at.*<pre class="look">ERROR: disk &lt;full&gt;</pre>'
+    }
+    It 'the report shows the measurements, the disk space and the steps that did not run' {
+        $html | Should -Match '<td>Startup seconds</td><td></td><td class="num">31</td><td class="num">25.5</td><td class="num">\+5.5</td>'
+        $html | Should -Match '<td>C:</td><td class="num fail">40</td><td class="num">500</td><td class="num">8</td><td class="num" title="since 2026-01-01 10:00">-5.5</td>'
+        $html | Should -Match 'Downloads <strong>\+3 GB</strong>'
+        $html | Should -Match '<td>Docker cleanup</td><td>docker is not installed</td>'
+    }
+    It 'the report shows how the run started and on which Windows' {
+        $html | Should -Match '<th>Started by</th><td>the schedule</td>'
+        $html | Should -Match '<th>Windows</th><td>Windows \d+'
+        $html | Should -Match '<th>Steps</th><td>2 ran, 1 not run</td>'
+    }
+    It 'compares with the run before: <Show>' -ForEach @(
+        @{ Show = 'worse and better'; Before = @('OK', 'FAILED (x)', 'OK (warnings)'); Now = @('FAILED (y)', 'OK', 'OK (warnings)'); Worse = @('a'); Better = @('b') }
+        @{ Show = 'the same'; Before = @('OK', 'OK', 'OK'); Now = @('OK', 'OK', 'OK'); Worse = @(); Better = @() }
+    ) {
+        $h = @(foreach ($i in 0..2) {
+            [pscustomobject]@{ Run = '2026-02-01 10:00'; Step = "$('abc'[$i])"; Status = $Before[$i] }
+            [pscustomobject]@{ Run = '2026-02-02 10:00'; Step = "$('abc'[$i])"; Status = $Now[$i] }
+        })
+        $c = Compare-WithPreviousRun $h '2026-02-02 10:00'
+        $c.Previous | Should -Be '2026-02-01 10:00'
+        @($c.Worse | ForEach-Object Step) | Should -Be $Worse
+        @($c.Better | ForEach-Object Step) | Should -Be $Better
+        (Compare-WithPreviousRun $h '2026-02-01 10:00').Previous | Should -BeNullOrEmpty
+    }
+    It 'finds steps that keep warning or failing' {
+        $h = @(foreach ($d in 1..6) {
+            [pscustomobject]@{ Run = "2026-02-0$d 10:00"; Step = 'flaky'; Status = $(if ($d % 2) { 'FAILED (x)' } else { 'OK' }) }
+            [pscustomobject]@{ Run = "2026-02-0$d 10:00"; Step = 'fine'; Status = $(if ($d -eq 6) { 'OK (warnings)' } else { 'OK' }) }
+        })
+        $stats = @(Get-StepStats $h @('flaky', 'fine'))
+        $stats[0].Failed | Should -Be 3
+        $stats[1].LastProblem.Run | Should -Be '2026-02-06 10:00'
+        $r = @(Get-RecurringProblems $stats 6 3)
+        $r.Count | Should -Be 1
+        $r[0].Step | Should -Be 'flaky'
+        $r[0].Last.Run | Should -Be '2026-02-05 10:00'
+    }
     It 'History.html lists past runs with coloured results' {
         $page = Get-Content -LiteralPath (Write-HistoryPage) -Raw
         $page | Should -Match '2026-01-01 10:00'
@@ -51,7 +108,8 @@ Describe 'Run history and reports' {
         $page | Should -Match '(?s)<nav class="top">.*href="#last">Last run</a>.*href="#space">Disk space</a>.*href="#runs">Runs</a>.*href="#every">Every run</a></nav>'
         $page | Should -Match '(?s)id="last">Last run: .*<span class="fail">1 failed</span>.*<span class="fail">Exit</span>: FAILED \(exit code 3\)'
         $page | Should -Match '(?s)id="space">.*id="runs">.*id="every">'
-        $page | Should -Match 'id="m-2026-01"><th colspan="4">January 2026</th>'
+        $page | Should -Match 'id="m-2026-01"><th colspan="5">January 2026</th>'
+        $page | Should -Match '(?s)id="steps">Steps</h2>.*<td>Exit</td><td class="num">4</td><td class="num">3</td><td class="num">0</td><td class="num fail">1</td>'
     }
     It 'History.html links each run to its report' {
         $dir = Join-Path (Join-Path $Run.LogRoot 'Report') '2026-01'

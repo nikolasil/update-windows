@@ -119,6 +119,7 @@ Describe 'Running steps' {
     It "the hung step's program is killed" { Get-Process ping -ErrorAction SilentlyContinue | Should -BeNullOrEmpty }
     It 'how long each step took is recorded' { $Run.Minutes.Keys | Should -Contain 'Ok' }
     It 'step output is written to its log' { Get-Content (Get-LogFile 'Ok') | Should -Contain 'hello' }
+    It 'step output is kept for the report' { $Run.Output['Ok'] | Should -Be @('hello') }
 }
 
 Describe 'Retrying after a network error' {

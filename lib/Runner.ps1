@@ -139,7 +139,8 @@ function Test-NetworkFailure([string[]]$Lines) {
 }
 
 # Runs one step: shows its output, writes it to the step's log for today, stops it after its
-# time limit, and records the result in $Run.Results (its note in $Run.Notes, its minutes in $Run.Minutes).
+# time limit, and records the result in $Run.Results (its note in $Run.Notes, its minutes in
+# $Run.Minutes, the last 200 lines of its output in $Run.Output for the report).
 function Invoke-Step([hashtable]$Step) {
     $name    = $Step.Name
     $log     = Get-LogFile $name
@@ -223,6 +224,10 @@ function Invoke-Step([hashtable]$Step) {
     $Run.Minutes[$name] = $mins
     if ($note) { $Run.Notes[$name] = $note; Write-Log $log "Note: $note" }
     if ($null -ne $Run.Trends) { foreach ($t in $trends) { $Run.Trends.Add($t) } }
+    if ($null -ne $Run.Output) {
+        # Without spinner and progress-bar lines, as in the log.
+        $Run.Output[$name] = [string[]]@($lines.ToArray() | Where-Object { $_ -notmatch '^\s*[-\\|/]?\s*$' -and $_ -notmatch "[$([char]0x2588)$([char]0x2592)]" } | Select-Object -Last 200)
+    }
     Write-Host "$status$(if ($note) { " - $note" })" -ForegroundColor (Get-StatusColor $status)
     Write-Log $log "----- Result: $status (took $mins min) -----"
     Write-Log $log ""

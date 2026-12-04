@@ -135,6 +135,16 @@ $ReportStyle = @'
   nav.top a { text-decoration: none; } nav.top a:hover { text-decoration: underline; } nav.top a.home { font-weight: 600; color: inherit; }
   h2[id], h3[id], tr.month { scroll-margin-top: 3.5rem; }
   .jump a { margin-right: 1rem; } tr.month th { background: #eaeef2; }
+  .box.green { border-color: #1a7f37; background: #dafbe1; }
+  details { border: 1px solid #d1d9e0; border-radius: 6px; padding: .35rem .8rem; margin: .4rem 0; scroll-margin-top: 3.5rem; }
+  summary { cursor: pointer; font-weight: 600; } summary .sub { font-weight: normal; }
+  pre { white-space: pre-wrap; word-break: break-word; font: 12px/1.4 Consolas, monospace; background: #f6f8fa; padding: .5rem .7rem; max-height: 24rem; overflow: auto; border-radius: 4px; }
+  pre.look { background: #fff8c5; }
+  table.facts { width: auto; } table.facts th { background: none; padding-right: 2rem; white-space: nowrap; }
+  td.num.fail { color: #d1242f; }
+  .dot { display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; margin-right: 2px; vertical-align: middle; }
+  .dot.ok { background: #1a7f37; } .dot.warn { background: #d4a017; } .dot.fail { background: #d1242f; }
+  .box ul { margin: .3rem 0 0; }
   svg .grid { stroke: #d1d9e0; } svg .axis { fill: #59636e; font-size: 11px; }
   svg .series { fill: none; stroke: #0969da; stroke-width: 2; } svg .dot { fill: #0969da; }
   svg .limit { stroke: #d1242f; stroke-dasharray: 5 4; }
@@ -152,62 +162,256 @@ $ReportStyle = @'
     .cell-ok { background: #12261e; } .cell-warn { background: #272115; } .cell-fail { background: #2d1214; }
     .box { background: #272115; } .box.red { background: #2d1214; } a { color: #4493f8; }
     nav.top { background: #0d1117; border-color: #30363d; } tr.month th { background: #21262d; }
+    .box.green { background: #12261e; } details { border-color: #30363d; } pre { background: #161b22; } pre.look { background: #272115; }
+    table.facts th { background: none; }
   }
 </style>
 '@
 
+# Facts about this PC for the report: the Windows version and when the PC last started.
+function Get-RunContext {
+    $os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+    $name = "$($os.ProductName)"
+    # Windows 11 still calls itself Windows 10 there; its builds start at 22000.
+    if ([int]"0$($os.CurrentBuild)" -ge 22000) { $name = $name -replace 'Windows 10', 'Windows 11' }
+    $boot = try { (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).LastBootUpTime } catch { $null }
+    @{ Windows = "$name $($os.DisplayVersion) (build $($os.CurrentBuild).$($os.UBR))".Trim(); LastBoot = $boot }
+}
+
+# How the steps of run $RunId went compared with the run before it (history.csv rows): Worse (OK ->
+# warnings or failed, warnings -> failed) and Better, as rows of this run; Previous is that run's Run.
+function Compare-WithPreviousRun($History, [string]$RunId) {
+    $rows = @($History)
+    $prev = @($rows | Where-Object { $_.Run -lt $RunId } | Sort-Object Run | Select-Object -Last 1 | ForEach-Object Run)
+    if (-not $prev.Count) { return @{ Previous = $null; Worse = @(); Better = @() } }
+    $prev = $prev[0]
+    $rank = @{ ok = 0; warn = 1; fail = 2 }
+    $before = @{}
+    foreach ($r in @($rows | Where-Object { $_.Run -eq $prev })) { $before[$r.Step] = $rank[(Get-StatusClass $r.Status)] }
+    $worse = @(); $better = @()
+    foreach ($r in @($rows | Where-Object { $_.Run -eq $RunId })) {
+        if (-not $before.ContainsKey($r.Step)) { continue }
+        $now = $rank[(Get-StatusClass $r.Status)]
+        if ($now -gt $before[$r.Step]) { $worse += $r } elseif ($now -lt $before[$r.Step]) { $better += $r }
+    }
+    @{ Previous = $prev; Worse = $worse; Better = $better }
+}
+
+# This run's measurements ($Measured: Measure, Item, Value) with the last value recorded before it
+# ($Before: trends.csv rows): Measure, Item, Value, Previous and Change ($null when there's none).
+function Get-MeasurementChanges($Measured, $Before) {
+    foreach ($m in @($Measured)) {
+        $last = @($Before | Where-Object { $_.Measure -eq $m.Measure -and $_.Item -eq $m.Item } | Sort-Object Run | Select-Object -Last 1)
+        $now = [double]$m.Value
+        $prev = $(if ($last.Count) { [double]$last[0].Value } else { $null })
+        [pscustomobject]@{ Measure = $m.Measure; Item = $m.Item; Value = $now; Previous = $prev; Change = $(if ($null -ne $prev) { [math]::Round($now - $prev, 1) }) }
+    }
+}
+
+# Free space on each drive now ($Drives, from Get-DiskSpace) and the change since it was last recorded
+# ($Before: disk-space.csv rows from before this run).
+function Get-DriveChanges($Drives, $Before) {
+    foreach ($d in @($Drives)) {
+        $last = @($Before | Where-Object { $_.Drive -eq $d.Drive } | Sort-Object Run | Select-Object -Last 1)
+        $free = [double]$d.FreeGB; $size = [double]$d.SizeGB
+        [pscustomobject]@{
+            Title   = Get-DriveTitle $d
+            FreeGB  = $free
+            SizeGB  = $size
+            Percent = $(if ($size) { [math]::Round(100 * $free / $size) })
+            Change  = $(if ($last.Count) { [math]::Round($free - [double]$last[0].FreeGB, 1) })
+            Since   = $(if ($last.Count) { $last[0].Run })
+        }
+    }
+}
+
+# "+1.5", "-2", or "no change".
+function Format-Change($Value) {
+    if ($null -eq $Value) { return '' }
+    if ($Value -eq 0) { 'no change' } elseif ($Value -gt 0) { "+$Value" } else { "$Value" }
+}
+
+# The lines of a step's output that need a look: warnings and errors (not ones known to be harmless).
+function Get-OutputHighlights([string[]]$Lines) {
+    @($Lines | Where-Object { $_ -match '(?i)(^|[\s:])(warn(ing)?|error|failed)\b' -and -not (Test-IgnoredWarning $_) } | Select-Object -First 30)
+}
+
+# "3 days", "5 hours", "20 minutes".
+function Format-Span([timespan]$Span) {
+    if ($Span.TotalDays -ge 1) { "$([math]::Floor($Span.TotalDays)) day$(if ($Span.TotalDays -ge 2) { 's' })" }
+    elseif ($Span.TotalHours -ge 1) { "$([math]::Floor($Span.TotalHours)) hour$(if ($Span.TotalHours -ge 2) { 's' })" }
+    else { "$([math]::Round($Span.TotalMinutes)) minutes" }
+}
+
 # Writes the HTML report of this run and returns its path.
-# $Info: Warnings (settings, checks before the run, free space trend), Suggestions, Restart, Slow, Usual.
+# $Info: Warnings (settings, checks before the run, free space trend), Suggestions, Restart, Slow,
+# Usual, Changes; and for the sections further down Drives and DrivesBefore (free space now and
+# before), Grown (folders that grew), Measured and TrendsBefore (measurements now and before).
 function Write-RunReport([hashtable]$Info) {
     $dir = Join-Path (Join-Path $Run.LogRoot 'Report') $Run.Month
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $path = Join-Path $dir "$($Run.Started.ToString('yyyy-MM-dd_HHmmss')).html"
+    $runId = $Run.Started.ToString('yyyy-MM-dd HH:mm')
+    $finished = Get-Date
+    # Links to other runs' reports, from this one (two folders down from update-logs).
+    $reports = Get-ReportLinks
+    $up = '../../'
 
     $failed = @($Run.Results.Keys | Where-Object { $Run.Results[$_] -notlike 'OK*' })
     $total = [math]::Round((($Run.Minutes.Values | Measure-Object -Sum).Sum), 1)
-    $h = @("<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>Update run $($Run.Started.ToString('yyyy-MM-dd HH:mm'))</title>$ReportStyle</head><body>")
-    $h += "<h1>Update run - $($Run.Started.ToString('dddd d MMMM yyyy, HH:mm'))</h1>"
-    $h += "<p class=`"sub`">$($Run.Results.Count) steps, $total min on $(ConvertTo-HtmlText $env:COMPUTERNAME). " +
-          $(if ($failed.Count) { "<span class=`"fail`">$($failed.Count) failed.</span>" } else { '<span class="ok">Nothing failed.</span>' }) + '</p>'
+    $output = if ($Run.Output) { $Run.Output } else { @{} }
+    $names = @($Run.Results.Keys)
+    $nav = [ordered]@{ steps = 'Steps' }
+    $b = @()
 
-    if ($Info.Restart) { $h += '<div class="box red"><strong>Restart required</strong> to finish installing updates.</div>' }
-    foreach ($w in @($Info.Warnings)) { $h += "<div class=`"box`">$(ConvertTo-HtmlText $w)</div>" }
+    if ($Info.Restart) { $b += '<div class="box red"><strong>Restart required</strong> to finish installing updates.</div>' }
+    foreach ($w in @($Info.Warnings)) { $b += "<div class=`"box`">$(ConvertTo-HtmlText $w)</div>" }
 
-    $h += '<table><thead><tr><th>Step</th><th>Result</th><th>Minutes</th><th>Usually</th><th>Note</th><th>Log</th></tr></thead><tbody>'
+    # What got better or worse since the run before.
+    $cmp = Compare-WithPreviousRun @(Get-RunHistory) $runId
+    if ($cmp.Worse.Count -or $cmp.Better.Count) {
+        $prevName = ConvertTo-HtmlText $cmp.Previous
+        if ($reports[$cmp.Previous]) { $prevName = "<a href=`"$up$($reports[$cmp.Previous])`">$prevName</a>" }
+        $class = if (@($cmp.Worse | Where-Object { (Get-StatusClass $_.Status) -eq 'fail' }).Count) { 'box red' } elseif ($cmp.Worse.Count) { 'box' } else { 'box green' }
+        $parts = @()
+        if ($cmp.Worse.Count) { $parts += 'worse: ' + (($cmp.Worse | ForEach-Object { "$(ConvertTo-HtmlText $_.Step) <span class=`"$(Get-StatusClass $_.Status)`">($(ConvertTo-HtmlText $_.Status))</span>" }) -join ', ') }
+        if ($cmp.Better.Count) { $parts += 'better: ' + (($cmp.Better | ForEach-Object { "$(ConvertTo-HtmlText $_.Step) <span class=`"ok`">($(ConvertTo-HtmlText $_.Status))</span>" }) -join ', ') }
+        $b += "<div class=`"$class`"><strong>Since the last run</strong> ($prevName): $($parts -join '; ').</div>"
+    }
+
+    $b += '<h2 id="steps">Steps</h2>'
+    $b += '<table><thead><tr><th>Step</th><th>Result</th><th>Minutes</th><th>Usually</th><th>Note</th><th>Log</th></tr></thead><tbody>'
     $slowNames = @($Info.Slow | ForEach-Object Step)
-    foreach ($name in $Run.Results.Keys) {
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        $name = $names[$i]
         $status = $Run.Results[$name]
         $usual = $Info.Usual[$name]
         $mins = "$($Run.Minutes[$name])$(if ($slowNames -contains $name) { ' <span class="warn" title="more than twice as long as usual">(slow)</span>' })"
         $log = Join-Path (Join-Path (Join-Path $Run.LogRoot $name) $Run.Month) "$($Run.Today).log"
-        $h += "<tr><td>$(ConvertTo-HtmlText $name)</td><td class=`"$(Get-StatusClass $status)`">$(ConvertTo-HtmlText $status)</td>" +
+        # The step's name jumps to its output further down.
+        $title = ConvertTo-HtmlText $name
+        if (@($output[$name]).Count) { $title = "<a href=`"#out-$i`">$title</a>" }
+        $b += "<tr><td>$title</td><td class=`"$(Get-StatusClass $status)`">$(ConvertTo-HtmlText $status)</td>" +
               "<td class=`"num`">$mins</td><td class=`"num`">$(if ($null -ne $usual) { $usual })</td>" +
               "<td>$(ConvertTo-HtmlText $Run.Notes[$name])</td><td><a href=`"$(([Uri]$log).AbsoluteUri)`">log</a></td></tr>"
     }
-    $h += '</tbody></table>'
+    $b += '</tbody></table>'
 
     if ($null -ne $Info.Changes) {
         $changes = @($Info.Changes)
-        $h += "<h2>What changed ($($changes.Count))</h2>"
-        if (-not $changes.Count) { $h += '<p>No installed app or package changed version.</p>' }
+        $nav['changes'] = 'What changed'
+        $b += "<h2 id=`"changes`">What changed ($($changes.Count))</h2>"
+        if (-not $changes.Count) { $b += '<p>No installed app or package changed version.</p>' }
         else {
-            $h += '<table><thead><tr><th>Where</th><th>Name</th><th>Before</th><th>After</th></tr></thead><tbody>'
+            $b += '<table><thead><tr><th>Where</th><th>Name</th><th>Before</th><th>After</th></tr></thead><tbody>'
             foreach ($c in $changes) {
-                $h += "<tr><td>$(ConvertTo-HtmlText $c.List)</td><td>$(ConvertTo-HtmlText $c.Name)</td>" +
+                $b += "<tr><td>$(ConvertTo-HtmlText $c.List)</td><td>$(ConvertTo-HtmlText $c.Name)</td>" +
                       "<td>$(if ($c.Before) { ConvertTo-HtmlText $c.Before } else { '<em>new</em>' })</td>" +
                       "<td>$(if ($c.After) { ConvertTo-HtmlText $c.After } else { '<em>removed</em>' })</td></tr>"
             }
-            $h += '</tbody></table>'
+            $b += '</tbody></table>'
         }
     }
 
-    if (@($Info.Suggestions).Count) {
-        $h += '<h2>Could also be updated</h2><p>No step updates these yet. Ready-made steps are in the <code>suggested-steps</code> folder.</p><ul>'
-        foreach ($s in $Info.Suggestions) { $h += "<li>$(ConvertTo-HtmlText $s.Name)$(if ($s.Note) { " - $(ConvertTo-HtmlText $s.Note)" })</li>" }
-        $h += '</ul>'
+    # Each step's last output lines; the ones that warned or failed are open, with the lines to look at first.
+    if (@($names | Where-Object { @($output[$_]).Count }).Count) {
+        $nav['output'] = 'Output'
+        $b += '<h2 id="output">Step output</h2>'
+        $b += "<p class=`"sub`">The last lines each step printed. Steps that warned or failed are open. Everything is in each step's log.</p>"
+        for ($i = 0; $i -lt $names.Count; $i++) {
+            $name = $names[$i]
+            $lines = @($output[$name])
+            if (-not $lines.Count) { continue }
+            $class = Get-StatusClass $Run.Results[$name]
+            $look = @(Get-OutputHighlights $lines)
+            $b += "<details id=`"out-$i`"$(if ($class -ne 'ok') { ' open' })><summary><span class=`"$class`">$(ConvertTo-HtmlText $name)</span>" +
+                  " <span class=`"sub`">$($lines.Count) lines$(if ($look.Count) { ", $($look.Count) to look at" })</span></summary>"
+            if ($look.Count) { $b += "<pre class=`"look`">$(ConvertTo-HtmlText ($look -join "`n"))</pre>" }
+            $b += "<pre>$(ConvertTo-HtmlText (@($lines | Select-Object -Last 40) -join "`n"))</pre></details>"
+        }
     }
-    $history = Join-Path $Run.LogRoot 'History.html'
-    $h += "<p class=`"sub`"><a href=`"$(([Uri]$history).AbsoluteUri)`">All runs</a></p></body></html>"
+
+    # Measurements the steps took (drive wear and temperature, battery, startup time, crashes).
+    $measures = @(Get-MeasurementChanges $Info.Measured $Info.TrendsBefore)
+    if ($measures.Count) {
+        $nav['measurements'] = 'Measurements'
+        $b += '<h2 id="measurements">Measurements</h2>'
+        $b += '<table><thead><tr><th>What</th><th>Of</th><th>Now</th><th>Last time</th><th>Change</th></tr></thead><tbody>'
+        foreach ($m in $measures) {
+            $b += "<tr><td>$(ConvertTo-HtmlText $m.Measure)</td><td>$(ConvertTo-HtmlText $m.Item)</td><td class=`"num`">$($m.Value)</td>" +
+                  "<td class=`"num`">$($m.Previous)</td><td class=`"num`">$(Format-Change $m.Change)</td></tr>"
+        }
+        $b += '</tbody></table>'
+    }
+
+    # Free space on each drive, and the folders that grew most.
+    $drives = @(Get-DriveChanges $Info.Drives $Info.DrivesBefore)
+    if ($drives.Count) {
+        $nav['disk'] = 'Disk space'
+        $b += '<h2 id="disk">Disk space</h2>'
+        $b += '<table><thead><tr><th>Drive</th><th>Free GB</th><th>Of GB</th><th>Free %</th><th>Change since last run</th></tr></thead><tbody>'
+        foreach ($d in $drives) {
+            $low = $null -ne $d.Percent -and $d.Percent -lt 10
+            $b += "<tr><td>$(ConvertTo-HtmlText $d.Title)</td><td class=`"num$(if ($low) { ' fail' })`">$($d.FreeGB)</td><td class=`"num`">$($d.SizeGB)</td>" +
+                  "<td class=`"num`">$($d.Percent)</td><td class=`"num`" title=`"since $(ConvertTo-HtmlText $d.Since)`">$(Format-Change $d.Change)</td></tr>"
+        }
+        $b += '</tbody></table>'
+        $grown = @($Info.Grown | Where-Object { $_ })
+        if ($grown.Count) {
+            $b += '<p>Folders that grew since the last scan:</p><ul>'
+            foreach ($g in $grown) { $b += "<li>$(ConvertTo-HtmlText $g.Path) <strong>+$([math]::Round([double]$g.Bytes / 1GB, 1)) GB</strong></li>" }
+            $b += '</ul>'
+        }
+    }
+
+    $skipped = if ($Run.Skipped) { $Run.Skipped } else { @{} }
+    if ($skipped.Count) {
+        $nav['skipped'] = 'Not run'
+        $b += "<h2 id=`"skipped`">Not run ($($skipped.Count))</h2>"
+        $b += '<table><thead><tr><th>Step</th><th>Why</th></tr></thead><tbody>'
+        foreach ($k in $skipped.Keys) { $b += "<tr><td>$(ConvertTo-HtmlText $k)</td><td>$(ConvertTo-HtmlText $skipped[$k])</td></tr>" }
+        $b += '</tbody></table>'
+    }
+
+    if (@($Info.Suggestions).Count) {
+        $nav['suggestions'] = 'Could also be updated'
+        $b += '<h2 id="suggestions">Could also be updated</h2><p>No step updates these yet. Ready-made steps are in the <code>suggested-steps</code> folder.</p><ul>'
+        foreach ($s in $Info.Suggestions) { $b += "<li>$(ConvertTo-HtmlText $s.Name)$(if ($s.Note) { " - $(ConvertTo-HtmlText $s.Note)" })</li>" }
+        $b += '</ul>'
+    }
+
+    # About the run and the PC.
+    $nav['details'] = 'Run details'
+    $ctx = Get-RunContext
+    $chosen = @()
+    if (@($Run.Only).Count) { $chosen += "only those matching $(@($Run.Only) -join ', ')" }
+    if (@($Run.Skip).Count) { $chosen += "skipping those matching $(@($Run.Skip) -join ', ')" }
+    $details = [ordered]@{
+        'Started'      = $Run.Started.ToString('yyyy-MM-dd HH:mm:ss')
+        'Finished'     = "$($finished.ToString('yyyy-MM-dd HH:mm:ss')) (took $(Format-Span ($finished - $Run.Started)))"
+        'Started by'   = $(if ($Run.Unattended) { 'the schedule' } else { 'hand' })
+        'Steps'        = "$($names.Count) ran$(if ($skipped.Count) { ", $($skipped.Count) not run" })$(if ($chosen.Count) { "; $($chosen -join '; ')" })"
+        'Computer'     = $env:COMPUTERNAME
+        'Windows'      = $ctx.Windows
+        'Last started' = $(if ($ctx.LastBoot) { "$($ctx.LastBoot.ToString('yyyy-MM-dd HH:mm')) ($(Format-Span ($finished - $ctx.LastBoot)) ago)" })
+        'PowerShell'   = "$($PSVersionTable.PSVersion)"
+    }
+    $b += '<h2 id="details">Run details</h2><table class="facts"><tbody>'
+    foreach ($k in $details.Keys) { if ($details[$k]) { $b += "<tr><th>$k</th><td>$(ConvertTo-HtmlText $details[$k])</td></tr>" } }
+    $b += '</tbody></table>'
+
+    # The previous run's report and all runs.
+    $links = @("<a href=`"$up" + 'History.html">All runs</a>')
+    if ($cmp.Previous -and $reports[$cmp.Previous]) { $links = @("<a href=`"$up$($reports[$cmp.Previous])`">Previous run ($(ConvertTo-HtmlText $cmp.Previous))</a>") + $links }
+
+    $h = @("<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>Update run $runId</title>$ReportStyle</head><body>")
+    $h += '<nav class="top"><a class="home" href="#">Update run</a>' + (($nav.Keys | ForEach-Object { "<a href=`"#$_`">$($nav[$_])</a>" }) -join '') +
+          "<a href=`"$up" + 'History.html">All runs</a></nav>'
+    $h += "<h1>Update run - $($Run.Started.ToString('dddd d MMMM yyyy, HH:mm'))</h1>"
+    $h += "<p class=`"sub`">$($Run.Results.Count) steps, $total min on $(ConvertTo-HtmlText $env:COMPUTERNAME). " +
+          $(if ($failed.Count) { "<span class=`"fail`">$($failed.Count) failed.</span>" } else { '<span class="ok">Nothing failed.</span>' }) + '</p>'
+    $h += $b
+    $h += "<p class=`"sub`">$($links -join ' &middot; ')</p></body></html>"
     Set-Content -LiteralPath $path -Value $h -Encoding UTF8
     $path
 }
@@ -225,9 +429,42 @@ function Get-ReportLinks {
     $links
 }
 
-# Rewrites History.html from history.csv: a bar of links at the top that stays in view, the last run,
-# then charts in sections (disk space, runs, health) and one row per run (newest first, by month),
-# each linking to its report.
+# Each step's record over the runs in history.csv ($Rows): Step, Runs, OK, Warnings, Failed, Recent
+# (its last 10 rows, oldest first), LastProblem (its newest row that wasn't OK, or $null) and Last
+# (its newest row). In the order of $Steps.
+function Get-StepStats($Rows, [string[]]$Steps) {
+    $byStep = @{}
+    foreach ($g in @($Rows | Group-Object Step)) { $byStep[$g.Name] = @($g.Group | Sort-Object Run) }
+    foreach ($s in $Steps) {
+        $mine = @($byStep[$s])
+        if (-not $mine.Count) { continue }
+        $classes = @($mine | ForEach-Object { Get-StatusClass $_.Status })
+        [pscustomobject]@{
+            Step        = $s
+            Runs        = $mine.Count
+            OK          = @($classes | Where-Object { $_ -eq 'ok' }).Count
+            Warnings    = @($classes | Where-Object { $_ -eq 'warn' }).Count
+            Failed      = @($classes | Where-Object { $_ -eq 'fail' }).Count
+            Recent      = @($mine | Select-Object -Last 10)
+            LastProblem = @($mine | Where-Object { (Get-StatusClass $_.Status) -ne 'ok' } | Select-Object -Last 1)[0]
+            Last        = $mine[-1]
+        }
+    }
+}
+
+# Steps that warned or failed in $Min or more of the last $Of runs they were in: Step, Count, Of, Last
+# (the newest of those rows).
+function Get-RecurringProblems($Stats, [int]$Of = 5, [int]$Min = 3) {
+    foreach ($s in @($Stats)) {
+        $recent = @($s.Recent | Select-Object -Last $Of)
+        $bad = @($recent | Where-Object { (Get-StatusClass $_.Status) -ne 'ok' })
+        if ($bad.Count -ge $Min) { [pscustomobject]@{ Step = $s.Step; Count = $bad.Count; Of = $recent.Count; Last = $bad[-1] } }
+    }
+}
+
+# Rewrites History.html from history.csv: a bar of links at the top that stays in view, the last run
+# and problems that keep coming back, then charts in sections (disk space, runs, health), each step's
+# record, and one row per run (newest first, by month), each linking to its report.
 function Write-HistoryPage {
     $rows = @(Get-RunHistory)
     $path = Join-Path $Run.LogRoot 'History.html'
@@ -263,6 +500,19 @@ function Write-HistoryPage {
             }
             $b += '</ul>'
         }
+    }
+
+    # Steps that keep warning or failing: worth a look even when the last run went fine.
+    $stats = @(Get-StepStats $rows $steps)
+    $recurring = @(Get-RecurringProblems $stats)
+    if ($recurring.Count) {
+        $items = $recurring | ForEach-Object {
+            $when = ConvertTo-HtmlText $_.Last.Run
+            if ($reports[$_.Last.Run]) { $when = "<a href=`"$($reports[$_.Last.Run])`">$when</a>" }
+            "<li><strong>$(ConvertTo-HtmlText $_.Step)</strong>: $($_.Count) of its last $($_.Of) runs. Last: " +
+            "<span class=`"$(Get-StatusClass $_.Last.Status)`">$(ConvertTo-HtmlText $_.Last.Status)</span> ($when)</li>"
+        }
+        $b += "<div class=`"box`"><strong>Keeps coming back</strong><ul>$($items -join '')</ul></div>"
     }
 
     # Free space on each drive (disk-space.csv), the Windows drive first, then the others by letter.
@@ -318,7 +568,33 @@ function Write-HistoryPage {
         $b += ConvertTo-SvgChart $pts $c.Unit
     }
 
-    # Every run, newest first, in months; the month links jump to each.
+    # Each step's record: how often it worked, its last 10 results, and its last problem.
+    if ($stats.Count) {
+        $nav['steps'] = 'Steps'
+        $b += '<h2 id="steps">Steps</h2>'
+        $b += '<p class="sub">How often each step worked, its last 10 results (newest on the right; hover for each), and its last problem.</p>'
+        $b += '<div style="overflow-x:auto"><table><thead><tr><th>Step</th><th>Runs</th><th>OK</th><th>Warnings</th><th>Failed</th>' +
+              '<th>Last 10</th><th>Usually min</th><th>Last min</th><th>Last problem</th></tr></thead><tbody>'
+        foreach ($st in $stats) {
+            $dots = ($st.Recent | ForEach-Object { "<span class=`"dot $(Get-StatusClass $_.Status)`" title=`"$(ConvertTo-HtmlText "$($_.Run): $($_.Status)")`"></span>" }) -join ''
+            $problem = ''
+            if ($st.LastProblem) {
+                $when = ConvertTo-HtmlText $st.LastProblem.Run
+                if ($reports[$st.LastProblem.Run]) { $when = "<a href=`"$($reports[$st.LastProblem.Run])`">$when</a>" }
+                $problem = "$when <span class=`"$(Get-StatusClass $st.LastProblem.Status)`" title=`"$(ConvertTo-HtmlText $st.LastProblem.Note)`">$(ConvertTo-HtmlText $st.LastProblem.Status)</span>"
+            }
+            $b += "<tr><td>$(ConvertTo-HtmlText $st.Step)</td><td class=`"num`">$($st.Runs)</td><td class=`"num`">$($st.OK)</td>" +
+                  "<td class=`"num$(if ($st.Warnings) { ' warn' })`">$($st.Warnings)</td><td class=`"num$(if ($st.Failed) { ' fail' })`">$($st.Failed)</td>" +
+                  "<td style=`"white-space:nowrap`">$dots</td><td class=`"num`">$(if ($null -ne $usual[$st.Step]) { [math]::Round($usual[$st.Step], 1) })</td>" +
+                  "<td class=`"num`">$($st.Last.Minutes)</td><td>$problem</td></tr>"
+        }
+        $b += '</tbody></table></div>'
+    }
+
+    # Every run, newest first, in months; the month links jump to each. Apps: how many apps and
+    # packages it updated (trends.csv).
+    $apps = @{}
+    foreach ($t in @($trendRows | Where-Object { $_.Measure -eq 'Apps updated' })) { $apps[$t.Run] = $t.Value }
     $nav['every'] = 'Every run'
     $months = @($runs | ForEach-Object { $_.Name.Substring(0, 7) } | Select-Object -Unique)
     $monthName = { param($m) ([datetime]"$m-01").ToString('MMMM yyyy', [Globalization.CultureInfo]::InvariantCulture) }
@@ -328,22 +604,22 @@ function Write-HistoryPage {
     if ($months.Count -gt 1) {
         $b += '<p class="jump">' + (($months | ForEach-Object { "<a href=`"#m-$_`">$(& $monthName $_)</a>" }) -join ' ') + '</p>'
     }
-    $b += '<div style="overflow-x:auto"><table><thead><tr><th>Run</th><th>Total min</th>'
+    $b += '<div style="overflow-x:auto"><table><thead><tr><th>Run</th><th>Total min</th><th>Apps</th>'
     foreach ($s in $steps) { $b += "<th>$(ConvertTo-HtmlText $s)</th>" }
-    $b += '</tr></thead><tbody><tr><td><em>usually</em></td><td></td>'
+    $b += '</tr></thead><tbody><tr><td><em>usually</em></td><td></td><td></td>'
     foreach ($s in $steps) { $b += "<td class=`"num`"><em>$(if ($null -ne $usual[$s]) { [math]::Round($usual[$s], 1) })</em></td>" }
     $b += '</tr>'
     $month = $null
     foreach ($r in $runs) {
         if ($r.Name.Substring(0, 7) -ne $month) {
             $month = $r.Name.Substring(0, 7)
-            $b += "<tr class=`"month`" id=`"m-$month`"><th colspan=`"$($steps.Count + 2)`">$(& $monthName $month)</th></tr>"
+            $b += "<tr class=`"month`" id=`"m-$month`"><th colspan=`"$($steps.Count + 3)`">$(& $monthName $month)</th></tr>"
         }
         $byStep = @{}; foreach ($x in $r.Group) { $byStep[$x.Step] = $x }
         $total = [math]::Round((($r.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1)
         $name = ConvertTo-HtmlText $r.Name
         if ($reports[$r.Name]) { $name = "<a href=`"$($reports[$r.Name])`">$name</a>" }
-        $b += "<tr><td style=`"white-space:nowrap`">$name</td><td class=`"num`">$total</td>"
+        $b += "<tr><td style=`"white-space:nowrap`">$name</td><td class=`"num`">$total</td><td class=`"num`">$($apps[$r.Name])</td>"
         foreach ($s in $steps) {
             $x = $byStep[$s]
             if (-not $x) { $b += '<td></td>'; continue }

@@ -30,6 +30,8 @@ function New-TestRun {
         Notes      = @{}
         Minutes    = @{}
         Trends     = New-Object 'System.Collections.Generic.List[object]'
+        Output     = @{}
+        Skipped    = [ordered]@{}
     }
 }
 $Run = New-TestRun

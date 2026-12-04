@@ -71,6 +71,8 @@ $Run = @{
     Notes      = @{}            # step name -> short note on what changed
     Minutes    = @{}            # step name -> how long it took
     Trends     = New-Object 'System.Collections.Generic.List[object]'   # measurements from Set-StepTrend
+    Output     = @{}            # step name -> its last output lines, for the report
+    Skipped    = [ordered]@{}   # step name -> why it didn't run
 }
 $Settings = $Run.Settings   # for the steps' When conditions
 $LogRoot  = $Run.LogRoot
@@ -181,7 +183,8 @@ try {
     }
 
     foreach ($step in $steps) {
-        if (-not (Get-StepSkipReason $step)) { Invoke-Step $step }
+        $why = Get-StepSkipReason $step
+        if ($why) { $Run.Skipped[$step.Name] = $why } else { Invoke-Step $step }
     }
 
     # Look for newly installed things that could get a step of their own.
@@ -204,6 +207,11 @@ try {
         Slow           = @()
         Usual          = @{}
         ReportPath     = $null
+        Drives         = @()   # free space now (Get-DiskSpace) and before (disk-space.csv), for the report
+        DrivesBefore   = @()
+        Grown          = @()   # folders that grew (the Disk space report step)
+        Measured       = @()   # this run's measurements, and trends.csv before them
+        TrendsBefore   = @()
     }
     # Free space on each drive over time: warn about a sudden drop, or one heading for MinFreeSpaceGB.
     try {
@@ -211,6 +219,7 @@ try {
         $before = @(Get-DiskSpaceRows)
         $grown = @(Get-FolderGrowth)
         foreach ($d in $drives) { $info.Warnings += @(Get-DiskTrendWarnings $before $d $Settings (Get-Date) $grown) }
+        $info.Drives = $drives; $info.DrivesBefore = $before; $info.Grown = $grown
         Add-DiskSpaceRows $drives
     } catch { Write-Host "Couldn't record the free space: $_" -ForegroundColor Yellow }
     if ($appDir) {
@@ -226,7 +235,8 @@ try {
     try {
         if ($null -ne $info.Changes) { $Run.Trends.Add([pscustomobject]@{ Measure = 'Apps updated'; Item = ''; Value = @($info.Changes).Count }) }
         $measured = $Run.Trends.ToArray()
-        $info.Warnings += @(Get-TrendWarnings @(Get-TrendRows) $measured)
+        $info.Measured = $measured; $info.TrendsBefore = @(Get-TrendRows)
+        $info.Warnings += @(Get-TrendWarnings $info.TrendsBefore $measured)
         Add-TrendRows $measured
     } catch { Write-Host "Couldn't record the trends: $_" -ForegroundColor Yellow }
     # The report is a bonus: a problem writing it mustn't hide the summary.
