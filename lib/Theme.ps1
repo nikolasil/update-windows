@@ -77,8 +77,8 @@ function Set-ControlTheme([Windows.Forms.Control]$Control) {
                 $r = New-Object Drawing.Rectangle(($e.Bounds.X + 4), $e.Bounds.Y, ($e.Bounds.Width - 4), $e.Bounds.Height)
                 [Windows.Forms.TextRenderer]::DrawText($e.Graphics, $e.Header.Text, $s.Font, $r, $script:DarkColors.Text, [Windows.Forms.TextFormatFlags]'VerticalCenter, Left, EndEllipsis')
             })
-            $Control.add_DrawItem({ param($s, $e) $e.DrawDefault = $true })
-            $Control.add_DrawSubItem({ param($s, $e) $e.DrawDefault = $true })
+            $Control.add_DrawItem({ $args[1].DrawDefault = $true })
+            $Control.add_DrawSubItem({ $args[1].DrawDefault = $true })
         }
         foreach ($item in $Control.Items) {
             $item.BackColor = ConvertTo-ThemeColor $item.BackColor -Dark
@@ -194,7 +194,7 @@ function Set-WindowTheme([Windows.Forms.Form]$Form, [switch]$Dark = (Test-DarkMo
         $form.Refresh()
     })
     # Rows and controls added later (the dashboard refreshes, lists are filled after showing).
-    $theme = { param($s, $e) Set-ControlTheme $e.Control }  # (Set-ControlTheme covers what's inside it)
+    $theme = { Set-ControlTheme $args[1].Control }  # (Set-ControlTheme covers what's inside it)
     $add = {
         param($c)
         $c.add_ControlAdded($theme)
