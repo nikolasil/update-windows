@@ -197,7 +197,29 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
         $grid.Controls.Add($reset, 1, $row)
     }
 
-    $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Bottom'; FlowDirection = 'RightToLeft'; Height = 44; Padding = '8,6,8,6' }
+    # At the end of the Cleanup tab: run the cleanup now (Show-SettingsWindow handles the click).
+    $cleanup = $null; $cleanupTotal = $null
+    if ($pages.Contains('Cleanup')) {
+        $grid = $pages['Cleanup']
+        $cell = New-Object Windows.Forms.FlowLayoutPanel -Property @{ FlowDirection = 'TopDown'; WrapContents = $false; AutoSize = $true; Margin = '0,6,0,14' }
+        $cleanup = New-Object Windows.Forms.Button -Property @{ Text = 'Clean up now'; Width = 140; Height = 30 }
+        $about = New-Object Windows.Forms.Label -Property @{
+            Text = 'Runs the "Disk cleanup" step now, with the settings above: old temp files and Windows Update downloads, ' +
+                   'crash dumps, old Recycle Bin items, package caches and old Windows components. It opens in a window of its own.'
+            AutoSize = $true; MaximumSize = New-Object Drawing.Size(640, 0); ForeColor = [Drawing.Color]::DimGray; Margin = '3,6,3,0'
+        }
+        $cleanupTotal = New-Object Windows.Forms.Label -Property @{
+            Text = 'Measuring how much space they take up...'; AutoSize = $true; MaximumSize = New-Object Drawing.Size(640, 0); Margin = '3,6,3,0'
+            Font = New-Object Drawing.Font($font, [Drawing.FontStyle]::Bold)
+        }
+        $cell.Controls.AddRange(@($cleanup, $about, $cleanupTotal))
+        $row = $grid.RowCount
+        $grid.RowCount = $row + 1
+        [void]$grid.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
+        $grid.Controls.Add($cell, 0, $row)
+    }
+
+    $bar =New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Bottom'; FlowDirection = 'RightToLeft'; Height = 44; Padding = '8,6,8,6' }
     $cancel = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Width = 90; DialogResult = 'Cancel' }
     $save = New-Object Windows.Forms.Button -Property @{ Text = 'Save'; Width = 90 }
     $note = New-Object Windows.Forms.Label -Property @{ Text = 'Saved to settings.local.psd1 (this PC only). "default" goes back to settings.psd1.'; AutoSize = $true; Padding = '0,7,12,0'; ForeColor = [Drawing.Color]::DimGray }
@@ -205,7 +227,12 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
     $form.Controls.Add($tabs); $form.Controls.Add($bar)
     $form.AcceptButton = $save; $form.CancelButton = $cancel
 
-    @{ Form = $form; Editors = $editors; SaveButton = $save }
+    @{ Form = $form; Editors = $editors; SaveButton = $save; CleanupButton = $cleanup; CleanupTotal = $cleanupTotal }
+}
+
+# The settings whose values in the window ($Values) differ from $Saved.
+function Get-ChangedSettings($Values, [hashtable]$Saved) {
+    @($Values.Keys | Where-Object { (ConvertTo-SettingText $Values[$_]) -ne (ConvertTo-SettingText $Saved[$_]) })
 }
 
 # The values in the window, and what's wrong with them (name -> reason).
@@ -245,6 +272,40 @@ function Show-SettingsWindow([string]$Root) {
         $form.Tag = $r.Values
         $form.DialogResult = 'OK'
     })
+
+    # "Clean up now": a run of the Disk cleanup step only. It reads the saved settings, so offer to
+    # save changes first.
+    if ($ui.CleanupButton) {
+        $ui.CleanupButton.add_Click({
+            $r = Get-SettingsFormValues $editors
+            $saved = Read-Settings $mainPath $localPath
+            if ((Get-ChangedSettings $r.Values $saved).Count) {
+                $answer = [Windows.Forms.MessageBox]::Show($form, "Save your changes first? The cleanup uses the saved settings.", 'Settings', 'YesNoCancel', 'Question')
+                if ($answer -eq 'Cancel') { return }
+                if ($answer -eq 'Yes') {
+                    if ($r.Problems.Count) {
+                        $list = ($r.Problems.Keys | ForEach-Object { "- $(Get-SettingLabel $_): $($r.Problems[$_])" }) -join "`n"
+                        [void][Windows.Forms.MessageBox]::Show($form, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning')
+                        return
+                    }
+                    try { [void](Save-LocalSettings $localPath $r.Values $base) }
+                    catch { [void][Windows.Forms.MessageBox]::Show($form, "Couldn't save settings.local.psd1: $_", 'Settings', 'OK', 'Error'); return }
+                }
+            }
+            Start-UpdateScript (Join-Path $Root 'update.ps1') @('-Only', 'Disk cleanup') $false
+        })
+        # How much space what it cleans takes up, measured in the background (a few seconds).
+        $measure = @{ Job = Start-CleanupSizes $current }
+        $poll = New-Object Windows.Forms.Timer -Property @{ Interval = 1000 }
+        $poll.add_Tick({
+            $sizes = Receive-CleanupSizes $measure.Job
+            if ($null -eq $sizes) { return }
+            $poll.Stop()
+            $ui.CleanupTotal.Text = Format-CleanupTotal $sizes
+        })
+        $poll.Start()
+        $form.add_FormClosed({ $poll.Dispose() })
+    }
 
     if ($form.ShowDialog() -ne 'OK') { return }
     $saved = $form.Tag

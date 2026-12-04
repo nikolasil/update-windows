@@ -58,7 +58,9 @@ Double-click `settings.cmd`: a window with every setting on tabs (Schedule, Rest
 before the run, ...), each with its explanation. **Save** writes the settings you changed to
 `settings.local.psd1` (this PC only, not committed); `settings.psd1` keeps the defaults, and
 "default" next to a setting goes back to its value there. When the schedule changed, it offers to
-apply it (Windows asks for admin rights).
+apply it (Windows asks for admin rights). On the Cleanup tab, **Clean up now** runs the Disk
+cleanup step right away with those settings, in a window of its own (it offers to save your
+changes first).
 
 Editing the files by hand works too: `settings.psd1` has a comment on each setting, and
 `settings.local.psd1` overrides it, e.g. for private values:

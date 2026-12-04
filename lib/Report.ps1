@@ -246,7 +246,8 @@ function Format-Span([timespan]$Span) {
 # Writes the HTML report of this run and returns its path.
 # $Info: Warnings (settings, checks before the run, free space trend), Suggestions, Restart, Slow,
 # Usual, Changes; and for the sections further down Drives and DrivesBefore (free space now and
-# before), Grown (folders that grew), Measured and TrendsBefore (measurements now and before).
+# before), Grown (folders that grew), Measured and TrendsBefore (measurements now and before),
+# CleanupSizes (what the Disk cleanup step cleans and the space it takes up, from Get-CleanupSizes).
 function Write-RunReport([hashtable]$Info) {
     $dir = Join-Path (Join-Path $Run.LogRoot 'Report') $Run.Month
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -362,6 +363,20 @@ function Write-RunReport([hashtable]$Info) {
             foreach ($g in $grown) { $b += "<li>$(ConvertTo-HtmlText $g.Path) <strong>+$([math]::Round([double]$g.Bytes / 1GB, 1)) GB</strong></li>" }
             $b += '</ul>'
         }
+    }
+    # What the Disk cleanup step cleans, and how much space it takes up after this run.
+    $cleanable = @($Info.CleanupSizes | Where-Object { $_ })
+    if ($cleanable.Count) {
+        if (-not $nav.Contains('disk')) { $nav['disk'] = 'Disk space'; $b += '<h2 id="disk">Disk space</h2>' }
+        $b += "<h3 id=`"cleanup`">What the cleanup cleans</h3><p>$(ConvertTo-HtmlText (Format-CleanupTotal $cleanable))</p>"
+        $b += '<table><thead><tr><th>What</th><th>Takes up</th><th>The cleanup would free</th></tr></thead><tbody>'
+        foreach ($c in $cleanable) {
+            $b += "<tr><td>$(ConvertTo-HtmlText $c.Name)</td><td class=`"num`">$(Format-Size $c.Bytes)</td><td class=`"num`">$(Format-Size $c.Freeable)</td></tr>"
+        }
+        $cleanTotal = ($cleanable | Measure-Object Bytes -Sum).Sum; $cleanFree = ($cleanable | Measure-Object Freeable -Sum).Sum
+        $b += "<tr><th>Total</th><th class=`"num`">$(Format-Size $cleanTotal)</th><th class=`"num`">$(Format-Size $cleanFree)</th></tr></tbody></table>"
+        $b += '<p class="sub">Temp files, downloads and crash dumps go once they are older than TempFileAgeDays, Recycle Bin items once ' +
+              'deleted more than RecycleBinAgeDays ago. Old Windows components are cleaned too, but not counted here.</p>'
     }
 
     $skipped = if ($Run.Skipped) { $Run.Skipped } else { @{} }

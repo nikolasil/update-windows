@@ -212,6 +212,7 @@ try {
         Grown          = @()   # folders that grew (the Disk space report step)
         Measured       = @()   # this run's measurements, and trends.csv before them
         TrendsBefore   = @()
+        CleanupSizes   = @()   # what the Disk cleanup step cleans, and how much space it takes up now
     }
     # Free space on each drive over time: warn about a sudden drop, or one heading for MinFreeSpaceGB.
     try {
@@ -220,6 +221,7 @@ try {
         $grown = @(Get-FolderGrowth)
         foreach ($d in $drives) { $info.Warnings += @(Get-DiskTrendWarnings $before $d $Settings (Get-Date) $grown) }
         $info.Drives = $drives; $info.DrivesBefore = $before; $info.Grown = $grown
+        $info.CleanupSizes = @(Get-CleanupSizes $Settings)
         Add-DiskSpaceRows $drives
     } catch { Write-Host "Couldn't record the free space: $_" -ForegroundColor Yellow }
     if ($appDir) {

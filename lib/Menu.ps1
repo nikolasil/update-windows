@@ -4,12 +4,15 @@
 
 # The menu's entries: Tab, Label, Help, and what to do - Args for update.ps1 (Wait: keep its window
 # open at the end), or an Action name. The labels of switches say what a click will do.
-function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray) {
+# $CleanupTotal: how much space what the cleanup cleans takes up (Format-CleanupTotal).
+function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$CleanupTotal = 'Measuring how much space they take up...') {
     @(
         @{ Key = 'update'; Tab = 'Update'; Label = 'Update everything'; Args = @()
            Help = 'Runs every step: Windows Update, apps, tools, health checks and cleanup. Takes 5-30 minutes.' }
         @{ Key = 'check'; Tab = 'Update'; Label = 'Check what would update'; Args = @('-Check')
            Help = 'Lists the updates that are waiting, installing nothing.' }
+        @{ Key = 'cleanup'; Tab = 'Update'; Label = 'Clean up now'; Args = @('-Only', 'Disk cleanup')
+           Help = "Runs the Disk cleanup step only (what it removes is on the Cleanup tab of the settings). $CleanupTotal" }
         @{ Key = 'only'; Tab = 'Update'; Label = 'Update only the ticked steps'; Action = 'Only'
            Help = 'Tick the steps to run below, then click.' }
         @{ Key = 'report'; Tab = 'Reports'; Label = 'Open the last report'; Action = 'Report'
@@ -148,7 +151,28 @@ function New-MenuForm([string]$Root) {
     $form.Controls.Add($tabs); $form.Controls.Add($head); $form.Controls.Add($bar)
     $form.CancelButton = $close
 
-    @{ Form = $form; Tabs = $tabs; LastRun = $lastRun; Status = $status; Buttons = $buttons; Helps = $helps; Steps = $steps }
+    @{
+        Form = $form; Tabs = $tabs; LastRun = $lastRun; Status = $status; Buttons = $buttons; Helps = $helps; Steps = $steps; Root = $Root
+        Cleanup = @{ Job = $null; Total = $null; Due = $true }   # see Update-MenuCleanup
+    }
+}
+
+# The cleanup entry's help text, with how much space what it cleans takes up. Measured in the
+# background (it takes a few seconds): when the menu opens, and again after each run ($Running: a
+# run is going on now). Call it again to pick up the result.
+function Update-MenuCleanup($Ui, [bool]$Running) {
+    $c = $Ui.Cleanup
+    if ($c.Job) {
+        $sizes = Receive-CleanupSizes $c.Job
+        if ($null -ne $sizes) { $c.Job = $null; $c.Total = Format-CleanupTotal $sizes }
+    } elseif ($c.Due -and -not $Running) {
+        $settings = Read-Settings (Join-Path $Ui.Root 'settings.psd1') (Join-Path $Ui.Root 'settings.local.psd1')
+        $c.Job = Start-CleanupSizes $settings
+        $c.Due = $false
+    }
+    if ($Running) { $c.Due = $true }
+    $total = if ($c.Total) { $c.Total } else { 'Measuring how much space they take up...' }
+    $Ui.Helps['cleanup'].Text = (Get-MenuItems $false $false $false $total | Where-Object { $_.Key -eq 'cleanup' }).Help
 }
 
 # Re-reads the status into the window ($Ui from New-MenuForm) and relabels the switches (the
@@ -165,6 +189,7 @@ function Update-MenuForm($Ui) {
         default { [Drawing.SystemColors]::ControlText }
     }
     $Ui.Status.Text = Get-UpdateTaskStatus
+    Update-MenuCleanup $Ui ($tray.Color -eq 'blue')
 }
 
 # Hides (or shows again) this PowerShell's console window: an empty window behind the menu.
@@ -202,8 +227,11 @@ function Show-Menu([string]$Root) {
     # A run may start or finish meanwhile, from here or elsewhere: keep the status current.
     $timer = New-Object Windows.Forms.Timer -Property @{ Interval = 5000 }
     $timer.add_Tick({ Update-MenuForm $ui })
+    # The space the cleanup would free shows up as soon as it's measured.
+    $soon = New-Object Windows.Forms.Timer -Property @{ Interval = 1000 }
+    $soon.add_Tick({ if ($ui.Cleanup.Job) { Update-MenuCleanup $ui $false } })
     Update-MenuForm $ui
-    $timer.Start()
+    $timer.Start(); $soon.Start()
     Set-ConsoleVisible $false
-    try { [void]$form.ShowDialog() } finally { $timer.Dispose(); Set-ConsoleVisible $true }
+    try { [void]$form.ShowDialog() } finally { $timer.Dispose(); $soon.Dispose(); Set-ConsoleVisible $true }
 }

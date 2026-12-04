@@ -177,6 +177,16 @@ Describe 'Settings window' {
         $v['Old step'] | Should -Be 30
         $v['winget apps'] | Should -Be 90
     }
+    It 'has a "Clean up now" button at the end of the Cleanup tab' {
+        $ui.CleanupButton.Text | Should -Be 'Clean up now'
+        $page = $ui.CleanupButton; while ($page -isnot [Windows.Forms.TabPage]) { $page = $page.Parent }
+        $page.Text | Should -Be 'Cleanup'
+    }
+    It 'tells which settings differ from the saved ones' {
+        $saved = @{ A = 1; B = @('x'); C = @{ k = 2 } }
+        Get-ChangedSettings ([ordered]@{ A = 1; B = [string[]]@('x'); C = @{ k = 2 } }) $saved | Should -BeNullOrEmpty
+        Get-ChangedSettings ([ordered]@{ A = 2; B = [string[]]@('x', 'y'); C = @{ k = 2 } }) $saved | Should -Be @('A', 'B')
+    }
     It 'gets the steps from the steps folder, in the order they run' {
         $names = Get-StepNames $RepoRoot
         $names[0] | Should -Be 'Restore point'
@@ -235,6 +245,8 @@ Describe 'Menu' {
             Mock Test-Shortcut { $false }
             Mock Test-RunInProgress { $false }
             Mock Get-RunHistory { [pscustomobject]@{ Run = '2026-12-02 03:00'; Step = 'pip'; Status = 'FAILED (x)' } }
+            Mock Start-CleanupSizes { @{ Fake = $true } }
+            Mock Receive-CleanupSizes { $null }
             $ui = New-MenuForm $RepoRoot
             Update-MenuForm $ui
         }
@@ -266,6 +278,17 @@ Describe 'Menu' {
             Update-MenuForm $ui
             $ui.LastRun.Text | Should -Be 'A run is going on...'
         }
+        It 'shows how much space the cleanup items take up once measured, and measures again after a run' {
+            Should -Invoke Start-CleanupSizes -Times 1 -Exactly -Scope Context
+            $ui.Helps['cleanup'].Text | Should -BeLike '*Measuring how much space*'
+            Mock Receive-CleanupSizes { , @([pscustomobject]@{ Name = 'Recycle Bin'; Bytes = 8GB; Freeable = 1GB }) }
+            Update-MenuCleanup $ui $false
+            $ui.Helps['cleanup'].Text | Should -BeLike "*take up $(Format-Size 8GB) (Recycle Bin*; the cleanup would free about $(Format-Size 1GB) of it now."
+            $ui.Cleanup.Job | Should -BeNullOrEmpty
+            Update-MenuCleanup $ui $true    # a run goes on...
+            Update-MenuCleanup $ui $false   # ...and finishes
+            Should -Invoke Start-CleanupSizes -Times 2 -Exactly -Scope Context
+        }
     }
     Context 'what the buttons do' {
         BeforeAll {
@@ -274,6 +297,10 @@ Describe 'Menu' {
             $Run = @{ LogRoot = Join-Path $TestTemp 'menu-logs' }
             New-Item -ItemType File -Force -Path (Join-Path $Run.LogRoot 'Report\2026-12\r.html') | Out-Null
             function Get-TestMenuItem([string]$Key) { Get-MenuItems $false | Where-Object Key -eq $Key }
+        }
+        It '"Clean up now" runs only the Disk cleanup step' {
+            [void](Invoke-MenuItem (Get-TestMenuItem 'cleanup') $RepoRoot @())
+            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ' ') -like "*update.ps1' -Only 'Disk cleanup'" }
         }
         It 'runs update.ps1 with the entry''s options, in a window of its own' {
             Invoke-MenuItem (Get-TestMenuItem 'check') $RepoRoot '' | Should -BeNullOrEmpty

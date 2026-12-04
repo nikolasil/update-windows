@@ -136,6 +136,103 @@ function Format-Size([double]$Bytes) {
     if ($Bytes -ge 1GB) { '{0:N1} GB' -f ($Bytes / 1GB) } else { '{0:N0} MB' -f ($Bytes / 1MB) }
 }
 
+# ----- What "Disk cleanup" (steps\900-disk-cleanup.ps1) cleans -----
+
+# The folders it removes old files from, by what they hold.
+function Get-CleanupPaths {
+    [ordered]@{
+        'Temp files'                    = @($env:TEMP, (Join-Path $env:SystemRoot 'Temp'))
+        'Windows Update downloads'      = @(Join-Path $env:SystemRoot 'SoftwareDistribution\Download')
+        'Crash dumps and error reports' = @(
+            (Join-Path $env:LOCALAPPDATA 'CrashDumps'), (Join-Path $env:SystemRoot 'Minidump'), (Join-Path $env:SystemRoot 'MEMORY.DMP'),
+            (Join-Path $env:ProgramData 'Microsoft\Windows\WER\ReportArchive'), (Join-Path $env:ProgramData 'Microsoft\Windows\WER\ReportQueue'))
+    }
+}
+
+# Package manager download caches: Cleared = whether it empties the cache (if ClearPackageCaches);
+# npm's is only checked ("npm cache verify" drops what's no longer needed).
+function Get-PackageCachePaths {
+    @(
+        @{ Name = 'pip cache'; Path = Join-Path $env:LOCALAPPDATA 'pip\Cache'; Cleared = $true }
+        @{ Name = 'npm cache'; Path = Join-Path $env:LOCALAPPDATA 'npm-cache'; Cleared = $false }
+        @{ Name = 'Yarn cache'; Path = Join-Path $env:LOCALAPPDATA 'Yarn\Cache'; Cleared = $true }
+        @{ Name = 'NuGet download cache'; Path = Join-Path $env:LOCALAPPDATA 'NuGet\v3-cache'; Cleared = $true }
+    )
+}
+
+# How much space what it cleans takes up now: one row per kind with Name, Bytes, and Freeable (what
+# the next cleanup would remove with these $Settings). Old Windows components aren't counted:
+# measuring them takes minutes.
+function Get-CleanupSizes([hashtable]$Settings) {
+    # Bytes of all files under the paths, and of those last written before $Before (all if $null).
+    $measure = {
+        param([string[]]$Paths, $Before)
+        $all = 0; $old = 0
+        foreach ($p in $Paths) {
+            if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }
+            foreach ($f in @(Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue)) {
+                $all += $f.Length
+                if ($null -eq $Before -or $f.LastWriteTime -lt $Before) { $old += $f.Length }
+            }
+        }
+        , @($all, $old)
+    }
+    $cutoff = (Get-Date).AddDays(-[int]$Settings.TempFileAgeDays)
+    $groups = Get-CleanupPaths
+    foreach ($k in $groups.Keys) {
+        $s = & $measure $groups[$k] $cutoff
+        [pscustomobject]@{ Name = $k; Bytes = [double]$s[0]; Freeable = [double]$s[1] }
+    }
+
+    # The Recycle Bin: items deleted more than RecycleBinAgeDays ago go (none when it's 0).
+    $all = 0; $old = 0
+    $binCutoff = if ($Settings.RecycleBinAgeDays -gt 0) { (Get-Date).AddDays(-$Settings.RecycleBinAgeDays) }
+    try {
+        foreach ($item in @((New-Object -ComObject Shell.Application).Namespace(10).Items())) {
+            $size = [double]$item.ExtendedProperty('Size')
+            $all += $size
+            $deleted = $item.ExtendedProperty('System.Recycle.DateDeleted') -as [datetime]
+            if ($binCutoff -and $deleted -and $deleted -lt $binCutoff) { $old += $size }
+        }
+    } catch { }
+    [pscustomobject]@{ Name = 'Recycle Bin'; Bytes = [double]$all; Freeable = [double]$old }
+
+    foreach ($c in Get-PackageCachePaths) {
+        $s = & $measure @($c.Path) $null
+        if (-not $s[0]) { continue }
+        [pscustomobject]@{ Name = $c.Name; Bytes = [double]$s[0]; Freeable = $(if ($Settings.ClearPackageCaches -and $c.Cleared) { [double]$s[1] } else { 0.0 }) }
+    }
+}
+
+# "Temp files, ... take up 9.8 GB (Recycle Bin 7.9 GB, npm cache 1.0 GB); the cleanup would free
+# about 2.1 GB of it now." The parts named are the biggest, 100 MB or more. ($Sizes from Get-CleanupSizes)
+function Format-CleanupTotal($Sizes) {
+    $rows = @($Sizes)
+    $total = ($rows | Measure-Object Bytes -Sum).Sum
+    $free = ($rows | Measure-Object Freeable -Sum).Sum
+    $big = @($rows | Where-Object { $_.Bytes -ge 100MB } | Sort-Object Bytes -Descending | Select-Object -First 3 | ForEach-Object { "$($_.Name) $(Format-Size $_.Bytes)" })
+    "Temp files, update downloads, crash dumps, the Recycle Bin and package caches take up $(Format-Size $total)" +
+    $(if ($big.Count) { " ($($big -join ', '))" }) + "; the cleanup would free about $(Format-Size $free) of it now."
+}
+
+# Measures Get-CleanupSizes in the background, for a window that mustn't wait for it: returns
+# @{ PowerShell; Handle }; Receive-CleanupSizes gives the sizes once it's done ($null before).
+function Start-CleanupSizes([hashtable]$Settings) {
+    $rs = [runspacefactory]::CreateRunspace()
+    $rs.ApartmentState = 'STA'   # for the Recycle Bin (Shell.Application)
+    $rs.Open()
+    $ps = [powershell]::Create()
+    $ps.Runspace = $rs
+    [void]$ps.AddScript('param($Helpers, $Settings) . $Helpers; Get-CleanupSizes $Settings').AddArgument((Join-Path $PSScriptRoot 'StepHelpers.ps1')).AddArgument($Settings)
+    @{ PowerShell = $ps; Handle = $ps.BeginInvoke() }
+}
+function Receive-CleanupSizes($Job) {
+    if (-not $Job -or -not $Job.Handle.IsCompleted) { return $null }
+    try { , @($Job.PowerShell.EndInvoke($Job.Handle)) }
+    catch { , @() }
+    finally { $Job.PowerShell.Runspace.Dispose(); $Job.PowerShell.Dispose() }
+}
+
 # Sizes of the folders one and two levels below $Root, in bytes: path -> size. Skips links and
 # folders it may not read. Compiled C#, because walking a whole drive in PowerShell takes far too long.
 function Get-FolderSizes([string]$Root) {

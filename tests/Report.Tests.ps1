@@ -28,7 +28,8 @@ Describe 'Run history and reports' {
                                      DrivesBefore = @([pscustomobject]@{ Run = '2026-01-01 10:00'; Drive = 'C:'; FreeGB = '45.5'; SizeGB = '500' })
                                      Grown = @([pscustomobject]@{ Path = 'C:\Users\me\Downloads'; Bytes = 3GB })
                                      Measured = @([pscustomobject]@{ Measure = 'Startup seconds'; Item = ''; Value = '31' })
-                                     TrendsBefore = @([pscustomobject]@{ Run = '2026-01-01 10:00'; Measure = 'Startup seconds'; Item = ''; Value = '25.5' }) }
+                                     TrendsBefore = @([pscustomobject]@{ Run = '2026-01-01 10:00'; Measure = 'Startup seconds'; Item = ''; Value = '25.5' })
+                                     CleanupSizes = @([pscustomobject]@{ Name = 'Recycle Bin'; Bytes = 2GB; Freeable = 1GB }, [pscustomobject]@{ Name = 'Temp files'; Bytes = 300MB; Freeable = 0 }) }
         $html = Get-Content -LiteralPath $report -Raw
     }
 
@@ -65,6 +66,11 @@ Describe 'Run history and reports' {
         $html | Should -Match '<td>C:</td><td class="num fail">40</td><td class="num">500</td><td class="num">8</td><td class="num" title="since 2026-01-01 10:00">-5.5</td>'
         $html | Should -Match 'Downloads <strong>\+3 GB</strong>'
         $html | Should -Match '<td>Docker cleanup</td><td>docker is not installed</td>'
+    }
+    It 'the report shows what the cleanup cleans and the space it takes up' {
+        $html | Should -Match "<td>Recycle Bin</td><td class=`"num`">$(Format-Size 2GB)</td><td class=`"num`">$(Format-Size 1GB)</td>"
+        $html | Should -Match "<tr><th>Total</th><th class=`"num`">$(Format-Size (2GB + 300MB))</th><th class=`"num`">$(Format-Size 1GB)</th></tr>"
+        $html | Should -Match 'take up [^<]+ \(Recycle Bin [^,]+, Temp files [^)]+\); the cleanup would free'
     }
     It 'the report shows how the run started and on which Windows' {
         $html | Should -Match '<th>Started by</th><td>the schedule</td>'

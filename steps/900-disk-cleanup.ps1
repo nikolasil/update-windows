@@ -24,16 +24,11 @@
         }
 
         # Only files older than a few days; newer ones may belong to running programs or pending updates.
-        $groups = [ordered]@{
-            'temp files'                     = @($env:TEMP, (Join-Path $env:SystemRoot 'Temp'))
-            'Windows Update downloads'       = @(Join-Path $env:SystemRoot 'SoftwareDistribution\Download')
-            'crash dumps and error reports'  = @(
-                (Join-Path $env:LOCALAPPDATA 'CrashDumps'), (Join-Path $env:SystemRoot 'Minidump'), (Join-Path $env:SystemRoot 'MEMORY.DMP'),
-                (Join-Path $env:ProgramData 'Microsoft\Windows\WER\ReportArchive'), (Join-Path $env:ProgramData 'Microsoft\Windows\WER\ReportQueue'))
-        }
+        # (Get-CleanupPaths in lib\StepHelpers.ps1: the menu measures the same folders.)
+        $groups = Get-CleanupPaths
         foreach ($g in $groups.GetEnumerator()) {
             $freed = Remove-OldFiles $g.Value
-            Write-Host "Removed $(Format-Size $freed) of $($g.Key) older than $days days."
+            Write-Host "Removed $(Format-Size $freed) of $($g.Key.ToLower()) older than $days days."
         }
 
         if (Get-Command Delete-DeliveryOptimizationCache -ErrorAction SilentlyContinue) {

@@ -161,3 +161,49 @@ Describe 'Step state' {
         (Get-StepState 'x').Admins | Should -Be 'PC\me'
     }
 }
+
+Describe 'What the cleanup cleans' {
+    BeforeAll {
+        # A temp folder with an old and a new file, a pip cache, and an npm cache that isn't emptied.
+        $dir = Join-Path $TestTemp 'cleanup'
+        $temp = New-Item -ItemType Directory -Force -Path (Join-Path $dir 'temp')
+        $old = Join-Path $temp 'old.tmp'; [IO.File]::WriteAllBytes($old, (New-Object byte[] 3000))
+        (Get-Item -LiteralPath $old).LastWriteTime = (Get-Date).AddDays(-30)
+        [IO.File]::WriteAllBytes((Join-Path $temp 'new.tmp'), (New-Object byte[] 1000))
+        $pip = New-Item -ItemType Directory -Force -Path (Join-Path $dir 'pip')
+        [IO.File]::WriteAllBytes((Join-Path $pip 'wheel'), (New-Object byte[] 500))
+        $npm = New-Item -ItemType Directory -Force -Path (Join-Path $dir 'npm')
+        [IO.File]::WriteAllBytes((Join-Path $npm 'index'), (New-Object byte[] 200))
+        Mock Get-CleanupPaths { [ordered]@{ 'Temp files' = @("$temp", (Join-Path $dir 'missing')); 'Windows Update downloads' = @() } }
+        Mock Get-PackageCachePaths {
+            @(@{ Name = 'pip cache'; Path = "$pip"; Cleared = $true }, @{ Name = 'npm cache'; Path = "$npm"; Cleared = $false }
+              @{ Name = 'Yarn cache'; Path = (Join-Path $dir 'none'); Cleared = $true })
+        }
+        function Get-TestSizes($Settings) { $r = @{}; foreach ($x in @(Get-CleanupSizes $Settings)) { $r[$x.Name] = $x }; $r }
+    }
+    It 'measures everything, and what is old enough to go' {
+        $s = Get-TestSizes @{ TempFileAgeDays = 7; RecycleBinAgeDays = 30; ClearPackageCaches = $true }
+        $s['Temp files'].Bytes | Should -Be 4000
+        $s['Temp files'].Freeable | Should -Be 3000
+        $s['pip cache'].Freeable | Should -Be 500
+        $s['npm cache'].Bytes | Should -Be 200
+        $s['npm cache'].Freeable | Should -Be 0   # only checked, not emptied
+        $s.ContainsKey('Recycle Bin') | Should -BeTrue
+        $s.ContainsKey('Yarn cache') | Should -BeFalse   # no cache, no row
+    }
+    It 'frees no package cache when ClearPackageCaches is off' {
+        (Get-TestSizes @{ TempFileAgeDays = 7; RecycleBinAgeDays = 0; ClearPackageCaches = $false })['pip cache'].Freeable | Should -Be 0
+    }
+    It 'sums it up, naming the biggest parts' {
+        $rows = @([pscustomobject]@{ Name = 'Recycle Bin'; Bytes = 8GB; Freeable = 1GB }, [pscustomobject]@{ Name = 'Temp files'; Bytes = 50MB; Freeable = 50MB })
+        # Parts under 100 MB aren't named.
+        Format-CleanupTotal $rows | Should -Be ("Temp files, update downloads, crash dumps, the Recycle Bin and package caches take up $(Format-Size (8GB + 50MB)) " +
+            "(Recycle Bin $(Format-Size 8GB)); the cleanup would free about $(Format-Size (1GB + 50MB)) of it now.")
+    }
+    It 'measures in the background for the windows' {
+        $job = Start-CleanupSizes @{ TempFileAgeDays = 7; RecycleBinAgeDays = 30; ClearPackageCaches = $true }
+        $sizes = $null
+        for ($i = 0; $i -lt 600 -and $null -eq $sizes; $i++) { Start-Sleep -Milliseconds 100; $sizes = Receive-CleanupSizes $job }
+        @($sizes | ForEach-Object Name) | Should -Contain 'Recycle Bin'
+    }
+}
