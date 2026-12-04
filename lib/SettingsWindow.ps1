@@ -238,10 +238,12 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
     # Every setting back to settings.psd1's value, in the window only: Save keeps it, Cancel doesn't.
     $defaults = New-Object Windows.Forms.Button -Property @{ Text = 'Restore all defaults'; Width = 150 }
     $all = $editors; $baseValues = $Base
+    # (Worked out here: the handler below can't call this file's functions.)
+    $amber = ConvertTo-ThemeColor ([Drawing.Color]::FromArgb(154, 103, 0)) -Dark:(Test-DarkMode)
     $restoreDefaults = {
         foreach ($n in @($all.Keys)) { & $all[$n].Set $baseValues[$n] }
         $note.Text = 'Defaults set: Save keeps them.'
-        $note.ForeColor = [Drawing.Color]::FromArgb(154, 103, 0)
+        $note.ForeColor = $amber
     }.GetNewClosure()
     $defaults.add_Click($restoreDefaults)
     # Export: the settings in the window that differ from settings.psd1, to a file; Import: a file
@@ -359,7 +361,7 @@ function Show-SettingsWindow([string]$Root) {
             $r = Import-SettingsFile $dialog.FileName $mainPath
             foreach ($n in @($editors.Keys)) { & $editors[$n].Set $r.Values[$n] }
             $ui.Note.Text = 'Imported: Save keeps it.'
-            $ui.Note.ForeColor = [Drawing.Color]::FromArgb(154, 103, 0)
+            $ui.Note.ForeColor = Get-ThemeColor ([Drawing.Color]::FromArgb(154, 103, 0))
             if ($r.Problems.Count) {
                 [void][Windows.Forms.MessageBox]::Show($form, "Imported, except:`n`n$(($r.Problems | ForEach-Object { "- $_" }) -join "`n")", 'Settings', 'OK', 'Warning')
             }

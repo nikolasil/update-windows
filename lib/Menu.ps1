@@ -43,6 +43,8 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = "Every step's log, day by day, with a box to show only the lines with a word in them." }
         @{ Key = 'cleanups'; Tab = 'Reports'; Label = 'Show what cleanup removed'; Action = 'CleanupRecords'
            Help = 'The list of what the last Disk cleanup removed: each file, the Recycle Bin items and the caches, with their sizes. Older lists are in update-logs\Cleanup records.' }
+        @{ Key = 'support'; Tab = 'Reports'; Label = 'Make a support bundle'; Action = 'Support'
+           Help = "One zip to send to someone helping with a problem: the last run's report, transcript and summary, the logs of the steps that went wrong, and this PC's details. Never settings.local.psd1 or private values." }
         @{ Key = 'restore'; Tab = 'Reports'; Label = 'Show the restore points'; Action = 'RestorePoints'
            Help = 'The points System Restore can take Windows back to, and the space they use. The Restore point step makes one before a run (at most one a day).' }
         @{ Key = 'clear'; Tab = 'Reports'; Label = 'Clear all runs and history'; Action = 'ClearHistory'
@@ -154,6 +156,11 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
             $records = @(Get-CleanupRecords $Run.LogRoot)
             if (-not $records.Count) { return 'No cleanup has been recorded yet. The Disk cleanup step keeps a list of what it removes.' }
             Start-Process notepad.exe -ArgumentList "`"$($records[0].Path)`""
+        }
+        'Support' {
+            $zip = Export-SupportBundle $Run.LogRoot $Run.Settings
+            if (-not $zip) { return 'There are no runs yet: a support bundle holds the last run''s logs.' }
+            Start-Process explorer.exe -ArgumentList "/select,`"$zip`""
         }
         'Startup' { return Show-StartupApps }
         'Reinstall' { return Show-ReinstallWindow }
@@ -279,11 +286,11 @@ function Update-MenuForm($Ui) {
     $Ui.LastRun.Text = if ($progress) { "A run is going on: $(Format-RunProgress $progress)." } elseif ($running) { 'A run is going on...' } else { Get-LastRunText $history }
     $Ui.Buttons['stop'].Enabled = $running
     $Ui.StepTips.Tips = Get-StepTips $history
-    $Ui.LastRun.ForeColor = switch ($tray.Color) {
+    $Ui.LastRun.ForeColor = Get-ThemeColor $(switch ($tray.Color) {
         'green' { [Drawing.Color]::FromArgb(26, 127, 55) } 'yellow' { [Drawing.Color]::FromArgb(154, 103, 0) }
         'red' { [Drawing.Color]::FromArgb(209, 36, 47) } 'blue' { [Drawing.Color]::FromArgb(9, 105, 218) }
         default { [Drawing.SystemColors]::ControlText }
-    }
+    })
     $Ui.Status.Text = (@(Get-UpdateTaskStatus) + @(Get-DriverBackupsText $Run.LogRoot) | Where-Object { $_ }) -join "`n"
     Update-MenuCleanup $Ui ($tray.Color -eq 'blue')
 }
@@ -397,6 +404,7 @@ function Show-RestorePoints {
         try { Set-RestorePointsView $ui (Get-RestorePoints) (Get-RestorePointSpace) } catch { }
         [void][Windows.Forms.MessageBox]::Show($ui.Form, $message, 'Update Windows', 'OK', 'Information')
     })
+    Set-WindowTheme $ui.Form
     try { [void]$ui.Form.ShowDialog() } finally { $ui.Form.Dispose() }
 }
 
@@ -457,5 +465,6 @@ function Show-Menu([string]$Root) {
     Update-MenuForm $ui
     $timer.Start(); $soon.Start()
     Set-ConsoleVisible $false
+    Set-WindowTheme $form
     try { [void]$form.ShowDialog() } finally { $timer.Dispose(); $soon.Dispose(); Set-ConsoleVisible $true }
 }

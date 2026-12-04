@@ -177,5 +177,6 @@ function Show-MorningSummaryWindow([string]$Title, [string[]]$Lines, [string]$Re
     $pad.Controls.Add($text)
     $form.Controls.AddRange(@($pad, $bar, $head))
     $form.CancelButton = $close
+    Set-WindowTheme $form
     [void]$form.ShowDialog()
 }

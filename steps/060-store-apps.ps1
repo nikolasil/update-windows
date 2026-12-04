@@ -1,6 +1,7 @@
 # Store apps: asks the Store itself to update them (in the background), then has winget update the
 # ones it can from its msstore source right away - the Store's own scan can take hours to get to them.
-# If the Store's scan can't be started, winget does it all.
+# If the Store's scan can't be started, winget does it all. Apps winget lists but can't update ("does
+# not apply to your system": only the Store may) are named as still waiting for the Store.
 @{
     Name = 'Microsoft Store apps'
     Run  = {
@@ -27,6 +28,16 @@
             $failed = Measure-Match $out 'Installer failed|failed with exit code'
             if ($failed) { Write-Warning "$failed Store app update(s) through winget failed - the Store's own scan may still get to them." }
             $notes += "$n updated via winget$(if ($failed) { ", $failed failed" })"
+            # What's still behind, for the Store to do.
+            $behind = @(ConvertFrom-WingetTable @(winget upgrade --source msstore --accept-source-agreements --disable-interactivity 2>$null))
+            $global:LASTEXITCODE = 0
+            if ($behind.Count) {
+                Write-Host ''
+                Write-Host "Waiting for the Store (winget can't update $(if ($behind.Count -eq 1) { 'it' } else { 'them' }) here):"
+                foreach ($b in $behind) { Write-Host "  $($b.Name) $($b.Version) -> $($b.Available)" }
+                Write-Host "The Store's own scan should get to them; to do it now, open the Store's Downloads (ms-windows-store://downloadsandupdates) and press Get updates."
+                $notes += "waiting for the Store: $(($behind | ForEach-Object { $_.Name }) -join ', ')"
+            }
         }
         Set-StepNote $(if ($notes.Count) { $notes -join ', ' } else { 'nothing could be started' })
     }

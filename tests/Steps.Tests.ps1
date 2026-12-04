@@ -684,6 +684,28 @@ Describe 'Microsoft Store apps' {
         $r.ExitCode | Should -Be 0
         Get-FakeCalls winget | Where-Object { $_ -like 'winget upgrade --all --source msstore *' } | Should -HaveCount 1
     }
+    It "names the apps only the Store can update" {
+        Mock Get-CimInstance { throw 'no MDM' }
+        Set-Fake winget {
+            'Name  Id             Version  Available'
+            '---------------------------------------'
+            'Viber XPFM5P5KDWF0JP 29.3.0.0 29.7.0.0'
+            '1 upgrades available.'
+            $global:LASTEXITCODE = 0
+        }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r.Note | Should -Be '0 updated via winget, waiting for the Store: Viber'
+        $r.Output | Should -Contain '  Viber 29.3.0.0 -> 29.7.0.0'
+        @($r.Output -like 'WARNING:*') | Should -BeNullOrEmpty
+    }
+    It 'reads the tables winget prints' {
+        $rows = @(ConvertFrom-WingetTable @('   - ', 'Name          Id                   Version     Available   Source', '-----', 'Logi Options+ Logitech.OptionsPlus 3.0.1033034 3.0.1033036 winget', 'Some App      Some.App             1.0         2.0         winget', '2 upgrades available.', 'x'))
+        $rows.Count | Should -Be 2
+        $rows[0].Id | Should -Be 'Logitech.OptionsPlus'
+        $rows[0].Available | Should -Be '3.0.1033036'
+        $rows[1].Name | Should -Be 'Some App'
+        @(ConvertFrom-WingetTable @('No installed package found.')).Count | Should -Be 0
+    }
     It "uses winget alone when the Store's scan can't start" {
         Mock Get-CimInstance { throw 'no MDM' }
         Set-Fake winget { $global:LASTEXITCODE = 0 }
@@ -805,28 +827,28 @@ Describe 'Disk space report' {
     }
     AfterAll { Remove-Variable freeC, sizes -Scope Global -ErrorAction SilentlyContinue }
     Context 'without TrackFolderGrowth' {
-        BeforeEach { Mock Get-FolderSizes { @{ 'C:\Users' = 100GB } } }
+        BeforeEach { Mock Get-FolderSizesAll { $r = @{}; foreach ($x in $Roots) { $r[$x] = @{ 'C:\Users' = 100GB } }; $r } }
         It 'does nothing when there is plenty of space' {
             $global:freeC = 100GB
             (Invoke-StepBody $step @{ Settings = (New-TestSettings @{ TrackFolderGrowth = $false }) }).Note | Should -Be '100 GB free'
-            Should -Invoke Get-FolderSizes -Times 0 -Exactly
+            Should -Invoke Get-FolderSizesAll -Times 0 -Exactly -ParameterFilter { @($Roots).Count -gt 0 }
         }
         It 'lists the biggest folders when space is low' {
             $global:freeC = 5GB
             (Invoke-StepBody $step @{ Settings = (New-TestSettings @{ TrackFolderGrowth = $false }) }).Note | Should -Be "C: 5 GB free; biggest: Users $(Format-Size 100GB), Windows $(Format-Size 30GB)"
-            Should -Invoke Get-FolderSizes -Times 1 -Exactly
+            Should -Invoke Get-FolderSizesAll -Times 1 -Exactly -ParameterFilter { @($Roots) -join ',' -eq 'C:\' }
         }
     }
     Context 'with TrackFolderGrowth' {
         BeforeAll {
             $global:freeC = 100GB
             $logs = Join-Path $TestTemp 'growth-logs'
-            Mock Get-FolderSizes { $global:sizes[$Root.TrimEnd('\')] }
+            Mock Get-FolderSizesAll { $r = @{}; foreach ($x in $Roots) { $r[$x] = $global:sizes[$x.TrimEnd('\')] }; $r }
         }
         It 'saves the folder sizes of every drive the first time' {
             $global:sizes = @{ 'C:' = @{ 'C:\Users' = 50GB }; 'D:' = @{ 'D:\Videos' = 10GB; 'D:\Videos\2026' = 1GB } }
             (Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = $logs }).Note | Should -Be 'folder sizes saved; the next run shows what grew'
-            Should -Invoke Get-FolderSizes -Times 2 -Exactly
+            Should -Invoke Get-FolderSizesAll -Times 1 -Exactly -ParameterFilter { @($Roots) -join ',' -eq 'C:\,D:\' }
         }
         It 'lists what grew since then, for the drop warning too' {
             $global:sizes = @{ 'C:' = @{ 'C:\Users' = 50.5GB }; 'D:' = @{ 'D:\Videos' = 21GB; 'D:\Videos\2026' = 12GB } }

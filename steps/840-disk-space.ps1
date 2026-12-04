@@ -27,6 +27,13 @@
             Sort-Object { $_.DeviceID -ne $env:SystemDrive }, DeviceID)
         if (-not $Settings.TrackFolderGrowth) { $drives = @($drives | Where-Object DeviceID -eq $env:SystemDrive) }
 
+        # The drives to measure, all at once (Get-FolderSizesAll): every one with TrackFolderGrowth,
+        # else only C: when it's low.
+        $lowC = { param($d) $d.DeviceID -eq $env:SystemDrive -and $Settings.LargeFolderReportBelowGB -gt 0 -and [math]::Round($d.FreeSpace / 1GB, 1) -lt $Settings.LargeFolderReportBelowGB }
+        $toMeasure = @($drives | Where-Object { $Settings.TrackFolderGrowth -or (& $lowC $_) } | ForEach-Object { "$($_.DeviceID)\" })
+        if ($toMeasure.Count) { Write-Host "Measuring the folders on $($toMeasure -join ', ') (all at once)..." }
+        $measured = Get-FolderSizesAll $toMeasure
+
         $notes = @(); $grown = @(); $new = @{}
         foreach ($d in $drives) {
             $drive = $d.DeviceID
@@ -37,8 +44,7 @@
                 $notes += "$freeGB GB free"
                 continue
             }
-            Write-Host "Measuring the folders on $drive\ ($freeGB GB free)..."
-            $sizes = Get-FolderSizes "$drive\"
+            $sizes = $measured["$drive\"]
             $map = @{}; foreach ($k in $sizes.Keys) { $map[$k] = $sizes[$k] }
             $new[$drive] = $map
             if ($low) {

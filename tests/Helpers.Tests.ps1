@@ -144,6 +144,12 @@ Describe 'Folder sizes' {
         $sizes = Get-FolderSizes $tree
     }
     It 'adds up first-level folders, including everything below them' { $sizes[(Join-Path $tree 'big')] | Should -Be 4500 }
+    It 'measures several roots at once' {
+        $all = Get-FolderSizesAll @($tree, (Join-Path $tree 'big'))
+        $all[$tree][(Join-Path $tree 'big')] | Should -Be 4500
+        $all[(Join-Path $tree 'big')][(Join-Path $tree 'big\a')] | Should -Be 3000
+        (Get-FolderSizesAll @()).Count | Should -Be 0
+    }
     It 'adds up second-level folders' {
         $sizes[(Join-Path $tree 'big\a')] | Should -Be 3000
         $sizes[(Join-Path $tree 'big\b')] | Should -Be 1000

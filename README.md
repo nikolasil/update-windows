@@ -43,7 +43,7 @@ backs up the drivers. Then come the updates, the checks and the cleanup, in file
 | Windows Update | Everything Windows Update offers, drivers included (`WindowsUpdateSkipDrivers`, `WindowsUpdateSkipKBs`). Never restarts by itself. |
 | Defender definitions | Microsoft Defender's virus definitions. |
 | winget apps | Every app winget knows; retries ones blocked by another installation. |
-| Microsoft Store apps | Asks the Store to update, and updates what it can through winget's `msstore` source right away. |
+| Microsoft Store apps | Asks the Store to update, and updates what it can through winget's `msstore` source right away. Names the apps only the Store itself can update (winget says the update doesn't apply here), with a link to the Store's updates page. |
 | Chocolatey packages | All Chocolatey packages. |
 | WSL | The Windows Subsystem for Linux itself. When Microsoft's update server turns the update down (403 and other HTTP errors), it tries again once, then warns instead of failing. |
 | Node.js | Moves to the current LTS release when on an older major version. |
@@ -84,7 +84,7 @@ output is shown in one piece when it ends.
 | Hosts file and DNS | Changes to the hosts file, the proxy, or the DNS servers (only unknown public ones warn). | `CheckHostsAndDns` |
 | Backups | Whether OneDrive folder backup, File History or a recent system image covers your files. | `BackupMaxAgeDays` |
 | Windows features | Optional features that are on but most PCs don't need, with the command to turn each off. | `CheckWindowsFeatures` |
-| Disk space report | Folders that grew (`TrackFolderGrowth`); when C: is low, its biggest folders and the big games that would fit on another drive. | `LargeFolderReportBelowGB` |
+| Disk space report | Folders that grew (`TrackFolderGrowth`); when C: is low, its biggest folders and the big games that would fit on another drive. The drives, and each drive's top folders, are measured at the same time. | `LargeFolderReportBelowGB` |
 | Downloads folder | Installers of apps installed now, and big files untouched for a while. | `DownloadsOldDays` |
 | Unused apps | Apps not opened in `UnusedAppDays` days, biggest first. | `UnusedAppsIgnore` |
 | Leftovers of uninstalled apps | Big folders uninstalled apps left in AppData, ProgramData and Program Files. | `LeftoversMinMB` |
@@ -127,10 +127,18 @@ window of their own; the menu stays open.
   history), to look at where the window can't be, e.g. on a phone.
 - The last report, the history, what the last cleanup removed, comparing two runs side by side, each step's logs by day (with a
   filter box), the restore points (with a button to make one now).
+- **Make a support bundle**: one zip (`update-logs\Support\support-<date>_<time>.zip`) to send to
+  someone helping with a problem: the last run's report, transcript and summary, the logs of the
+  steps that failed or warned, `history.csv`, and `system.txt` (Windows version, PC, and the
+  settings that differ from the defaults). Never `settings.local.psd1` or private values such as
+  `PushNotifyUrl`; a log line that holds one has it blanked.
 - **Go back to an older version**: pick a winget, npm, pip, VS Code, Chocolatey or PowerShell module
   update from a run to put the version from before back, and optionally keep it there
   (`KeepPackages`).
 - Clearing all runs and the history (to the Recycle Bin; the driver backups and `state` stay).
+
+The menu and its windows follow Windows' dark theme (Settings > Personalization > Colors > app
+mode).
 
 **Setup**
 - Settings, the scheduled runs, the desktop shortcut, the tray icon.
@@ -211,9 +219,10 @@ say so, with the line of its output that most likely says why.
 - **This run's report** (`update-logs\Report\<month>\<date>_<time>.html`): warnings, the health
   score, whether a restart is needed and why, steps that got worse or better since the last run, each step's result
   and minutes against the usual (slow ones stand out), every app and package updated, added or
-  removed (with a link to its release notes and the command that puts the old version back), each step's output, measurements, free
+  removed, each once (with a link to its release notes and the command that puts the old version back), each step's output, measurements, free
   space and folders that grew, steps that didn't run and why.
-- **History** (`update-logs\History.html`, `update.cmd -History`): the last run, steps that keep
+- **History** (`update-logs\History.html`, `update.cmd -History`): the last run, a search box
+  (which runs mention an app or a step: `chrome`, `winget failed`), steps that keep
   coming back, charts (health score, free space, run length, where each run's time went by step, apps updated, crashes, startup time, drive wear and
   temperature, battery, board temperature, ping, Wi-Fi signal), each step's record, and every run
   by month.
@@ -265,9 +274,10 @@ say so, with the line of its output that most likely says why.
 | `lib\Session.ps1` | Admin rights, settings, lock, keep-awake, checks before the run, scheduling, restarts, notifications. |
 | `lib\Settings.ps1`, `lib\SettingsWindow.ps1` | Checking and saving settings; the settings window. |
 | `lib\Menu.ps1`, `lib\MenuWindows.ps1` | The menu, and its windows. |
+| `lib\Theme.ps1` | Dark windows when Windows uses the dark theme. |
 | `lib\Tray.ps1` | The tray icon, and the desktop and sign-in shortcuts. |
 | `lib\Logging.ps1` | Log files and the end-of-run summary. |
-| `lib\Report.ps1` | Run history, app list comparison, the run report, `History.html` and the monthly summary. |
+| `lib\Report.ps1` | Run history, app list comparison, the run report, `History.html`, the monthly summary and the support bundle. |
 | `lib\Trends.ps1` | `disk-space.csv` and `trends.csv`, their warnings and the charts. |
 | `lib\Alerts.ps1` | Event Log entries, push notifications and the weekly digest. |
 | `lib\Presence.ps1` | Whether someone is using the PC, and the morning summary. |

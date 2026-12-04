@@ -158,8 +158,49 @@ function Get-AppListRuns([string]$LogRoot) {
 }
 
 # Everything that was added, removed or changed version between two app list folders.
-# Lists missing from either side are skipped (e.g. a tool installed during the run).
+# Lists missing from either side are skipped (e.g. a tool installed during the run). An update in
+# the Programs list that another list has too (the same app updated by winget shows in both, from
+# the same version to the same version) is left out: each update is listed once.
 function Compare-AppLists([string]$BeforeDir, [string]$AfterDir) {
+    $rows = @(Compare-AppListFiles $BeforeDir $AfterDir)
+    $elsewhere = @{}
+    foreach ($r in $rows) { if ($r.List -ne 'Programs' -and $r.Before -and $r.After) { $elsewhere["$($r.Before)|$($r.After)"] = $true } }
+    $rows | Where-Object { -not ($_.List -eq 'Programs' -and $_.Before -and $_.After -and $elsewhere["$($_.Before)|$($_.After)"]) }
+}
+
+# What a run changed (Compare-AppLists of a Get-AppListRuns entry), kept in changes.json next to its
+# before and after folders so pages that list many runs needn't compare them again.
+function Get-RunAppChanges($Entry) {
+    if (-not $Entry.Before -or -not $Entry.After) { return @() }
+    $cache = Join-Path (Split-Path $Entry.After -Parent) 'changes.json'
+    if (Test-Path -LiteralPath $cache) {
+        try { return @((Get-Content -LiteralPath $cache -Raw -Encoding UTF8 | ConvertFrom-Json).Changes | Where-Object { $_ }) } catch { }
+    }
+    $changes = @(Compare-AppLists $Entry.Before $Entry.After)
+    try { ConvertTo-Json @{ Changes = $changes } -Depth 3 -Compress | Set-Content -LiteralPath $cache -Encoding UTF8 } catch { }
+    $changes
+}
+
+# One app change as a line of text: "Google Chrome 120.0 -> 121.0 (winget)", "added", "removed".
+function Format-AppChange($Change) {
+    $what = if ($Change.Before -and $Change.After) { "$($Change.Before) -> $($Change.After)" }
+            elseif ($Change.After) { "added ($($Change.After))" } else { "removed (was $($Change.Before))" }
+    "$($Change.Name) $what ($($Change.List))"
+}
+
+# What the History page's search looks through, one entry per run, newest first: Run, Report (the
+# link to its report, or ''), Lines (each step's result and note, and each app it changed).
+function Get-HistorySearchData($Runs, [hashtable]$Reports, $AppRuns) {
+    $changesOf = @{}
+    foreach ($a in @($AppRuns)) { $changesOf[$a.Run] = $a }
+    foreach ($r in @($Runs)) {
+        $lines = @($r.Group | ForEach-Object { "$($_.Step): $($_.Status)$(if ($_.Note) { " - $($_.Note)" })" })
+        if ($changesOf[$r.Name]) { $lines += @(Get-RunAppChanges $changesOf[$r.Name] | ForEach-Object { Format-AppChange $_ }) }
+        [pscustomobject]@{ Run = $r.Name; Report = "$($Reports[$r.Name])"; Lines = $lines }
+    }
+}
+
+function Compare-AppListFiles([string]$BeforeDir, [string]$AfterDir) {
     foreach ($after in @(Get-ChildItem -LiteralPath $AfterDir -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
         $beforePath = Join-Path $BeforeDir $after.Name
         if (-not (Test-Path -LiteralPath $beforePath)) { continue }
@@ -284,6 +325,36 @@ $OpenDetailsScript = @'
 <script>
 function openTarget() { var e = document.getElementById(location.hash.slice(1)); if (e && e.tagName === 'DETAILS') { e.open = true; e.scrollIntoView(); } }
 window.addEventListener('hashchange', openTarget); openTarget();
+</script>
+'@
+
+# The History page's search box: shows the runs with a line holding every word typed, newest first.
+$HistorySearchScript = @'
+<script>
+(function () {
+  var data = JSON.parse(document.getElementById('search-data').textContent);
+  var box = document.getElementById('find'), out = document.getElementById('found'), hint = out.innerHTML;
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function run() {
+    var words = box.value.toLowerCase().split(/\s+/).filter(function (w) { return w; });
+    if (!words.length) { out.className = 'sub'; out.innerHTML = hint; return; }
+    var hits = [], shown = 0;
+    data.forEach(function (r) {
+      var lines = (r.Lines || []).filter(function (l) { var t = l.toLowerCase(); return words.every(function (w) { return t.indexOf(w) >= 0; }); });
+      if (lines.length) hits.push({ r: r, lines: lines });
+    });
+    out.className = '';
+    if (!hits.length) { out.innerHTML = '<p class="sub">No run mentions that.</p>'; return; }
+    var html = '<p class="sub">' + hits.length + ' run(s), newest first; the last was ' + esc(hits[0].r.Run) + '.</p><ul>';
+    hits.slice(0, 100).forEach(function (h) {
+      var name = h.r.Report ? '<a href="' + esc(h.r.Report) + '">' + esc(h.r.Run) + '</a>' : esc(h.r.Run);
+      html += '<li>' + name + ': ' + h.lines.map(esc).join('; ') + '</li>';
+    });
+    if (hits.length > 100) html += '<li class="sub">... and ' + (hits.length - 100) + ' older run(s).</li>';
+    out.innerHTML = html + '</ul>';
+  }
+  box.addEventListener('input', run);
+})();
 </script>
 '@
 
@@ -737,6 +808,19 @@ function Write-HistoryPage {
         }
     }
 
+    # Search: which runs mention an app or a step ("chrome", "winget failed"); the script below
+    # filters the runs in the data block.
+    if ($runs.Count) {
+        $nav['search'] = 'Search'
+        $data = @(Get-HistorySearchData $runs $reports @(Get-AppListRuns $Run.LogRoot))
+        $json = (ConvertTo-Json @($data) -Depth 3 -Compress) -replace '</', '<\/'
+        $b += '<h2 id="search">Search</h2>'
+        $b += '<p><input id="find" type="search" placeholder="An app or a step, e.g. chrome or winget failed" style="width:100%;max-width:32rem;padding:.4rem .6rem;font:inherit" autocomplete="off"></p>'
+        $b += '<div id="found" class="sub">Every word must appear on the same line. Searches all runs in history.csv and the apps they changed.</div>'
+        $b += "<script type=`"application/json`" id=`"search-data`">$json</script>"
+        $b += $HistorySearchScript
+    }
+
     # Steps that keep warning or failing: worth a look even when the last run went fine.
     $stats = @(Get-StepStats $rows $steps)
     $recurring = @(Get-RecurringProblems $stats)
@@ -896,6 +980,76 @@ function Write-HistoryPage {
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
     Set-Content -LiteralPath $path -Value $h -Encoding UTF8
     $path
+}
+
+# ----- Support bundle (update-logs\Support\support-<date>_<time>.zip) -----
+
+# Settings whose values stay private: they're left out of the bundle, and blanked wherever a log
+# has them.
+function Test-PrivateSetting([string]$Name) { $Name -match 'Url$|Token|Password|Secret|Key$' }
+
+# One zip to send to someone helping with a problem: the last run's report and transcript, the
+# day's summary, the logs of the steps that failed or warned in it, history.csv, and system.txt (the
+# Windows version, the PC, and the settings that differ from the defaults). Never settings.local.psd1
+# or private values (Test-PrivateSetting). Returns the zip's path, or $null when there are no runs.
+function Export-SupportBundle([string]$LogRoot, [hashtable]$Settings, [datetime]$Now = (Get-Date)) {
+    $newest = { param($dir, $filter) Get-ChildItem -LiteralPath (Join-Path $LogRoot $dir) -Recurse -File -Filter $filter -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1 }
+    $history = Join-Path $LogRoot 'history.csv'
+    $rows = if (Test-Path -LiteralPath $history) { @(Import-Csv -LiteralPath $history) } else { @() }
+    $transcript = & $newest 'Full run' '*.log'
+    if (-not $rows.Count -and -not $transcript) { return $null }
+
+    $files = [ordered]@{}   # name in the zip -> file
+    if ($transcript) { $files["Full run - $($transcript.Name)"] = $transcript.FullName }
+    $report = & $newest 'Report' '*.html'
+    if ($report) { $files["Report - $($report.Name)"] = $report.FullName }
+    $summary = & $newest 'Summary' '*.log'
+    if ($summary) { $files["Summary - $($summary.Name)"] = $summary.FullName }
+    if ($rows.Count) {
+        $files['history.csv'] = $history
+        # The logs of the last run's steps that didn't go well (each step logs to one file a day).
+        $lastRun = ($rows | Sort-Object Run | Select-Object -Last 1).Run
+        $day = $lastRun.Substring(0, 10)
+        foreach ($r in @($rows | Where-Object { $_.Run -eq $lastRun -and (Get-StatusClass $_.Status) -ne 'ok' })) {
+            $log = Join-Path $LogRoot "$($r.Step)\$($day.Substring(0, 7))\$day.log"
+            if (Test-Path -LiteralPath $log) { $files["Step - $($r.Step) - $day.log"] = $log }
+        }
+    }
+
+    # Private values, to blank wherever they turn up.
+    $private = @($Settings.Keys | Where-Object { (Test-PrivateSetting $_) -and "$($Settings[$_])".Length -ge 4 } | ForEach-Object { "$($Settings[$_])" })
+    $stage = Join-Path ([IO.Path]::GetTempPath()) "update-windows-support-$PID-$(Get-Random)"
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    try {
+        foreach ($name in $files.Keys) {
+            $text = [IO.File]::ReadAllText($files[$name])
+            foreach ($p in $private) { $text = $text.Replace($p, '(private - left out)') }
+            [IO.File]::WriteAllText((Join-Path $stage ($name -replace '[\\/:*?"<>|]', '_')), $text, (New-Object Text.UTF8Encoding($true)))
+        }
+
+        $info = @("Support bundle made $($Now.ToString('yyyy-MM-dd HH:mm'))", '')
+        $ctx = Get-RunContext
+        $info += "Windows: $($ctx.Windows)"
+        if ($ctx.LastBoot) { $info += "Last started: $($ctx.LastBoot.ToString('yyyy-MM-dd HH:mm'))" }
+        $pc = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
+        if ($pc) { $info += "PC: $($pc.Manufacturer) $($pc.Model), $([math]::Round($pc.TotalPhysicalMemory / 1GB)) GB memory" }
+        $info += "PowerShell: $($PSVersionTable.PSVersion)"
+        $info += '', 'Settings that differ from the defaults (private ones left out):'
+        $defaults = Get-DefaultSettings
+        $changed = @($Settings.Keys | Sort-Object | Where-Object { -not (Test-PrivateSetting $_) -and (ConvertTo-SettingText $Settings[$_]) -ne (ConvertTo-SettingText $defaults[$_]) })
+        $info += if ($changed.Count) { $changed | ForEach-Object { "  $_ = $(ConvertTo-SettingText $Settings[$_])" } } else { '  none' }
+        $info += '', 'In this bundle:'
+        $info += @($files.Keys | ForEach-Object { "  $_" })
+        Set-Content -LiteralPath (Join-Path $stage 'system.txt') -Value $info -Encoding UTF8
+
+        $dir = Join-Path $LogRoot 'Support'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $zip = Join-Path $dir "support-$($Now.ToString('yyyy-MM-dd_HHmm')).zip"
+        Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
+        $zip
+    } finally {
+        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # ----- Monthly summary (update-logs\Monthly\<yyyy-MM>.html) -----

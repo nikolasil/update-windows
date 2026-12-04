@@ -142,6 +142,15 @@ Describe 'Run history and reports' {
         $page | Should -Match "(?s)Free space on $env:SystemDrive \(GB of 400\).*runs are cancelled below.*Free space on D: \(Data\) \(GB of 500\).*warns when heading below"
         Remove-Item -LiteralPath (Get-DiskSpacePath) -Force
     }
+    It "History.html can search every run's steps" {
+        $page = Get-Content -LiteralPath (Write-HistoryPage) -Raw
+        $page | Should -Match 'href="#search">Search</a>'
+        $page | Should -Match '<input id="find" type="search"'
+        $json = [regex]::Match($page, '(?s)<script type="application/json" id="search-data">(.*?)</script>').Groups[1].Value
+        $data = @($json | ConvertFrom-Json)
+        $data[0].Lines | Should -Contain 'Exit: FAILED (exit code 3)'
+        $data[0].Lines | Should -Contain 'Ok: OK - did a thing'
+    }
     It 'history older than LogRetentionMonths is dropped' {
         $Run.Settings.LogRetentionMonths = 1
         Add-RunHistory
@@ -157,8 +166,8 @@ Describe 'What changed (app lists)' {
             Set-Content -LiteralPath (Join-Path $before $Name) -Value $OldText -Encoding UTF8
             Set-Content -LiteralPath (Join-Path $after $Name) -Value $NewText -Encoding UTF8
         }
-        Set-Both 'installed-programs.csv' "`"DisplayName`",`"DisplayVersion`",`"Publisher`"`n`"Firefox`",`"133.0`",`"Mozilla`"`n`"Old App`",`"1.0`",`"X`"" `
-                                          "`"DisplayName`",`"DisplayVersion`",`"Publisher`"`n`"Firefox`",`"134.0`",`"Mozilla`"`n`"New App`",`"2.0`",`"Y`""
+        Set-Both 'installed-programs.csv' "`"DisplayName`",`"DisplayVersion`",`"Publisher`"`n`"Firefox`",`"133.0`",`"Mozilla`"`n`"7-Zip`",`"23.01`",`"Igor`"`n`"Old App`",`"1.0`",`"X`"" `
+                                          "`"DisplayName`",`"DisplayVersion`",`"Publisher`"`n`"Firefox`",`"134.0`",`"Mozilla`"`n`"7-Zip`",`"24.08`",`"Igor`"`n`"New App`",`"2.0`",`"Y`""
         Set-Both 'pip-3.12.txt' "requests==2.31.0`npip==24.0" "requests==2.32.0`npip==24.0"
         Set-Both 'vscode-extensions.txt' 'ms-python.python@2024.1.0' 'ms-python.python@2024.2.0'
         Set-Both 'powershell-modules.txt' 'PSWindowsUpdate 2.2.1.4' 'PSWindowsUpdate 2.2.1.5'
@@ -171,7 +180,8 @@ Describe 'What changed (app lists)' {
         $byName = @{}; foreach ($c in $changes) { $byName[$c.Name] = $c }
     }
 
-    It 'finds updated programs' { $byName['Firefox'].Before | Should -Be '133.0'; $byName['Firefox'].After | Should -Be '134.0' }
+    It 'finds updated programs' { $byName['7-Zip'].Before | Should -Be '23.01'; $byName['7-Zip'].After | Should -Be '24.08' }
+    It 'lists an update once when winget has it too' { $byName.Keys | Should -Not -Contain 'Firefox' }
     It 'finds added and removed programs' {
         $byName['New App'].Before | Should -BeNullOrEmpty
         $byName['Old App'].After | Should -BeNullOrEmpty
@@ -203,7 +213,7 @@ Describe 'What changed (app lists)' {
         Get-UndoCommand $byName[$Name] | Should -Be $Command
     }
     It 'has no command to go back for programs, or for new ones' {
-        Get-UndoCommand $byName['Firefox'] | Should -BeNullOrEmpty
+        Get-UndoCommand $byName['7-Zip'] | Should -BeNullOrEmpty
         Get-UndoCommand $byName['New App'] | Should -BeNullOrEmpty
     }
     It 'finds the runs whose lists were saved, and compares two runs on a page' {
@@ -233,6 +243,32 @@ Describe 'What changed (app lists)' {
         $page | Should -Match '<td>Free GB</td><td>C:</td><td class="num">50</td><td class="num">42.5</td><td class="num">-7.5</td>'
         $page | Should -Match '<td>requests</td><td>2.31.0</td><td>2.32.0</td>'
         $page | Should -Match '<td>rich</td><td><em>not installed</em></td><td>14.0</td>'
+    }
+    It 'keeps what a run changed, so it is compared once' {
+        $entry = [pscustomobject]@{ Run = '2026-12-01 03:00'; Before = $before; After = $after }
+        $first = @(Get-RunAppChanges $entry)
+        $first | Should -HaveCount 9
+        Join-Path (Split-Path $after) 'changes.json' | Should -Exist
+        Set-Content -LiteralPath (Join-Path $after 'pip-3.12.txt') -Value "requests==9.0.0`npip==24.0" -Encoding UTF8
+        try {
+            $again = @(Get-RunAppChanges $entry)
+            ($again | Where-Object Name -eq 'requests').After | Should -Be '2.32.0'
+            @(Get-RunAppChanges ([pscustomobject]@{ Run = 'x'; Before = $before; After = $null })) | Should -HaveCount 0
+        } finally {
+            Set-Content -LiteralPath (Join-Path $after 'pip-3.12.txt') -Value "requests==2.32.0`npip==24.0" -Encoding UTF8
+            Remove-Item -LiteralPath (Join-Path (Split-Path $after) 'changes.json')
+        }
+    }
+    It 'writes each change as a line the History search finds' {
+        Format-AppChange $byName['7-Zip'] | Should -Be '7-Zip 23.01 -> 24.08 (Programs)'
+        Format-AppChange $byName['New App'] | Should -Be 'New App added (2.0) (Programs)'
+        Format-AppChange $byName['Old App'] | Should -Be 'Old App removed (was 1.0) (Programs)'
+        $runs = @(@([pscustomobject]@{ Run = '2026-12-01 03:00'; Step = 'winget apps'; Status = 'OK'; Minutes = 1; Note = '1 updated' }) | Group-Object Run)
+        $data = @(Get-HistorySearchData $runs @{ '2026-12-01 03:00' = 'Report/x.html' } @([pscustomobject]@{ Run = '2026-12-01 03:00'; Before = $before; After = $after }))
+        $data[0].Report | Should -Be 'Report/x.html'
+        $data[0].Lines | Should -Contain 'winget apps: OK - 1 updated'
+        $data[0].Lines | Should -Contain '7-Zip 23.01 -> 24.08 (Programs)'
+        Remove-Item -LiteralPath (Join-Path (Split-Path $after) 'changes.json')
     }
     It 'saves real app lists from this PC' {
         $dir = Join-Path $TestTemp 'apps\real'
@@ -317,5 +353,64 @@ Describe 'Monthly summary' {
             $path | Should -Exist
             Get-Content $path -Raw | Should -BeLike '*Update Windows: December 2026*'
         } finally { $Run.LogRoot = $was }
+    }
+}
+
+Describe 'Support bundle' {
+    BeforeAll {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $logs = Join-Path $TestTemp 'support-logs'
+        $secret = 'https://ntfy.example/very-private-topic'
+        $put = { param($rel, $text) $p = Join-Path $logs $rel; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; Set-Content -LiteralPath $p -Value $text -Encoding UTF8 }
+        & $put 'Full run\2026-12\2026-12-03_030000.log' 'older run'
+        & $put 'Full run\2026-12\2026-12-04_030000.log' "the run`nposting to $secret"
+        & $put 'Report\2026-12\2026-12-04_030000.html' '<html>report</html>'
+        & $put 'Summary\2026-12\2026-12-04.log' 'summary'
+        & $put 'winget apps\2026-12\2026-12-04.log' 'winget log'
+        & $put 'WSL\2026-12\2026-12-04.log' 'wsl log'
+        & $put 'settings.local.psd1' "@{ PushNotifyUrl = '$secret' }"
+        @([pscustomobject]@{ Run = '2026-12-03 03:00'; Step = 'WSL'; Status = 'FAILED (exit code 1)'; Minutes = 1; Note = '' }
+          [pscustomobject]@{ Run = '2026-12-04 03:00'; Step = 'winget apps'; Status = 'OK (warnings)'; Minutes = 2; Note = '' }
+          [pscustomobject]@{ Run = '2026-12-04 03:00'; Step = 'WSL'; Status = 'OK'; Minutes = 1; Note = '' }) |
+            Export-Csv -LiteralPath (Join-Path $logs 'history.csv') -NoTypeInformation -Encoding UTF8
+        $settings = Get-DefaultSettings
+        $settings.PushNotifyUrl = $secret
+        $settings.MinFreeSpaceGB = 33
+        $zip = Export-SupportBundle $logs $settings ([datetime]'2026-12-04 17:00')
+        $entries = @{}
+        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+        try {
+            foreach ($e in $archive.Entries) { $r = New-Object IO.StreamReader($e.Open()); $entries[$e.FullName] = $r.ReadToEnd(); $r.Dispose() }
+        } finally { $archive.Dispose() }
+    }
+
+    It 'is saved in update-logs\Support' { $zip | Should -Be (Join-Path $logs 'Support\support-2026-12-04_1700.zip') }
+    It "holds the last run's transcript, report and summary, and history.csv" {
+        @($entries.Keys | Sort-Object) | Should -Contain 'Full run - 2026-12-04_030000.log'
+        $entries.Keys | Should -Contain 'Report - 2026-12-04_030000.html'
+        $entries.Keys | Should -Contain 'Summary - 2026-12-04.log'
+        $entries.Keys | Should -Contain 'history.csv'
+        $entries.Keys | Should -Not -Contain 'Full run - 2026-12-03_030000.log'
+    }
+    It 'holds the logs of the steps that went wrong in the last run only' {
+        $entries.Keys | Should -Contain 'Step - winget apps - 2026-12-04.log'
+        $entries.Keys | Should -Not -Contain 'Step - WSL - 2026-12-04.log'
+    }
+    It 'never holds settings.local.psd1 or a private value' {
+        $entries.Keys | Should -Not -Contain 'settings.local.psd1'
+        foreach ($t in $entries.Values) { $t | Should -Not -BeLike '*very-private-topic*' }
+        $entries['Full run - 2026-12-04_030000.log'] | Should -BeLike '*posting to (private - left out)*'
+    }
+    It 'describes the PC and the settings changed, without the private ones' {
+        $entries['system.txt'] | Should -BeLike '*Windows: *'
+        $entries['system.txt'] | Should -BeLike '*MinFreeSpaceGB = 33*'
+        $entries['system.txt'] | Should -Not -BeLike '*PushNotifyUrl*'
+    }
+    It 'is not made when there are no runs' {
+        Export-SupportBundle (Join-Path $TestTemp 'no-logs') (Get-DefaultSettings) | Should -BeNullOrEmpty
+    }
+    It 'knows which settings are private' {
+        Test-PrivateSetting 'PushNotifyUrl' | Should -BeTrue
+        Test-PrivateSetting 'MinFreeSpaceGB' | Should -BeFalse
     }
 }

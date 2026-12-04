@@ -70,6 +70,30 @@ function Get-WingetArgs {
     '--accept-source-agreements', '--accept-package-agreements', '--silent', '--disable-interactivity'
 }
 
+# The rows of a table winget prints (winget upgrade, winget list): Name, Id, Version, Available,
+# cut at the header's column starts. Lines before the header and after the table are left out.
+function ConvertFrom-WingetTable([string[]]$Lines) {
+    $all = @($Lines | ForEach-Object { "$_" -replace '^.*\r', '' })   # progress spinners end in \r
+    $h = -1
+    for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i] -match '^Name\s+Id\s+Version') { $h = $i; break } }
+    if ($h -lt 0) { return }
+    $head = $all[$h]
+    $cols = @('Name', 'Id', 'Version', 'Available', 'Source') | Where-Object { $head -match "\b$_\b" } |
+        ForEach-Object { @{ Name = $_; Start = $head.IndexOf($_) } } | Sort-Object { $_.Start }
+    for ($i = $h + 1; $i -lt $all.Count; $i++) {
+        $line = $all[$i]
+        if ($line -match '^-{5,}') { continue }
+        if (-not $line.Trim() -or $line -match '^\d+ (upgrades?|packages?) ') { break }
+        $row = [ordered]@{}
+        for ($c = 0; $c -lt $cols.Count; $c++) {
+            $from = $cols[$c].Start
+            $to = if ($c + 1 -lt $cols.Count) { $cols[$c + 1].Start } else { $line.Length }
+            $row[$cols[$c].Name] = if ($line.Length -gt $from) { $line.Substring($from, [math]::Min($to, $line.Length) - $from).Trim() } else { '' }
+        }
+        [pscustomobject]$row
+    }
+}
+
 # Every installed Python: version -> python.exe (through the py launcher, or just 'python' without it).
 function Get-Pythons {
     $pythons = [ordered]@{}
@@ -308,16 +332,59 @@ function Receive-CleanupSizes($Job) {
 # Sizes of the folders one and two levels below $Root, in bytes: path -> size. Skips links and
 # folders it may not read. Compiled C#, because walking a whole drive in PowerShell takes far too long.
 function Get-FolderSizes([string]$Root) {
-    if (-not ('UpdateWindows.FolderSizes' -as [type])) {
+    Add-FolderSizesType
+    [UpdateWindows.FolderSizer]::Measure($Root)
+}
+
+# Get-FolderSizes for several drives at once, each on its own thread (they're separate disks, so
+# it takes about as long as the slowest one): root -> (path -> size).
+function Get-FolderSizesAll([string[]]$Roots) {
+    if (-not @($Roots).Count) { return @{} }
+    Add-FolderSizesType
+    $all = [UpdateWindows.FolderSizer]::MeasureMany([string[]]@($Roots))
+    $out = @{}
+    foreach ($k in $all.Keys) { $out[$k] = $all[$k] }
+    $out
+}
+
+function Add-FolderSizesType {
+    if (-not ('UpdateWindows.FolderSizer' -as [type])) {
         Add-Type -TypeDefinition @'
-using System; using System.Collections.Generic; using System.IO;
+using System; using System.Collections.Generic; using System.IO; using System.Threading.Tasks;
 namespace UpdateWindows {
-    public static class FolderSizes {
+    public static class FolderSizer {
+        public static Dictionary<string, Dictionary<string, long>> MeasureMany(string[] roots) {
+            var tasks = new Task<Dictionary<string, long>>[roots.Length];
+            for (int i = 0; i < roots.Length; i++) { string r = roots[i]; tasks[i] = Task.Run(() => Measure(r)); }
+            Task.WaitAll(tasks);
+            var all = new Dictionary<string, Dictionary<string, long>>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < roots.Length; i++) all[roots[i]] = tasks[i].Result;
+            return all;
+        }
+        // Each level-1 folder is walked on its own thread: on an SSD that's several times faster.
         public static Dictionary<string, long> Measure(string root) {
-            var sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
             root = root.TrimEnd('\\') + "\\";
+            var sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            var level1 = new List<string>();
+            try {
+                foreach (var d in new DirectoryInfo(root).EnumerateDirectories()) {
+                    if ((d.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    sizes[d.FullName] = 0;   // empty ones are listed too
+                    level1.Add(d.FullName);
+                }
+            } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (System.Security.SecurityException) { }
+            var tasks = new Task<Dictionary<string, long>>[level1.Count];
+            for (int i = 0; i < level1.Count; i++) { string d = level1[i]; tasks[i] = Task.Run(() => Walk(root, d)); }
+            Task.WaitAll(tasks);
+            foreach (var t in tasks) foreach (var kv in t.Result) sizes[kv.Key] = (sizes.ContainsKey(kv.Key) ? sizes[kv.Key] : 0) + kv.Value;
+            return sizes;
+        }
+
+        // Sizes of the level-1 and level-2 folders under root, for everything below start.
+        static Dictionary<string, long> Walk(string root, string start) {
+            var sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
             var stack = new Stack<string>();
-            stack.Push(root);
+            stack.Push(start);
             while (stack.Count > 0) {
                 string dir = stack.Pop();
                 // The level-1 and level-2 folders this one belongs to.
@@ -329,7 +396,7 @@ namespace UpdateWindows {
                     foreach (var f in new DirectoryInfo(dir).EnumerateFileSystemInfos()) {
                         if ((f.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                         if ((f.Attributes & FileAttributes.Directory) != 0) {
-                            // List empty level-1 and level-2 folders too.
+                            // List empty level-2 folders too.
                             if (parts.Length <= 1 && !sizes.ContainsKey(f.FullName)) sizes[f.FullName] = 0;
                             stack.Push(f.FullName);
                         } else {
@@ -346,7 +413,6 @@ namespace UpdateWindows {
 }
 '@
     }
-    [UpdateWindows.FolderSizes]::Measure($Root)
 }
 
 # Prints the biggest folders on a drive: the top level-1 folders, each with its biggest subfolders.

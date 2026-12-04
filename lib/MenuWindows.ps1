@@ -126,6 +126,7 @@ function Show-UnusedApps([string]$Root) {
         Set-UnusedAppsView $ui $box.State
         Show-MenuMessage $form "Left out of the list from now on: $($picked -join ', ').`n`n(UnusedAppsIgnore in the settings, on the Health checks tab.)"
     })
+    Set-WindowTheme $form
     try { [void]$form.ShowDialog() } finally { $form.Dispose() }
     $null
 }
@@ -163,7 +164,7 @@ function Set-UndoView($Ui, $Entry) {
         $row = New-Object Windows.Forms.ListViewItem("$($c.List)")
         $row.Tag = $c
         foreach ($v in @($c.Name, $(if ($c.Before) { $c.Before } else { 'new' }), $(if ($c.After) { $c.After } else { 'removed' }), $(if ($command) { $command } else { "(can't go back from here)" }))) { [void]$row.SubItems.Add("$v") }
-        if (-not $command) { $row.ForeColor = [Drawing.Color]::Gray }
+        if (-not $command) { $row.ForeColor = Get-ThemeColor ([Drawing.Color]::Gray) }
         [void]$Ui.List.Items.Add($row)
     }
 }
@@ -199,6 +200,7 @@ function Show-UndoWindow([string]$Root) {
         }
         Show-MenuMessage $form "Going back to $($change.Name) $($change.Before) in its own window.$(if ($keep) { "`n`n$($change.Name) is in KeepPackages now; remove it there (settings, What gets updated) to let it update again." })"
     })
+    Set-WindowTheme $form
     try { [void]$form.ShowDialog() } finally { $form.Dispose() }
     $null
 }
@@ -242,6 +244,7 @@ function Show-CompareRuns {
         try { Start-Process (Write-RunComparePage $a $b) }
         catch { Show-MenuMessage $form "Couldn't compare them: $_" 'Error' }
     })
+    Set-WindowTheme $form
     try { [void]$form.ShowDialog() } finally { $form.Dispose() }
     $null
 }
@@ -292,6 +295,7 @@ function Show-StartupApps {
         $done = $changes.Count - $failed.Count
         Show-MenuMessage $form ("Switched $done item(s) $(if ($done) { 'from the next sign-in' })." + $(if ($failed.Count) { "`n`nCouldn't switch:`n$($failed -join "`n")" }))
     })
+    Set-WindowTheme $form
     try { [void]$form.ShowDialog() } finally { $form.Dispose() }
     $null
 }
@@ -359,6 +363,7 @@ function Show-ReinstallWindow {
         if ((Show-MenuQuestion $form "Install everything in the ticked lists?`n`nIt runs in a window of its own and can take a while; what's installed already is skipped or updated." 'YesNo' 'Question') -ne 'Yes') { return }
         Start-CommandWindow ($script -replace "`r`n", "`n")
     })
+    Set-WindowTheme $form
     try { [void]$form.ShowDialog() } finally { $form.Dispose() }
     $null
 }
@@ -415,6 +420,7 @@ function Show-LogWindow {
     $ui.Files.add_SelectedIndexChanged({ Set-LogText $ui })
     $ui.Filter.add_TextChanged({ Set-LogText $ui })
     $ui.Steps.SelectedIndex = 0
+    Set-WindowTheme $ui.Form
     try { [void]$ui.Form.ShowDialog() } finally { $ui.Form.Dispose() }
     $null
 }
@@ -474,6 +480,7 @@ function Show-OldDrivers {
         Set-OldDriversView $ui $box.Drivers
         Show-MenuMessage $form ("Removed $($removed.Count), freeing $(Format-Size ($removed | Measure-Object Bytes -Sum).Sum)." + $(if ($kept.Count) { "`n`nKept (still in use, or refused):`n$($kept -join "`n")" }))
     })
+    Set-WindowTheme $form
     try { [void]$form.ShowDialog() } finally { $form.Dispose() }
     $null
 }
@@ -533,6 +540,7 @@ function Show-BiggestFiles {
     $open = { if ($ui.List.SelectedItems.Count) { Show-FileInExplorer $ui.List.SelectedItems[0].Tag } }
     $ui.OpenButton.add_Click($open)
     $ui.List.add_DoubleClick($open)
+    Set-WindowTheme $form
     try { [void]$form.ShowDialog() } finally { $form.Dispose() }
     $null
 }
@@ -568,7 +576,7 @@ function Set-DuplicatesView($Ui, $State) {
             $row = New-Object Windows.Forms.ListViewItem("$p", $lg)
             $row.Tag = "$p"
             [void]$row.SubItems.Add((Format-Size $g.Bytes))
-            if ($shade) { $row.BackColor = [Drawing.Color]::FromArgb(236, 242, 250) }
+            if ($shade) { $row.BackColor = Get-ThemeColor ([Drawing.Color]::FromArgb(236, 242, 250)) }
             [void]$Ui.List.Items.Add($row)
         }
         $shade = -not $shade
@@ -595,6 +603,7 @@ function Show-DuplicateFiles {
         Set-DuplicatesView $ui $box.State
         Show-MenuMessage $form ("Sent $($gone.Count) to the Recycle Bin." + $(if ($failed.Count) { "`n`nCouldn't move:`n$($failed -join "`n")" }))
     })
+    Set-WindowTheme $form
     try { [void]$form.ShowDialog() } finally { $form.Dispose() }
     $null
 }
@@ -676,7 +685,7 @@ function New-DashboardForm($Data) {
 function Set-DashboardView($Ui, $Data) {
     $h = if ($Data.Health) { $Data.Health } else { $Data.Fresh }
     $Ui.Score.Text = if ($h) { "$($h.Score)" } else { '?' }
-    $Ui.Score.ForeColor = if (-not $h) { [Drawing.Color]::Gray } elseif ($h.Score -ge 85) { [Drawing.Color]::FromArgb(26, 127, 55) } elseif ($h.Score -ge 60) { [Drawing.Color]::FromArgb(176, 128, 0) } else { [Drawing.Color]::FromArgb(209, 36, 47) }
+    $Ui.Score.ForeColor = Get-ThemeColor $(if (-not $h) { [Drawing.Color]::Gray } elseif ($h.Score -ge 85) { [Drawing.Color]::FromArgb(26, 127, 55) } elseif ($h.Score -ge 60) { [Drawing.Color]::FromArgb(176, 128, 0) } else { [Drawing.Color]::FromArgb(209, 36, 47) })
     $when = if ($Data.Health -and $Data.Health.When) { " (worked out at the run of $($Data.Health.When))" } elseif ($h) { ' (from the last results and the free space now)' } else { '' }
     $Ui.Summary.Text = "Health $(if ($h) { "$($h.Score) of 100" } else { 'not known yet - it comes with the first run' })$when.`n" +
                        "Last run: $(if ($Data.LastRun) { "$($Data.LastRun), $($Data.LastResult)" } else { 'none yet' }).`n" +
@@ -716,6 +725,7 @@ function Show-Dashboard([string]$Root) {
     $timer = New-Object Windows.Forms.Timer -Property @{ Interval = 60000 }
     $timer.add_Tick({ Set-DashboardView $ui (& $data) }.GetNewClosure())
     $timer.Start()
+    Set-WindowTheme $form
     try { [void]$form.ShowDialog() } finally { $timer.Dispose(); $form.Dispose() }
     $null
 }

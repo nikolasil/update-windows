@@ -740,3 +740,39 @@ Describe 'Settings search, Gaming Services and safety restore points' {
         Should -Invoke Checkpoint-Computer -Times 1 -Exactly
     }
 }
+
+Describe 'Dark windows' {
+    It 'brightens the light-theme colours on a dark window, and leaves them otherwise' {
+        $dim = [Drawing.Color]::DimGray
+        (ConvertTo-ThemeColor $dim -Dark).ToArgb() | Should -Be ([Drawing.Color]::FromArgb(170, 170, 170)).ToArgb()
+        (ConvertTo-ThemeColor $dim).ToArgb() | Should -Be $dim.ToArgb()
+        (ConvertTo-ThemeColor ([Drawing.SystemColors]::ControlText) -Dark).ToArgb() | Should -Be ([Drawing.Color]::FromArgb(232, 232, 232)).ToArgb()
+        (ConvertTo-ThemeColor ([Drawing.Color]::Orange) -Dark).ToArgb() | Should -Be ([Drawing.Color]::Orange).ToArgb()
+    }
+    It 'makes a window and what is in it dark, also what is added later' {
+        $ui = New-ListWindow 'Test'
+        $button = $ui.Bar.Controls[0]
+        try {
+            Set-WindowTheme $ui.Form -Dark
+            $ui.Form.BackColor.ToArgb() | Should -Be ([Drawing.Color]::FromArgb(32, 32, 32)).ToArgb()
+            $ui.List.BackColor.ToArgb() | Should -Be ([Drawing.Color]::FromArgb(43, 43, 43)).ToArgb()
+            $ui.List.OwnerDraw | Should -BeTrue
+            "$($button.FlatStyle)" | Should -Be 'Flat'
+            $label = New-Object Windows.Forms.Label -Property @{ ForeColor = [Drawing.Color]::DimGray }
+            $ui.Bar.Controls.Add($label)
+            $label.ForeColor.ToArgb() | Should -Be ([Drawing.Color]::FromArgb(170, 170, 170)).ToArgb()
+            (Get-ThemeColor ([Drawing.Color]::Gray)).ToArgb() | Should -Be ([Drawing.Color]::FromArgb(150, 150, 150)).ToArgb()
+        } finally { $ui.Form.Dispose() }
+    }
+    It 'leaves a window as it is when Windows uses the light theme' {
+        $ui = New-ListWindow 'Test'
+        try {
+            $before = $ui.Form.BackColor
+            Set-WindowTheme $ui.Form -Dark:$false
+            $ui.Form.BackColor | Should -Be $before
+            $ui.List.OwnerDraw | Should -BeFalse
+            (Get-ThemeColor ([Drawing.Color]::Gray)).ToArgb() | Should -Be ([Drawing.Color]::Gray).ToArgb()
+        } finally { $ui.Form.Dispose() }
+    }
+    It 'reads whether Windows uses the dark theme' { Test-DarkMode | Should -BeOfType [bool] }
+}

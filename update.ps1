@@ -34,6 +34,7 @@ param(
 
 . (Join-Path $PSScriptRoot 'lib\StepHelpers.ps1')
 . (Join-Path $PSScriptRoot 'lib\Session.ps1')
+. (Join-Path $PSScriptRoot 'lib\Theme.ps1')
 . (Join-Path $PSScriptRoot 'lib\Settings.ps1')
 . (Join-Path $PSScriptRoot 'lib\SettingsWindow.ps1')
 . (Join-Path $PSScriptRoot 'lib\Menu.ps1')
