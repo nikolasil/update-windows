@@ -37,6 +37,9 @@ Describe 'Checks before the run' {
     It 'a full battery only warns' {
         $r = Test-With @{ HasBattery = $true; OnBattery = $true; BatteryPercent = 90 }
         $r.Problems | Should -BeNullOrEmpty
+        $r.OnBattery | Should -BeTrue
+        $r.Warnings[-1] | Should -BeLike 'On battery: the heavy checks*'
+        (Test-With @{ HasBattery = $true; OnBattery = $true; BatteryPercent = 90 } @{ LightRunOnBattery = $false }).Warnings.Count | Should -Be 1
         $r.Warnings | Should -BeLike '*on battery*'
     }
     It 'RequireACPower cancels on battery' {

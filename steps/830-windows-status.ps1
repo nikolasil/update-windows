@@ -38,7 +38,7 @@
             foreach ($c in @(Get-CrashSummary @(Get-CrashEvents $since)) | Select-Object -First 8) {
                 $why = @($c.Module, $(if ($c.Hint) { "$($c.Code) $($c.Hint)" } else { $c.Code })) | Where-Object { $_ }
                 Write-Host ("  {0,3} x {1} {2} ({3}){4}" -f $c.Count, $c.App, $c.Version, ($why -join ', '),
-                    $(if ($c.Fixed) { " - updated to $($c.Now) since, which may have fixed it" }))
+                    $(if ($c.Fixed) { " - updated to $($c.Now) since, which may have fixed it" } elseif ($c.Count -ge 3 -and ($fix = Get-CrashFixHint $c.App)) { " - $fix" }))
             }
         }
         if ($hangs.Count) {

@@ -168,6 +168,7 @@ try {
         exit 1
     }
     foreach ($w in $preflight.Warnings) { Write-Host $w -ForegroundColor Yellow }
+    $Run.OnBattery = $preflight.OnBattery   # steps marked Heavy wait (LightRunOnBattery)
 
     if ($Check) {
         Write-Host 'Checking for updates - nothing will be installed.' -ForegroundColor Cyan
@@ -267,6 +268,7 @@ try {
         $info.Usual = Get-UsualMinutes (Get-RunHistory)
         $info.Slow = @(Get-SlowSteps $info.Usual)
         $info.ReportPath = Write-RunReport $info
+        [void](Write-MonthPage)
         [void](Write-HistoryPage)
     } catch {
         Write-Host "Couldn't write the HTML report: $_" -ForegroundColor Yellow

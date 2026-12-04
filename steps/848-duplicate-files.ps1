@@ -4,6 +4,7 @@
 # installed (they ship identical files on purpose) and this script's driver backups are left out. Files count as the same when their size and samples of their content match.
 @{
     Name    = 'Duplicate files'
+    Heavy   = $true   # waits for a run on the charger (LightRunOnBattery)
     Timeout = 60
     When    = { $Settings.DuplicateFilesEveryDays -gt 0 }
     Run     = {

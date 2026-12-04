@@ -242,3 +242,50 @@ Describe 'What changed (app lists)' {
         @(Compare-AppLists $dir $dir) | Should -HaveCount 0
     }
 }
+
+Describe 'Monthly summary' {
+    It 'sums up a month' {
+        $history = @(
+            [pscustomobject]@{ Run = '2026-11-30 03:00'; Step = 'npm'; Status = 'FAILED (x)'; Minutes = '9'; Note = '' }
+            [pscustomobject]@{ Run = '2026-12-01 03:00'; Step = 'npm'; Status = 'OK'; Minutes = '1'; Note = '' }
+            [pscustomobject]@{ Run = '2026-12-01 03:00'; Step = 'pip'; Status = 'OK (warnings)'; Minutes = '2'; Note = 'one warned' }
+            [pscustomobject]@{ Run = '2026-12-02 03:00'; Step = 'npm'; Status = 'FAILED (exit code 1)'; Minutes = '1'; Note = 'broke' }
+            [pscustomobject]@{ Run = '2026-12-03 03:00'; Step = 'npm'; Status = 'OK'; Minutes = '1'; Note = '' }
+        )
+        $trends = @(
+            [pscustomobject]@{ Run = '2026-12-01 03:00'; Measure = 'App crashes'; Item = ''; Value = '2' }
+            [pscustomobject]@{ Run = '2026-12-02 03:00'; Measure = 'App crashes'; Item = ''; Value = '3' }
+            [pscustomobject]@{ Run = '2026-12-01 03:00'; Measure = 'Drive wear %'; Item = 'SSD'; Value = '4' }
+            [pscustomobject]@{ Run = '2026-12-03 03:00'; Measure = 'Drive wear %'; Item = 'SSD'; Value = '5' }
+        )
+        $space = @(
+            [pscustomobject]@{ Run = '2026-12-01 03:00'; Drive = 'C:'; FreeGB = '100'; SizeGB = '400' }
+            [pscustomobject]@{ Run = '2026-12-03 03:00'; Drive = 'C:'; FreeGB = '90.5'; SizeGB = '400' }
+        )
+        $changes = @(
+            [pscustomobject]@{ List = 'npm'; Name = 'typescript'; Before = '5.3'; After = '5.4' }
+            [pscustomobject]@{ List = 'npm'; Name = 'typescript'; Before = '5.4'; After = '5.5' }
+            [pscustomobject]@{ List = 'winget'; Name = 'New.App'; Before = $null; After = '1.0' }
+        )
+        $s = Get-MonthSummary '2026-12' $history $trends $space $changes
+        $s.Runs | Should -Be 3
+        @($s.OK, $s.Warned, $s.Failed) | Should -Be @(1, 1, 1)
+        $s.Problems[0].Step | Should -Be 'npm'
+        $s.Problems[0].Failed | Should -Be 1
+        $s.Updated | Should -HaveCount 1
+        "$($s.Updated[0].From) -> $($s.Updated[0].To)" | Should -Be '5.3 -> 5.5'
+        $s.Added | Should -HaveCount 1
+        $s.Drives[0].Last - $s.Drives[0].First | Should -Be -9.5
+        $s.Health['App crashes'] | Should -Be 5
+        "$($s.Wear[0].First) -> $($s.Wear[0].Last)" | Should -Be '4 -> 5'
+    }
+    It 'writes the page' {
+        $was = $Run.LogRoot
+        $Run.LogRoot = Join-Path $TestTemp 'month-logs'
+        try {
+            $path = Write-MonthPage '2026-12'
+            $path | Should -Exist
+            Get-Content $path -Raw | Should -BeLike '*Update Windows: December 2026*'
+        } finally { $Run.LogRoot = $was }
+    }
+}

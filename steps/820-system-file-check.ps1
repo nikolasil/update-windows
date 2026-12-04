@@ -3,6 +3,7 @@
 # Takes 10-30 minutes, so it only runs every SystemFileCheckEveryDays days (0 = never).
 @{
     Name    = 'System file check'
+    Heavy   = $true   # waits for a run on the charger (LightRunOnBattery)
     Timeout = 120
     When    = { $Settings.SystemFileCheckEveryDays -gt 0 }
     Run     = {

@@ -8,6 +8,7 @@
 #   Requires  commands that must exist, e.g. 'choco'; otherwise the step is left out
 #   When      scriptblock; the step is left out when it returns false (e.g. a setting is off)
 #   Timeout   minutes before the step is stopped (StepTimeouts in settings.psd1 overrides it)
+#   Heavy     $true for a long, battery-hungry step: left out on battery (LightRunOnBattery)
 #   Variables hashtable of extra variables to pass into Run (and Check)
 #   Check     optional scriptblock for update.cmd -Check: finds what Run would update without
 #             changing anything, and says so with Set-StepNote (e.g. '3 available')
@@ -49,6 +50,7 @@ function Get-StepSkipReason([hashtable]$Step) {
         if ($tool -and -not (Test-Tool $tool)) { return "$tool is not installed" }
     }
     if ($Step.When -and -not (& $Step.When)) { return 'turned off in settings' }
+    if ($Step.Heavy -and $Run.OnBattery -and $Run.Settings.LightRunOnBattery) { return 'on battery - waits for a run on the charger (LightRunOnBattery)' }
     $null
 }
 

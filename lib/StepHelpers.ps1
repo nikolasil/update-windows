@@ -1609,6 +1609,15 @@ function Get-CrashSummary($Events, [scriptblock]$CurrentVersion = { param($p) if
     } | Sort-Object Count -Descending)
 }
 
+# What usually fixes an app that keeps crashing, for the ones where something specific does.
+function Get-CrashFixHint([string]$App) {
+    switch ($App) {
+        'GamingServices.exe' { "the menu's Repair Gaming Services usually fixes this" }
+        'PhoneExperienceHost.exe' { 'Phone Link: Settings > Apps > Installed apps > Phone Link > Advanced options > Repair' }
+        default { $null }
+    }
+}
+
 # The app crashes since $Since from the Application log: App, Version, Module, Code, Path, Time.
 function Get-CrashEvents([datetime]$Since) {
     foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error'; Id = 1000; StartTime = $Since } -ErrorAction SilentlyContinue)) {

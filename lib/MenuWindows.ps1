@@ -101,6 +101,7 @@ function Show-UnusedApps([string]$Root) {
             $answer = Show-MenuQuestion $form "Uninstall $name ($(Format-Size ([double]$app.Bytes)))?`n`nIts own uninstaller opens: follow it there." 'YesNoCancel'
             if ($answer -eq 'Cancel') { break }
             if ($answer -ne 'Yes') { continue }
+            if (-not $started.Count) { $form.UseWaitCursor = $true; [void](New-SafetyRestorePoint "uninstalling $name"); $form.UseWaitCursor = $false }
             try { Start-Uninstall $command; $started += $name } catch { $skipped += "$name ($_)" }
         }
         $before = @($box.State.Apps | ForEach-Object Name)
@@ -190,6 +191,7 @@ function Show-UndoWindow([string]$Root) {
         $question = "Put $($change.Name) back to $($change.Before)?`n`nThis runs, in a window of its own:`n$command" +
                     $(if ($keep) { "`n`nAnd later runs keep it at that version (KeepPackages)." })
         if ((Show-MenuQuestion $form $question 'YesNo' 'Warning') -ne 'Yes') { return }
+        $form.UseWaitCursor = $true; [void](New-SafetyRestorePoint "going back to $($change.Name) $($change.Before)"); $form.UseWaitCursor = $false
         Start-CommandWindow $command
         if ($keep) {
             try { [void](Add-LocalSettingItems $Root 'KeepPackages' @("$($change.Name)")) }
@@ -460,6 +462,7 @@ function Show-OldDrivers {
         $size = Format-Size ($picked | Measure-Object Bytes -Sum).Sum
         if ((Show-MenuQuestion $form "Remove $($picked.Count) old driver version(s) ($size) from Windows' driver store?`n`nThis can't be undone from here, but a newer version of each stays installed." 'YesNo' 'Warning') -ne 'Yes') { return }
         $form.UseWaitCursor = $true
+        [void](New-SafetyRestorePoint 'removing old driver versions')
         $removed = @(); $kept = @()
         foreach ($d in $picked) {
             [Windows.Forms.Application]::DoEvents()

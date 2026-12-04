@@ -34,6 +34,12 @@
     # Laptops: cancel when not plugged in at all ($true), or only when the battery is below
     # MinBatteryPercent ($false).
     RequireACPower           = $false
+    # Laptops on battery: leave out the heavy checks (Defender scan, duplicate files, system file
+    # check) until a run on the charger.
+    LightRunOnBattery        = $true
+    # Make a restore point before the menu removes drivers, uninstalls an app or goes back to an
+    # older version (Windows makes at most one a day).
+    RestorePointBeforeChanges = $true
     MinBatteryPercent        = 50
     # Run on a metered connection (phone hotspot, capped plan)? Updates can download several GB.
     AllowMeteredConnection   = $false

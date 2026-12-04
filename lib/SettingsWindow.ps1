@@ -151,6 +151,7 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
     $tip = New-Object Windows.Forms.ToolTip
     $editors = [ordered]@{}
     $pages = [ordered]@{}
+    $rows = New-Object Collections.Generic.List[object]   # for the search box
 
     foreach ($name in $Help.Keys) {
         $section = $Help[$name].Section
@@ -195,6 +196,7 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
         [void]$grid.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
         $grid.Controls.Add($cell, 0, $row)
         $grid.Controls.Add($reset, 1, $row)
+        $rows.Add([pscustomobject]@{ Name = $name; Text = "$name $(Get-SettingLabel $name) $text"; Section = $section; Controls = @($cell, $reset) })
     }
 
     # At the end of the Cleanup tab: run the cleanup now (Show-SettingsWindow handles the click).
@@ -217,7 +219,14 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
         $grid.RowCount = $row + 1
         [void]$grid.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
         $grid.Controls.Add($cell, 0, $row)
+        $rows.Add([pscustomobject]@{ Name = ''; Text = 'clean up now cleanup disk'; Section = 'Cleanup'; Controls = @($cell) })
     }
+
+    # A search box above the tabs: only the settings whose name or help has the words stay.
+    $searchBar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Top'; Height = 34; Padding = '6,5,6,0' }
+    $search = New-Object Windows.Forms.TextBox -Property @{ Width = 260 }
+    $found = New-Object Windows.Forms.Label -Property @{ AutoSize = $true; Padding = '8,4,0,0'; ForeColor = [Drawing.Color]::DimGray }
+    $searchBar.Controls.AddRange(@((New-Object Windows.Forms.Label -Property @{ Text = 'Find a setting:'; AutoSize = $true; Padding = '0,4,0,0' }), $search, $found))
 
     # The bottom bar: the defaults, import and export on the left; Cancel, Save and a note on the right.
     $bottom = New-Object Windows.Forms.Panel -Property @{ Dock = 'Bottom'; Height = 44 }
@@ -244,11 +253,34 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
     $bar.Controls.AddRange(@($cancel, $save, $note))
     $left.Controls.AddRange(@($defaults, $import, $export))
     $bottom.Controls.Add($bar); $bottom.Controls.Add($left)
-    $form.Controls.Add($tabs); $form.Controls.Add($bottom)
+    $form.Controls.Add($tabs); $form.Controls.Add($searchBar); $form.Controls.Add($bottom)
     $form.AcceptButton = $save; $form.CancelButton = $cancel
 
     @{ Form = $form; Editors = $editors; SaveButton = $save; CleanupButton = $cleanup; CleanupTotal = $cleanupTotal
-       DefaultsButton = $defaults; RestoreDefaults = $restoreDefaults; Note = $note; ImportButton = $import; ExportButton = $export }
+       DefaultsButton = $defaults; RestoreDefaults = $restoreDefaults; Note = $note; ImportButton = $import; ExportButton = $export
+       Tabs = $tabs; Rows = $rows; Search = $search; Found = $found }
+}
+
+# Shows only the settings whose name or help has every word of $Text (all with none), says how many
+# on each tab, and goes to the first tab with any. Returns the names shown.
+function Set-SettingsFilter($Ui, [string]$Text) {
+    $words = @("$Text".Trim() -split '\s+' | Where-Object { $_ })
+    $shown = @(); $perTab = @{}
+    foreach ($r in $Ui.Rows) {
+        $hit = -not @($words | Where-Object { $r.Text.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count
+        foreach ($c in $r.Controls) { $c.Visible = $hit }
+        if ($hit) { $perTab[$r.Section] = 1 + [int]$perTab[$r.Section]; if ($r.Name) { $shown += $r.Name } }
+    }
+    $first = $null
+    foreach ($page in $Ui.Tabs.TabPages) {
+        if (-not $page.Tag) { $page.Tag = $page.Text }
+        $n = [int]$perTab[$page.Tag]
+        $page.Text = if ($words.Count) { "$($page.Tag) ($n)" } else { $page.Tag }
+        if ($n -and -not $first) { $first = $page }
+    }
+    if ($words.Count -and $first) { $Ui.Tabs.SelectedTab = $first }
+    $Ui.Found.Text = if (-not $words.Count) { '' } elseif ($shown.Count) { "$($shown.Count) found" } else { 'none found' }
+    $shown
 }
 
 # Reads an exported settings file over settings.psd1 ($MainPath): @{ Values; Problems } (Problems:
@@ -285,6 +317,7 @@ function Show-SettingsWindow([string]$Root) {
     $current = Read-Settings $mainPath $localPath
     $ui = New-SettingsForm (Get-SettingsHelp $mainPath) $current $base (Get-StepNames $Root)
     $form = $ui.Form; $editors = $ui.Editors
+    $ui.Search.add_TextChanged({ [void](Set-SettingsFilter $ui $ui.Search.Text) })
 
     # No GetNewClosure here: the handler runs inside this function (during ShowDialog), so it sees
     # these variables and the script's functions; a closure would see neither of the functions.

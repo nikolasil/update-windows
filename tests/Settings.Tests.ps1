@@ -659,3 +659,47 @@ Describe 'Duplicates window and the tray windows' {
         Should -Invoke Invoke-MenuItem -Times 1 -Exactly -ParameterFilter { $Item.Action -eq 'Logs' }
     }
 }
+
+Describe 'Settings search, Gaming Services and safety restore points' {
+    It 'shows only the settings that match, and says how many on each tab' {
+        $base = Read-Settings (Join-Path $RepoRoot 'settings.psd1') $null
+        $ui = New-SettingsForm (Get-SettingsHelp (Join-Path $RepoRoot 'settings.psd1')) $base $base @()
+        $shown = @(Set-SettingsFilter $ui 'battery')
+        $shown | Should -Contain 'LightRunOnBattery'
+        $shown | Should -Contain 'MinBatteryPercent'
+        $shown | Should -Not -Contain 'ScheduleTime'
+        $ui.Found.Text | Should -Be "$($shown.Count) found"
+        @($ui.Tabs.TabPages | Where-Object { $_.Text -match '\(\d+\)$' }).Count | Should -Be $ui.Tabs.TabPages.Count
+        @(Set-SettingsFilter $ui 'no such words here xyz') | Should -BeNullOrEmpty
+        $ui.Found.Text | Should -Be 'none found'
+        @(Set-SettingsFilter $ui '').Count | Should -Be (Get-DefaultSettings).Count
+        $ui.Tabs.TabPages[0].Text | Should -Not -Match '\('
+        $ui.Form.Dispose()
+    }
+    It 'repairs Gaming Services by reinstalling it from the Store' {
+        $c = Get-GamingServicesRepairCommand
+        $c | Should -BeLike '*Remove-AppxPackage -AllUsers*'
+        $c | Should -BeLike '*winget install --id 9MWPM2CQNLHN --source msstore*'
+        Get-CrashFixHint 'GamingServices.exe' | Should -BeLike "*Repair Gaming Services*"
+        Get-CrashFixHint 'other.exe' | Should -BeNullOrEmpty
+    }
+    It 'asks before repairing Gaming Services, and makes a restore point first' {
+        Mock Get-AppxPackage { [pscustomobject]@{ Name = 'Microsoft.GamingServices' } }
+        Mock New-SafetyRestorePoint { 'made' }
+        Mock Start-CommandWindow { }
+        $item = Get-MenuItems $false | Where-Object Action -eq 'RepairGaming'
+        Invoke-MenuItem $item $RepoRoot @() { $false } | Should -BeNullOrEmpty
+        Should -Invoke Start-CommandWindow -Times 0 -Exactly
+        Invoke-MenuItem $item $RepoRoot @() { $true } | Should -BeLike 'Reinstalling Gaming Services*'
+        Should -Invoke New-SafetyRestorePoint -Times 1 -Exactly
+        Should -Invoke Start-CommandWindow -Times 1 -Exactly
+    }
+    It 'makes a safety restore point only when RestorePointBeforeChanges is on' {
+        Mock Enable-ComputerRestore { }
+        Mock Checkpoint-Computer { }
+        New-SafetyRestorePoint 'x' | Should -Be 'made'
+        $Run.Settings.RestorePointBeforeChanges = $false
+        try { New-SafetyRestorePoint 'x' | Should -Be 'off' } finally { $Run.Settings.RestorePointBeforeChanges = $true }
+        Should -Invoke Checkpoint-Computer -Times 1 -Exactly
+    }
+}

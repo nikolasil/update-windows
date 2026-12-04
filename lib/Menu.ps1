@@ -17,6 +17,8 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = "Runs the Disk cleanup step only (what it removes is on the Cleanup tab of the settings). $CleanupTotal" }
         @{ Key = 'unused'; Tab = 'Update'; Label = 'Show the unused apps'; Action = 'UnusedApps'
            Help = "Apps you haven't opened in a while and the space they take (as of the last run). Tick some to uninstall them, or to leave them out of the list." }
+        @{ Key = 'gaming'; Tab = 'Update'; Label = 'Repair Gaming Services'; Action = 'RepairGaming'
+           Help = 'Reinstalls Microsoft Gaming Services (Xbox app games and Game Pass): the usual fix when it keeps crashing, or games won''t install or start.' }
         @{ Key = 'duplicates'; Tab = 'Update'; Label = 'Remove duplicate files'; Action = 'Duplicates'
            Help = 'The files stored more than once that the last search found: tick the copies to send to the Recycle Bin.' }
         @{ Key = 'biggest'; Tab = 'Update'; Label = 'Show the biggest files'; Action = 'Biggest'
@@ -135,6 +137,13 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
         'OldDrivers' { return Show-OldDrivers }
         'Biggest' { return Show-BiggestFiles }
         'Duplicates' { return Show-DuplicateFiles }
+        'RepairGaming' {
+            if (-not @(Get-AppxPackage -AllUsers Microsoft.GamingServices -ErrorAction SilentlyContinue).Count) { return "Gaming Services isn't installed." }
+            if (-not (& $AskYesNo "Reinstall Gaming Services?`n`nIt's removed and installed again from the Microsoft Store, in a window of its own. Xbox app games stay installed; close them first.")) { return $null }
+            [void](New-SafetyRestorePoint 'repairing Gaming Services')
+            Start-CommandWindow (Get-GamingServicesRepairCommand)
+            return 'Reinstalling Gaming Services in its own window. Restart the PC afterwards.'
+        }
         'Logs' { return Show-LogWindow }
         'Startup' { return Show-StartupApps }
         'Reinstall' { return Show-ReinstallWindow }
@@ -343,6 +352,25 @@ function New-RestorePointNow {
     } catch { return "Couldn't make a restore point: $_" }
     if ($declined) { return 'Windows makes at most one restore point a day, and there is one from the last 24 hours already.' }
     'Made a restore point.'
+}
+
+# Before the menu changes something hard to undo (removing drivers, uninstalling, going back to an
+# older version): a restore point, with RestorePointBeforeChanges. Windows makes at most one a day,
+# so there may already be one from today's run instead. Returns what happened, for the log only.
+function New-SafetyRestorePoint([string]$What) {
+    if (-not $Run.Settings.RestorePointBeforeChanges) { return 'off' }
+    try {
+        Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction Stop
+        Checkpoint-Computer -Description "Before $What (Update Windows)" -RestorePointType MODIFY_SETTINGS -WarningVariable declined -WarningAction SilentlyContinue -ErrorAction Stop
+        if ($declined) { 'one from the last 24 hours already' } else { 'made' }
+    } catch { "couldn't: $_" }
+}
+
+# The command that reinstalls Microsoft Gaming Services (Xbox app games, Game Pass): removing the
+# package and installing it again from the Store is the usual fix when it keeps crashing.
+function Get-GamingServicesRepairCommand {
+    "Get-AppxPackage -AllUsers Microsoft.GamingServices | Remove-AppxPackage -AllUsers`n" +
+    'winget install --id 9MWPM2CQNLHN --source msstore --accept-package-agreements --accept-source-agreements'
 }
 
 function Show-RestorePoints {

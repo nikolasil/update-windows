@@ -84,6 +84,18 @@ Describe 'Step selection' {
     It 'When = false leaves a step out' {
         Get-StepSkipReason @{ Name = 'x'; When = { $false }; Run = {} } | Should -BeLike '*settings'
     }
+    It 'a heavy step waits for a run on the charger' {
+        $Run.OnBattery = $true
+        try {
+            Get-StepSkipReason @{ Name = 'x'; Heavy = $true; Run = {} } | Should -BeLike 'on battery*'
+            Get-StepSkipReason @{ Name = 'x'; Run = {} } | Should -BeNullOrEmpty
+            $Run.Settings.LightRunOnBattery = $false
+            Get-StepSkipReason @{ Name = 'x'; Heavy = $true; Run = {} } | Should -BeNullOrEmpty
+        } finally { $Run.OnBattery = $false; $Run.Settings.LightRunOnBattery = $true }
+    }
+    It 'the heavy steps are marked' {
+        foreach ($n in 'Defender scan', 'Duplicate files', 'System file check') { (Get-TestStep $n).Heavy | Should -BeTrue }
+    }
 }
 
 Describe 'Running steps' {

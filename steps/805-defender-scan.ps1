@@ -3,6 +3,7 @@
 # when another antivirus is in charge.
 @{
     Name    = 'Defender scan'
+    Heavy   = $true   # waits for a run on the charger (LightRunOnBattery)
     Timeout = 60
     When    = { $Settings.DefenderScanEveryDays -gt 0 }
     Run     = {

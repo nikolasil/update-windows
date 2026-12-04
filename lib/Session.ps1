@@ -43,6 +43,8 @@ function Get-DefaultSettings {
         MinFreeSpaceGB           = 10
         RequireACPower           = $false
         MinBatteryPercent        = 50
+        LightRunOnBattery        = $true
+        RestorePointBeforeChanges = $true
         AllowMeteredConnection   = $false
         CancelIfRestartPending   = $false
         StepTimeoutMinutes       = 60
@@ -335,7 +337,10 @@ function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-Preflight
     if ($State.UpdateServiceOff) { $warnings += 'The Windows Update service is disabled, so the Windows Update step will fail.' }
     if ($State.InstallerRunning) { $warnings += 'Another installation is running - some installers may wait for it or fail.' }
 
-    @{ Problems = $problems; Warnings = $warnings; LowSpace = $lowSpace }
+    if ($State.OnBattery -and $Settings.LightRunOnBattery -and -not $problems.Count) {
+        $warnings += 'On battery: the heavy checks (Defender scan, duplicate files, system file check) wait for a run on the charger (LightRunOnBattery).'
+    }
+    @{ Problems = $problems; Warnings = $warnings; LowSpace = $lowSpace; OnBattery = [bool]$State.OnBattery }
 }
 
 # Toast XML. $OpenPath (optional): a file that opens when the notification is clicked.
