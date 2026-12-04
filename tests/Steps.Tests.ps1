@@ -117,10 +117,14 @@ Describe 'npm global packages' {
             }
         }
     }
+    It 'checks outdated packages and npm itself' {
+        (Invoke-StepBody $step -Check).Note | Should -Be '1 available, npm 10.0.0 -> 11.0.0'
+    }
     It 'keeps npm when the newest one needs a newer Node.js' {
         Set-Fake node { 'v20.1.0' }
         $r = Invoke-StepBody $step @{ Results = @{ 'Node.js' = 'OK' } }
-        $r.Note | Should -Be '2 package changes, npm 11.0.0 needs a newer Node.js'
+        $r.Note | Should -Be '1 updated, npm 11.0.0 needs a newer Node.js'
+        Get-FakeCalls npm | Should -Contain 'npm update -g'
         Get-FakeCalls npm | Where-Object { $_ -like 'npm install*' } | Should -BeNullOrEmpty
     }
     It 'updates npm when the installed Node.js is new enough' {
@@ -131,11 +135,36 @@ Describe 'npm global packages' {
     It 'leaves npm alone when the Node.js step failed' {
         Set-Fake node { 'v24.1.0' }
         $r = Invoke-StepBody $step @{ Results = @{ 'Node.js' = 'FAILED (boom)' } }
-        $r.Note | Should -Be '2 package changes'
+        $r.Note | Should -Be '1 updated'
         Get-FakeCalls npm | Where-Object { $_ -like 'npm view*' } | Should -BeNullOrEmpty
     }
-    It 'checks outdated packages and npm itself' {
-        (Invoke-StepBody $step -Check).Note | Should -Be '1 available, npm 10.0.0 -> 11.0.0'
+    It "doesn't reinstall everything when nothing is outdated (an outdated npm itself doesn't count)" {
+        Set-Fake node { 'v24.1.0' }
+        Set-Fake npm {
+            $global:LASTEXITCODE = 0
+            switch ($args -join ' ') {
+                'outdated -g --json'      { '{"npm":{"current":"10.0.0","latest":"10.1.0"}}'; $global:LASTEXITCODE = 1 }
+                '-v'                      { '10.1.0' }
+                'view npm@latest version' { '10.1.0' }
+            }
+        }
+        $r = Invoke-StepBody $step @{ Results = @{ 'Node.js' = 'OK' } }
+        $r.Note | Should -Be 'nothing to update'
+        Get-FakeCalls npm | Should -Not -Contain 'npm update -g'
+    }
+    It 'updates anyway when the outdated list fails' {
+        Set-Fake node { 'v24.1.0' }
+        Set-Fake npm {
+            $global:LASTEXITCODE = 0
+            switch ($args -join ' ') {
+                'outdated -g --json'      { '{"error":{"code":"ENOTFOUND"}}'; $global:LASTEXITCODE = 1 }
+                '-v'                      { '10.1.0' }
+                'view npm@latest version' { '10.1.0' }
+            }
+        }
+        $r = Invoke-StepBody $step @{ Results = @{ 'Node.js' = 'OK' } }
+        $r.Note | Should -Be 'packages updated'
+        Get-FakeCalls npm | Should -Contain 'npm update -g'
     }
 }
 
