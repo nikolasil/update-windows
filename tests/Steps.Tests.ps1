@@ -75,6 +75,35 @@ Describe 'winget apps' {
         $r.ExitCode | Should -Not -Be 0
         Get-FakeCalls winget | Where-Object { $_ -like 'winget upgrade --id *' } | Should -BeNullOrEmpty
     }
+    It "counts a package as updated when its installer fails but it's at the new version" {
+        Set-Fake winget {
+            if ($args -contains '--all') {
+                '(1/1) Found Logi Options+ [Logitech.OptionsPlus] Version 3.0.1033036'; 'Installer failed with exit code: 1008'
+                $global:LASTEXITCODE = -1978335188
+            } else {
+                'Name          Id                   Version     Source'
+                'Logi Options+ Logitech.OptionsPlus 3.0.1033036 winget'
+                $global:LASTEXITCODE = 0
+            }
+        }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r.ExitCode | Should -Be 0
+        $r.Note | Should -Be "1 updated (Logitech.OptionsPlus: the installer reported an error, but it's at the new version)"
+    }
+    It 'still fails when the old version is still there' {
+        Set-Fake winget {
+            if ($args -contains '--all') {
+                '(1/1) Found Logi Options+ [Logitech.OptionsPlus] Version 3.0.1033036'; 'Installer failed with exit code: 1008'
+                $global:LASTEXITCODE = -1978335188
+            } else {
+                'Logi Options+ Logitech.OptionsPlus 3.0.1033034 3.0.1033036 winget'
+                $global:LASTEXITCODE = 0
+            }
+        }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r.ExitCode | Should -Not -Be 0
+        $r.Note | Should -Be '0 updated, failed: Logitech.OptionsPlus'
+    }
     It 'pins WingetExclude packages during the upgrade only' {
         Set-Fake winget { $global:LASTEXITCODE = 0 }
         [void](Invoke-StepBody $step @{ Settings = (New-TestSettings @{ WingetExclude = @('Keep.Me') }) })

@@ -1,6 +1,8 @@
 # Upgrades every app winget knows about. Packages that fail only because another
 # installation was running (exit code 1618) are retried up to 3 times, a minute apart.
 # Packages in WingetExclude (settings.psd1) are pinned for the run so they are left alone.
+# Some installers report an error although they did update (Logi Options+ exits with 1008): a
+# package that failed but is at the new version afterwards counts as updated.
 @{
     Name     = 'winget apps'
     Requires = 'winget'
@@ -18,9 +20,9 @@
         }
 
         # Which packages failed, and which of those failed only because of 1618.
-        $failed = @(); $busy = @(); $current = $null
+        $failed = @(); $busy = @(); $current = $null; $target = @{}
         foreach ($line in $out) {
-            if ($line -match '^\(\d+/\d+\) Found .* \[(.+)\]') { $current = $Matches[1] }
+            if ($line -match '^\(\d+/\d+\) Found .* \[(.+)\](?: Version (\S+))?') { $current = $Matches[1]; $target[$current] = $Matches[2] }
             elseif ($line -match 'Installer failed with exit code: (-?\d+)' -and $current) {
                 $failed += $current
                 if ($Matches[1] -eq '1618') { $busy += $current }
@@ -39,10 +41,27 @@
             if ($ok) { $installed++ } else { $stillFailing += $id }
         }
 
-        # Succeed only if every failure was a 1618 that a retry fixed.
+        # Is a package that failed at the new version anyway? (winget list shows the version installed.)
+        $reportedOnly = @()
+        foreach ($id in @($stillFailing)) {
+            $v = $target[$id]
+            if (-not $v) { continue }
+            $listed = @(winget list --id $id --exact --accept-source-agreements --disable-interactivity 2>$null)
+            if (@($listed -match "(^|\s)$([regex]::Escape($id))\s+$([regex]::Escape($v))(\s|$)").Count) {
+                Write-Host "$id's installer reported an error, but $v is installed - counted as updated."
+                $reportedOnly += $id
+            }
+        }
+        if ($reportedOnly.Count) {
+            $installed += $reportedOnly.Count
+            $stillFailing = @($stillFailing | Where-Object { $reportedOnly -notcontains $_ })
+        }
+
+        # Succeed only if every failure was a 1618 that a retry fixed, or an error the installer
+        # reported although it updated.
         if ($failed.Count -and -not $stillFailing.Count) {
-            Write-Host 'All retried packages installed.'
-            Set-StepNote "$installed updated"
+            if ($busy.Count) { Write-Host 'All retried packages installed.' }
+            Set-StepNote "$installed updated$(if ($reportedOnly.Count) { " ($($reportedOnly -join ', '): the installer reported an error, but it's at the new version)" })"
             $global:LASTEXITCODE = 0
         } else {
             if ($stillFailing.Count) { Write-Host "Still failing: $($stillFailing -join ', ')" }
