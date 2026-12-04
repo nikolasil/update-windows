@@ -1,5 +1,7 @@
 # Reports the PC's main protections. Changes nothing: anything switched off is shown as a warning
-# (antivirus, firewall, UAC) or in the note (Secure Boot, BitLocker), for you to decide about.
+# (antivirus, tamper protection, firewall, UAC, the Guest account, SMBv1) or in the note (Secure
+# Boot, BitLocker, Remote Desktop), for you to decide about. Also warns about administrator
+# accounts and unsigned drivers that weren't there at the last run.
 @{
     Name = 'Security status'
     Run  = {
@@ -23,6 +25,10 @@
         if ($mp -and $mp.AntivirusEnabled -and -not $mp.RealTimeProtectionEnabled) {
             Write-Warning 'Microsoft Defender real-time protection is off.'
         }
+        # Tamper protection stops other programs from switching Defender off.
+        if ($mp -and $mp.AntivirusEnabled -and $mp.IsTamperProtected -eq $false) {
+            Write-Warning 'Microsoft Defender tamper protection is off (Windows Security > Virus & threat protection settings).'
+        }
 
         # Windows Firewall, unless another firewall product has taken over.
         $otherFirewall = @(Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName FirewallProduct -ErrorAction SilentlyContinue |
@@ -42,6 +48,35 @@
             $bl = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction Stop
             $status['BitLocker'] = "$($bl.ProtectionStatus)".ToLower()
         } catch { $status['BitLocker'] = 'not available' }
+
+        # The built-in Guest account lets anyone sign in without a password.
+        $guest = Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { "$($_.SID)" -like '*-501' }
+        if ($guest.Enabled) { $status['Guest account'] = 'ON'; Write-Warning 'The Guest account is switched on.' }
+
+        # SMBv1: the old file-sharing protocol WannaCry spread through.
+        try {
+            if ((Get-SmbServerConfiguration -ErrorAction Stop).EnableSMB1Protocol) {
+                $status['SMBv1'] = 'ON'; Write-Warning 'SMBv1 file sharing is on - switch it off unless a very old device needs it.'
+            }
+        } catch { }
+
+        $rdp = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction SilentlyContinue).fDenyTSConnections
+        if ($rdp -eq 0) { $status['Remote Desktop'] = 'on' }
+
+        # Administrators and unsigned drivers: new ones since the last run get a warning.
+        $admins = @(Get-AdminAccounts)
+        $drivers = @(Get-UnsignedDrivers)
+        $old = Get-StepState 'security'
+        if ($null -ne $old) {
+            foreach ($a in @($admins | Where-Object { $_ -notin @($old.Admins) })) { Write-Warning "New administrator account: $a" }
+            foreach ($d in @($drivers | Where-Object { $_ -notin @($old.UnsignedDrivers) })) { Write-Warning "New unsigned driver: $d" }
+        }
+        Save-StepState 'security' @{ Admins = $admins; UnsignedDrivers = $drivers }
+        $status['admins'] = $admins.Count
+        if ($drivers.Count) {
+            $status['unsigned drivers'] = $drivers.Count
+            Write-Host 'Unsigned drivers:'; $drivers | ForEach-Object { Write-Host "  $_" }
+        }
 
         $status.GetEnumerator() | ForEach-Object { Write-Host ("  {0,-12} {1}" -f $_.Key, $_.Value) }
         Set-StepNote (($status.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }) -join ', ')

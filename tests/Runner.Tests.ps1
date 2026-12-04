@@ -96,11 +96,19 @@ Describe 'Running steps' {
         & $quiet @{ Name = 'Throw'; Run = { throw 'boom' } }
         & $quiet @{ Name = 'Vars';  Variables = @{ X = 42 }; Run = { if ($X -ne 42 -or -not $Settings -or -not $LogRoot -or -not (Test-Tool cmd)) { throw 'missing' } } }
         & $quiet @{ Name = 'Hang';  Run = { ping -n 60 127.0.0.1 | Out-Null } }
+        & $quiet @{ Name = 'Measure'; Run = { Set-StepTrend 'Drive wear %' 'SSD | one' 3.5; 'not a measurement' } }
     }
 
     It 'a normal step is OK and keeps its note' {
         $Run.Results['Ok'] | Should -Be 'OK'
         $Run.Notes['Ok'] | Should -Be 'did a thing'
+    }
+    It "a step's measurements are recorded, and not shown as output" {
+        $t = @($Run.Trends | Where-Object Measure -eq 'Drive wear %')
+        $t.Count | Should -Be 1
+        $t[0].Item | Should -Be 'SSD / one'
+        $t[0].Value | Should -Be '3.5'
+        Get-Content -LiteralPath (Get-LogFile 'Measure') -Raw | Should -Not -Match '##trend'
     }
     It 'a warning makes the step yellow' { $Run.Results['Warn'] | Should -Be 'OK (warnings)' }
     It 'a Node.js deprecation notice is not a warning' { $Run.Results['Deprecated'] | Should -Be 'OK' }

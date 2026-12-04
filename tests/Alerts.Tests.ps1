@@ -87,3 +87,78 @@ Describe 'Event log' {
         Should -Invoke Write-EventLog -Times 0 -Exactly
     }
 }
+
+Describe 'Weekly digest' {
+    It 'is due on the first run on or after the day, once a week' -ForEach @(
+        @{ Last = '2026-11-30 03:00'; Now = '2026-12-06 03:00'; Due = $false }   # Monday's went out, now Sunday
+        @{ Last = '2026-11-30 03:00'; Now = '2026-12-07 03:00'; Due = $true }    # next Monday
+        @{ Last = '2026-11-30 03:00'; Now = '2026-12-09 03:00'; Due = $true }    # missed Monday, Wednesday then
+        @{ Last = '2026-12-07 03:00'; Now = '2026-12-07 15:00'; Due = $false }   # already sent today
+        @{ Last = $null; Now = '2026-12-07 03:00'; Due = $false }                # the first one waits
+    ) {
+        $last = if ($Last) { [datetime]$Last } else { $null }
+        Test-DigestDue 'Monday' $last ([datetime]$Now) | Should -Be $Due
+    }
+    It 'sums up the week' {
+        $Run.LogRoot = Join-Path $TestTemp 'digest-logs'
+        $now = [datetime]'2026-12-07 08:00'
+        New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
+        @(
+            [pscustomobject]@{ Run = '2026-12-01 03:00'; Step = 'winget apps'; Status = 'OK'; Minutes = '2'; Note = '' }
+            [pscustomobject]@{ Run = '2026-12-02 03:00'; Step = 'winget apps'; Status = 'FAILED (exit code 1)'; Minutes = '2'; Note = '' }
+            [pscustomobject]@{ Run = '2026-11-20 03:00'; Step = 'npm'; Status = 'FAILED (x)'; Minutes = '2'; Note = '' }
+        ) | Export-Csv -LiteralPath (Get-HistoryPath) -NoTypeInformation
+        @(
+            [pscustomobject]@{ Run = '2026-11-29 03:00'; Drive = 'C:'; Label = ''; FreeGB = '160'; SizeGB = '430' }
+            [pscustomobject]@{ Run = '2026-12-02 03:00'; Drive = 'C:'; Label = ''; FreeGB = '155.5'; SizeGB = '430' }
+            [pscustomobject]@{ Run = '2026-12-02 03:00'; Drive = 'D:'; Label = 'Data'; FreeGB = '266'; SizeGB = '500' }
+        ) | Export-Csv -LiteralPath (Get-DiskSpacePath) -NoTypeInformation
+        @(
+            [pscustomobject]@{ Run = '2026-12-01 03:00'; Measure = 'Apps updated'; Item = ''; Value = '3' }
+            [pscustomobject]@{ Run = '2026-12-02 03:00'; Measure = 'Apps updated'; Item = ''; Value = '4' }
+            [pscustomobject]@{ Run = '2026-12-02 03:00'; Measure = 'App crashes'; Item = ''; Value = '2' }
+            [pscustomobject]@{ Run = '2026-12-02 03:00'; Measure = 'Startup seconds'; Item = ''; Value = '20' }
+            [pscustomobject]@{ Run = '2026-12-03 03:00'; Measure = 'Startup seconds'; Item = ''; Value = '30' }
+        ) | Export-Csv -LiteralPath (Get-TrendsPath) -NoTypeInformation
+        $d = New-WeeklyDigest $now
+        $d.Title | Should -BeLike '* - the week in updates (Nov 30 - Dec 7)'
+        $d.Lines | Should -Contain 'Runs: 2 (1 with a failed step: winget apps)'
+        $d.Lines | Should -Contain 'Apps updated: 7'
+        $d.Lines | Should -Contain 'Free space: C: 156 GB (-4.5), D: (Data) 266 GB (+0)'
+        $d.Lines | Should -Contain 'Crashes: 0 blue screens, 0 unexpected shutdowns, 2 app crashes, 0 app hangs'
+        $d.Lines | Should -Contain 'Startup: 25 s on average'
+    }
+    It 'is nothing without runs' {
+        New-WeeklyDigest ([datetime]'2027-06-01') | Should -BeNullOrEmpty
+    }
+    Context 'sending' {
+        BeforeEach {
+            $Run.LogRoot = Join-Path $TestTemp "digest-send-$(Get-Random)"
+            $Run.Settings.WeeklyDigest = 'Monday'
+            $Run.Settings.PushNotifyUrl = 'https://ntfy.sh/x'
+            Mock Show-Toast { }
+            Mock Send-PushNotification { }
+            Mock Write-Host { }
+            Mock New-WeeklyDigest { @{ Title = 'T'; Lines = @('a') } }
+        }
+        AfterEach { $Run.Settings.PushNotifyUrl = '' }
+        It 'starts counting the first time, without sending' {
+            Send-WeeklyDigest ([datetime]'2026-12-07 03:00')
+            Should -Invoke Show-Toast -Times 0 -Exactly
+            Test-Path -LiteralPath (Join-Path $Run.LogRoot 'state\weekly-digest.txt') | Should -BeTrue
+        }
+        It 'sends a notification and a push when due, once' {
+            Send-WeeklyDigest ([datetime]'2026-12-01 03:00')
+            Send-WeeklyDigest ([datetime]'2026-12-07 03:00')
+            Send-WeeklyDigest ([datetime]'2026-12-07 15:00')
+            Should -Invoke Show-Toast -Times 1 -Exactly
+            Should -Invoke Send-PushNotification -Times 1 -Exactly -ParameterFilter { $Title -eq 'T' }
+        }
+        It "sends nothing with 'never'" {
+            $Run.Settings.WeeklyDigest = 'never'
+            Send-WeeklyDigest ([datetime]'2026-12-01 03:00')
+            Send-WeeklyDigest ([datetime]'2026-12-07 03:00')
+            Should -Invoke Show-Toast -Times 0 -Exactly
+        }
+    }
+}

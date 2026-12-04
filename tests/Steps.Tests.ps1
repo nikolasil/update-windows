@@ -456,17 +456,48 @@ Describe 'Driver backup' {
 }
 
 Describe 'Disk space report' {
-    BeforeAll { $step = Get-TestStep 'Disk space report' }
-    It 'does nothing when there is plenty of space' {
-        Mock Get-PSDrive { [pscustomobject]@{ Free = 100GB } }
-        Mock Show-BiggestFolders { }
-        (Invoke-StepBody $step @{ Settings = (New-TestSettings) }).Note | Should -Be '100 GB free'
-        Should -Invoke Show-BiggestFolders -Times 0 -Exactly
-    }
-    It 'lists the biggest folders when space is low' {
-        Mock Get-PSDrive { [pscustomobject]@{ Free = 5GB } }
+    BeforeAll {
+        $step = Get-TestStep 'Disk space report'
+        $global:freeC = 100GB
+        Mock Get-CimInstance { [pscustomobject]@{ DeviceID = 'C:'; FreeSpace = $global:freeC; Size = 400GB }; [pscustomobject]@{ DeviceID = 'D:'; FreeSpace = 200GB; Size = 500GB } } -ParameterFilter { $ClassName -eq 'Win32_LogicalDisk' }
         Mock Show-BiggestFolders { [pscustomobject]@{ Key = 'C:\Users'; Value = 100GB }; [pscustomobject]@{ Key = 'C:\Windows'; Value = 30GB } }
-        (Invoke-StepBody $step @{ Settings = (New-TestSettings) }).Note | Should -Be "5 GB free; biggest: Users $(Format-Size 100GB), Windows $(Format-Size 30GB)"
+    }
+    AfterAll { Remove-Variable freeC, sizes -Scope Global -ErrorAction SilentlyContinue }
+    Context 'without TrackFolderGrowth' {
+        BeforeEach { Mock Get-FolderSizes { @{ 'C:\Users' = 100GB } } }
+        It 'does nothing when there is plenty of space' {
+            $global:freeC = 100GB
+            (Invoke-StepBody $step @{ Settings = (New-TestSettings @{ TrackFolderGrowth = $false }) }).Note | Should -Be '100 GB free'
+            Should -Invoke Get-FolderSizes -Times 0 -Exactly
+        }
+        It 'lists the biggest folders when space is low' {
+            $global:freeC = 5GB
+            (Invoke-StepBody $step @{ Settings = (New-TestSettings @{ TrackFolderGrowth = $false }) }).Note | Should -Be "C: 5 GB free; biggest: Users $(Format-Size 100GB), Windows $(Format-Size 30GB)"
+            Should -Invoke Get-FolderSizes -Times 1 -Exactly
+        }
+    }
+    Context 'with TrackFolderGrowth' {
+        BeforeAll {
+            $global:freeC = 100GB
+            $logs = Join-Path $TestTemp 'growth-logs'
+            Mock Get-FolderSizes { $global:sizes[$Root.TrimEnd('\')] }
+        }
+        It 'saves the folder sizes of every drive the first time' {
+            $global:sizes = @{ 'C:' = @{ 'C:\Users' = 50GB }; 'D:' = @{ 'D:\Videos' = 10GB; 'D:\Videos\2026' = 1GB } }
+            (Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = $logs }).Note | Should -Be 'folder sizes saved; the next run shows what grew'
+            Should -Invoke Get-FolderSizes -Times 2 -Exactly
+        }
+        It 'lists what grew since then, for the drop warning too' {
+            $global:sizes = @{ 'C:' = @{ 'C:\Users' = 50.5GB }; 'D:' = @{ 'D:\Videos' = 21GB; 'D:\Videos\2026' = 12GB } }
+            $r = Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = $logs }
+            $r.Note | Should -Be "grew: D:\Videos\2026 +$(Format-Size 11GB)"
+            $saved = Get-Content -LiteralPath (Join-Path $logs 'state\folder-growth.json') -Raw | ConvertFrom-Json
+            @($saved.Grown)[0].Path | Should -Be 'D:\Videos\2026'
+            @($saved.Grown)[0].GB | Should -Be 11
+        }
+        It 'says when nothing grew much' {
+            (Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = $logs }).Note | Should -Be 'no folder grew much'
+        }
     }
 }
 
@@ -488,6 +519,22 @@ Describe 'Windows status' {
     It 'notes activation and the support end date' {
         $r.Note | Should -Be 'up 20 days, 1 blue screens, 0 app crashes since last run, activated, Windows 11 24H2 supported until 2026-10-13'
     }
+    It "doesn't chart the first time's 30 days of crashes" { $r.Trends.Count | Should -Be 0 }
+    It 'records crashes since the last run and the startup time, naming what slowed it' {
+        Mock Get-StepLastDone { (Get-Date).AddDays(-1) }
+        $boot = [pscustomobject]@{ TimeCreated = Get-Date } |
+            Add-Member -MemberType ScriptMethod -Name ToXml -Value { '<Event><EventData><Data Name="BootTime">31500</Data></EventData></Event>' } -PassThru
+        $slow = [pscustomobject]@{ } |
+            Add-Member -MemberType ScriptMethod -Name ToXml -Value { '<Event><EventData><Data Name="TotalTime">8200</Data><Data Name="FriendlyName">Steam</Data></EventData></Event>' } -PassThru
+        Mock Get-WinEvent { $boot } -ParameterFilter { $FilterHashtable.Id -eq 100 }
+        Mock Get-WinEvent { $slow } -ParameterFilter { $FilterHashtable.Id -contains 101 }
+        $r2 = Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = (Join-Path $TestTemp 'status-logs') }
+        $r2.Trends['Blue screens|'] | Should -Be 1
+        $r2.Trends['App crashes|'] | Should -Be 0
+        $r2.Trends['Startup seconds|'] | Should -Be 32
+        $r2.Output | Should -Contain ('  {0,5:N1} s  Steam' -f 8.2)
+        $r2.Note | Should -BeLike '*, started in 32 s, *'
+    }
 }
 
 Describe 'Disk and battery health' {
@@ -501,5 +548,65 @@ Describe 'Disk and battery health' {
         $r.Output | Should -Contain 'WARNING: Old SSD reports its health as Warning - back up its data.'
         $r.Output | Should -Contain 'WARNING: Old SSD is 85% worn out - plan to replace it.'
         $r.Note | Should -Be 'Old SSD needs attention'
+        $r.Trends['Drive wear %|Old SSD'] | Should -Be 85
+        $r.Trends['Drive temperature C|Old SSD'] | Should -Be 40
+    }
+}
+
+Describe 'Startup apps' {
+    BeforeAll {
+        $step = Get-TestStep 'Startup apps'
+        $logs = Join-Path $TestTemp 'startup-logs'
+        function New-App([string]$Name, [bool]$Enabled = $true) { @{ Key = "Run (you)|$Name"; Name = $Name; Where = 'Run (you)'; Command = "$Name.exe"; Enabled = $Enabled } }
+    }
+    It 'lists them the first time, without warnings' {
+        Mock Get-StartupApps { New-App 'Steam'; New-App 'OneDrive' $false }
+        $r = Invoke-StepBody $step @{ LogRoot = $logs }
+        $r.Note | Should -Be '1 start with Windows'
+        @($r.Output -like 'WARNING*').Count | Should -Be 0
+    }
+    It 'warns about anything new since the last run' {
+        Mock Get-StartupApps { New-App 'Steam'; New-App 'OneDrive' $false; New-App 'Updater' }
+        $r = Invoke-StepBody $step @{ LogRoot = $logs }
+        $r.Output | Should -Contain 'WARNING: New at startup: Updater (Run (you)): Updater.exe'
+        $r.Note | Should -Be '2 start with Windows, 1 new: Updater'
+    }
+}
+
+Describe 'Security status' {
+    BeforeAll {
+        $step = Get-TestStep 'Security status'
+        $logs = Join-Path $TestTemp 'security-logs'
+        Mock Get-CimInstance { }
+        Mock Get-ItemProperty { }
+        # Pester can't mock these cmdlets in Windows PowerShell, so stand-ins take their place.
+        function global:Get-MpComputerStatus { [pscustomobject]@{ AntivirusEnabled = $true; RealTimeProtectionEnabled = $true; IsTamperProtected = $false } }
+        function global:Get-NetFirewallProfile { }
+        function global:Get-SmbServerConfiguration { [pscustomobject]@{ EnableSMB1Protocol = $true } }
+        function global:Confirm-SecureBootUEFI { $true }
+        function global:Get-BitLockerVolume { [pscustomobject]@{ ProtectionStatus = 'On' } }
+        function global:Get-LocalUser { [pscustomobject]@{ SID = 'S-1-5-21-1-2-3-501'; Enabled = $true } }
+        $global:admins = @('PC\me')
+        Mock Get-AdminAccounts { $global:admins }
+        Mock Get-UnsignedDrivers { }
+    }
+    AfterAll {
+        Remove-Item function:global:Get-MpComputerStatus, function:global:Get-NetFirewallProfile, function:global:Get-SmbServerConfiguration,
+            function:global:Confirm-SecureBootUEFI, function:global:Get-BitLockerVolume, function:global:Get-LocalUser -ErrorAction SilentlyContinue
+        Remove-Variable admins -Scope Global -ErrorAction SilentlyContinue
+    }
+    It 'warns about tamper protection, the Guest account and SMBv1' {
+        $r = Invoke-StepBody $step @{ LogRoot = $logs }
+        $r.Output | Should -Contain 'WARNING: Microsoft Defender tamper protection is off (Windows Security > Virus & threat protection settings).'
+        $r.Output | Should -Contain 'WARNING: The Guest account is switched on.'
+        $r.Output | Where-Object { $_ -like 'WARNING: SMBv1*' } | Should -Not -BeNullOrEmpty
+        $r.Note | Should -BeLike '*Guest account: ON, SMBv1: ON, admins: 1'
+    }
+    It 'warns about a new administrator and a new unsigned driver' {
+        $global:admins = @('PC\me', 'PC\helper')
+        Mock Get-UnsignedDrivers { 'Odd device (Nobody)' }
+        $r = Invoke-StepBody $step @{ LogRoot = $logs }
+        $r.Output | Should -Contain 'WARNING: New administrator account: PC\helper'
+        $r.Output | Should -Contain 'WARNING: New unsigned driver: Odd device (Nobody)'
     }
 }

@@ -5,9 +5,11 @@ Node.js/npm, VS Code extensions, pip (every Python), PowerShell modules, .NET to
 extensions, Flutter, Docker cleanup and disk cleanup.
 
 Before changing anything it makes a restore point, saves lists of what is installed, and backs up
-the drivers. Afterwards it shows what changed, checks security settings, drive and battery health,
-crashes, activation, Windows' support end date and whether Chrome, Edge and Firefox are current,
-and (monthly) repairs Windows' own system files.
+the drivers. Afterwards it shows what changed, checks security settings (new administrators,
+unsigned drivers, tamper protection, the Guest account, SMBv1), what starts with Windows, drive
+and battery health, crashes, startup time, activation, Windows' support end date and whether
+Chrome, Edge and Firefox are current, which folders grew, and (monthly) repairs Windows' own
+system files.
 
 ## Running it
 
@@ -25,6 +27,11 @@ scheduled runs on or off. It shows whether runs are scheduled and how the last r
 | `menu.cmd` | The menu. |
 | `settings.cmd` | Change the settings in a window. |
 | `enable-schedule.cmd` / `disable-schedule.cmd` | Switch the scheduled runs on or off. |
+| `tray.cmd` | A dot by the clock: green, yellow or red for the last run, blue while one runs. |
+
+The tray icon's right-click menu opens the last report (or double-click it), the history, starts
+a run or a check, and opens the menu or the settings. Menu option 9 adds an **Update Windows**
+shortcut to the desktop and starts the tray icon when you sign in (option 9 again removes both).
 
 ```powershell
 .\update.cmd -List                    # show the steps and whether each would run
@@ -101,13 +108,25 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 - `update-logs\Report\<month>\<date>_<time>.html`: this run's results, how long each step took
   against how long it usually takes, warnings, **what changed** (every app and package that was
   updated, added or removed, with old and new versions), suggestions, and links to each step's log.
-- `update-logs\History.html` (`update.cmd -History`): charts of the free space on each drive and of
-  how long runs take, then every run in one table, to spot failures that keep coming back and steps
-  that are getting slower.
+- `update-logs\History.html` (`update.cmd -History`): charts of the free space on each drive, how
+  long runs take, apps updated and crashes per week, startup time, and each drive's wear and
+  temperature; then every run in one table, to spot failures that keep coming back and steps that
+  are getting slower. Hover a dot for its value.
 - `update-logs\disk-space.csv`: the free space on each local fixed drive at each run. The run
-  warns when a drive's free space dropped by `DiskDropWarnGB` (5) or more since the last run, or
-  when, at the rate of the last 30 days, it will be below `MinFreeSpaceGB` within
-  `DiskForecastDays` (30). (Only `C:` running short cancels a run.)
+  warns when a drive's free space dropped by `DiskDropWarnGB` (5) or more since the last run
+  (naming the folders that grew most), or when, at the rate of the last 30 days, it will be below
+  `MinFreeSpaceGB` within `DiskForecastDays` (30). (Only `C:` running short cancels a run.)
+- Folder growth (`TrackFolderGrowth`): "Disk space report" measures the folders on every drive,
+  two levels deep, and lists those that grew by `FolderGrowthMinGB` (1) or more since the last run.
+- `update-logs\trends.csv`: the other measurements per run, from the steps (`Set-StepTrend`):
+  drive wear and temperature, battery capacity, startup time, blue screens, unexpected
+  shutdowns, app crashes and hangs, and apps updated. A drive wearing 5% or more within 30 days
+  gets a warning.
+- `update-logs\state\`: what some steps saw last time, to point out what's new - startup apps,
+  administrator accounts, unsigned drivers, folder sizes.
+- Weekly digest (`WeeklyDigest`, Monday by default): on the first run on or after that day, a
+  notification (and a push, with `PushNotifyUrl`) summing up the past week - runs, apps updated,
+  free space change per drive, crashes, average startup time.
 - `update-logs\App lists\<month>\<date>_<time>\before|after\`: winget, Chocolatey, npm, pip, VS
   Code, PowerShell module, Store app and installed-program lists. `winget import -i winget.json`
   reinstalls the apps.
@@ -135,8 +154,9 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 | `lib\StepHelpers.ps1` | Functions you can use inside steps (`Set-StepNote`, `Test-Tool`, ...). |
 | `lib\Logging.ps1` | Log files and the end-of-run summary. |
 | `lib\Report.ps1` | Run history, app list comparison, the HTML report and `History.html`. |
-| `lib\Alerts.ps1` | Event Log entries and push notifications. |
-| `lib\Trends.ps1` | `disk-space.csv` (free space on each drive over time), its warnings and the `History.html` charts. |
+| `lib\Alerts.ps1` | Event Log entries, push notifications and the weekly digest. |
+| `lib\Trends.ps1` | `disk-space.csv` and `trends.csv` (measurements over time), their warnings and the `History.html` charts. |
+| `lib\Tray.ps1`, `tray.cmd` | The tray icon, and the desktop and sign-in shortcuts. |
 | `lib\Presence.ps1` | Whether someone is using the PC, waiting for that, and the morning summary. |
 | `lib\Session.ps1` | Admin rights, settings, lock, keep-awake, pre-run checks, scheduling, restarts, notifications. |
 | `lib\KnownTools.ps1` | Tools the script can suggest steps for when they show up on the PC. |

@@ -111,3 +111,53 @@ Describe 'Folder sizes' {
         Format-Size 300MB | Should -Be ('{0:N0} MB' -f 300)
     }
 }
+
+Describe 'Folder growth' {
+    It 'lists folders that grew by the minimum or more, the most first' {
+        $old = @{ 'D:\Videos' = 10GB; 'D:\Videos\2026' = 1GB; 'D:\Games' = 50GB; 'D:\Docs' = 5GB }
+        $new = @{ 'D:\Videos' = 21GB; 'D:\Videos\2026' = 12GB; 'D:\Games' = 52GB; 'D:\Docs' = 4GB; 'D:\New' = 3GB }
+        $g = @(Compare-FolderSizes $old $new 1GB)
+        # D:\Videos is left out: its subfolder D:\Videos\2026 says where the space went.
+        ($g | ForEach-Object Path) | Should -Be @('D:\Videos\2026', 'D:\New', 'D:\Games')
+        $g[0].Bytes | Should -Be 11GB
+    }
+    It 'treats folder names with wildcard characters as plain text' {
+        $g = @(Compare-FolderSizes @{} @{ 'D:\[a]' = 2GB; 'D:\[a]\b' = 2GB } 1GB)
+        ($g | ForEach-Object Path) | Should -Be @('D:\[a]\b')
+    }
+}
+
+Describe 'Startup apps' {
+    BeforeAll {
+        function New-App([string]$Name, [string]$Command, [bool]$Enabled = $true) { @{ Key = "Run (you)|$Name"; Name = $Name; Where = 'Run (you)'; Command = $Command; Enabled = $Enabled } }
+    }
+    It 'finds new and changed items that are switched on' {
+        $old = @(New-App 'Steam' 'steam.exe -silent'; New-App 'Discord' 'discord.exe')
+        $new = @(New-App 'Steam' 'steam.exe -silent'; New-App 'Discord' 'C:\Temp\x.exe'; New-App 'Spotify' 'spotify.exe'; New-App 'Off' 'off.exe' $false)
+        $d = Compare-StartupApps $old $new
+        ($d.Added | ForEach-Object Name) | Should -Be @('Spotify')
+        ($d.Changed | ForEach-Object Name) | Should -Be @('Discord')
+    }
+    It 'reads the saved list back the same' {
+        $LogRoot = Join-Path $TestTemp 'state-test'
+        Save-StepState 'startup-apps' @(New-App 'Steam' 'steam.exe' | ForEach-Object { [pscustomobject]$_ })
+        $d = Compare-StartupApps (Get-StepState 'startup-apps') @(New-App 'Steam' 'steam.exe')
+        $d.Added.Count + $d.Changed.Count | Should -Be 0
+    }
+    It 'lists what starts with Windows on this PC' {
+        foreach ($a in @(Get-StartupApps)) {
+            $a.Key | Should -Not -BeNullOrEmpty
+            $a.Where | Should -BeIn @('Run (you)', 'Run (all users)', 'Run (all users, 32-bit)', 'Startup folder (you)', 'Startup folder (all users)', 'Scheduled task')
+            $a.Enabled | Should -BeOfType [bool]
+        }
+    }
+}
+
+Describe 'Step state' {
+    It 'is $null the first time, then what was saved' {
+        $LogRoot = Join-Path $TestTemp 'state-test2'
+        Get-StepState 'x' | Should -BeNullOrEmpty
+        Save-StepState 'x' @{ Admins = @('PC\me'); UnsignedDrivers = @() }
+        (Get-StepState 'x').Admins | Should -Be 'PC\me'
+    }
+}

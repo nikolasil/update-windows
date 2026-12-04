@@ -85,6 +85,10 @@
     MaxDaysWithoutRestart    = 14
     # List the biggest folders when C: has less than this many GB free. 0 = never.
     LargeFolderReportBelowGB = 30
+    # Measure the folders on every drive each run (a minute or two) and list those that grew by
+    # FolderGrowthMinGB or more since the last run; a drop in free space then names them.
+    TrackFolderGrowth        = $true
+    FolderGrowthMinGB        = 1
     # Warn when a drive has this many GB less free space than at the last run. 0 = don't check.
     DiskDropWarnGB           = 5
     # Warn when, at the rate of the last 30 days, a drive will be below MinFreeSpaceGB within this
@@ -126,6 +130,10 @@
     PushNotifyUrl            = ''
     # When to send one: 'problems' (a step failed or the run was cancelled), 'always' or 'never'.
     PushNotifyWhen           = 'problems'
+    # A summary of the past week (runs, apps updated, free space, crashes, startup time) on the
+    # first run on or after this day, as a Windows notification and a push notification (when
+    # PushNotifyUrl is set). 'never' = no digest.
+    WeeklyDigest             = 'Monday'
 
     # ----- Suggestions -----
 

@@ -2,7 +2,7 @@
 # so the runs it starts happen in the same window, and comes back when each one is done.
 
 # The menu's entries: key, label, and what to do - Args for update.ps1, or an Action name.
-function Get-MenuItems([bool]$Scheduled) {
+function Get-MenuItems([bool]$Scheduled, [bool]$Shortcuts) {
     @(
         @{ Key = '1'; Label = 'Update everything';            Args = @() }
         @{ Key = '2'; Label = 'Check what would update';      Args = @('-Check') }
@@ -13,6 +13,8 @@ function Get-MenuItems([bool]$Scheduled) {
         @{ Key = '7'; Label = 'Settings';                     Args = @('-Settings') }
         if ($Scheduled) { @{ Key = '8'; Label = 'Turn the scheduled runs off'; Args = @('-Unschedule') } }
         else            { @{ Key = '8'; Label = 'Turn the scheduled runs on';  Args = @('-Schedule') } }
+        if ($Shortcuts) { @{ Key = '9'; Label = 'Remove the desktop shortcut and tray icon'; Action = 'NoShortcuts' } }
+        else            { @{ Key = '9'; Label = 'Add a desktop shortcut and a tray icon';   Action = 'Shortcuts' } }
         @{ Key = 'Q'; Label = 'Quit';                         Action = 'Quit' }
     )
 }
@@ -44,7 +46,7 @@ function Show-Menu([string]$Root) {
     # and carry on to start a run.
     :menu while ($true) {
         $scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
-        $items = Get-MenuItems $scheduled
+        $items = Get-MenuItems $scheduled (Test-ShortcutsOn)
         Clear-Host
         Write-Host 'Update Windows' -ForegroundColor Cyan
         Write-Host (Get-UpdateTaskStatus)
@@ -68,6 +70,8 @@ function Show-Menu([string]$Root) {
                 $report = Get-LastReportPath $Run.LogRoot
                 if ($report) { Start-Process $report } else { Read-Host 'No reports yet. Press Enter' | Out-Null }
             }
+            'Shortcuts' { Set-Shortcuts $Root; Read-Host 'Press Enter' | Out-Null }
+            'NoShortcuts' { Set-Shortcuts $Root -Remove; Read-Host 'Press Enter' | Out-Null }
             'History' {
                 $page = Join-Path $Run.LogRoot 'History.html'
                 if (Test-Path -LiteralPath $page) { Start-Process $page } else { Read-Host 'No runs recorded yet. Press Enter' | Out-Null }

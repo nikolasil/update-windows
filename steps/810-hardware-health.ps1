@@ -1,5 +1,7 @@
 # Reports how the drives and (on laptops) the battery are doing. Changes nothing.
 # Drives: Windows' health status plus SMART counters - wear, temperature, uncorrected read errors.
+# Wear, temperature and battery capacity are charted in History.html (a drive wearing 5% in a
+# month gets a warning).
 # Battery: how much of its original capacity is left; the full Windows battery report is saved in
 # update-logs\Battery report\.
 @{
@@ -14,6 +16,8 @@
             if ($c.Wear -gt 0) { $facts += "$($c.Wear)% worn" }
             if ($c.Temperature -gt 0) { $facts += "$($c.Temperature) C" }
             Write-Host ("  {0,-40} {1}" -f $name, ($facts -join ', '))
+            if ($null -ne $c.Wear) { Set-StepTrend 'Drive wear %' $name $c.Wear }
+            if ($c.Temperature -gt 0) { Set-StepTrend 'Drive temperature C' $name $c.Temperature }
 
             if ("$($disk.HealthStatus)" -ne 'Healthy') { Write-Warning "$name reports its health as $($disk.HealthStatus) - back up its data." }
             if ($c.Wear -ge 80) { Write-Warning "$name is $($c.Wear)% worn out - plan to replace it." }
@@ -32,6 +36,7 @@
             Write-Host "  Battery holds $pct% of its original capacity."
             if ($pct -lt 60) { Write-Warning "The battery holds only $pct% of its original capacity." }
             $notes += "battery at $pct% of original capacity"
+            Set-StepTrend 'Battery capacity %' 'Battery' $pct
 
             $dir = Join-Path $LogRoot "Battery report\$(Get-Date -Format 'yyyy-MM')"
             New-Item -ItemType Directory -Force -Path $dir | Out-Null

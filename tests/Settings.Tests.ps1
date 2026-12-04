@@ -171,6 +171,14 @@ Describe 'Menu' {
         $item.Label | Should -BeLike "*$Word"
         $item.Args | Should -Be @($Arg)
     }
+    It 'offers to <Word> the shortcuts' -ForEach @(
+        @{ On = $true; Word = 'Remove'; Action = 'NoShortcuts' }
+        @{ On = $false; Word = 'Add'; Action = 'Shortcuts' }
+    ) {
+        $item = Get-MenuItems $false $On | Where-Object Key -eq '9'
+        $item.Label | Should -BeLike "$Word*"
+        $item.Action | Should -Be $Action
+    }
     It 'has unique keys' {
         $keys = @(Get-MenuItems $false | ForEach-Object { $_.Key })
         @($keys | Select-Object -Unique).Count | Should -Be $keys.Count
@@ -194,6 +202,8 @@ Describe 'Menu' {
             Mock Get-RunHistory { @() }
             Mock Start-Process { }
             Mock Invoke-UpdateScript { }
+            Mock Test-ShortcutsOn { $false }
+            Mock Set-Shortcuts { }
             # Answers typed at the prompts, in order.
             function Invoke-MenuWith([string[]]$Typed) {
                 $global:typed = [System.Collections.Generic.Queue[string]]::new([string[]]$Typed)
@@ -217,6 +227,11 @@ Describe 'Menu' {
         }
         It 'an unknown key runs nothing' {
             Invoke-MenuWith 'x', '', 'Q'
+            Should -Invoke Invoke-UpdateScript -Times 0 -Exactly
+        }
+        It '9 adds the shortcuts and runs nothing' {
+            Invoke-MenuWith '9', '', 'Q'
+            Should -Invoke Set-Shortcuts -Times 1 -Exactly -ParameterFilter { -not $Remove }
             Should -Invoke Invoke-UpdateScript -Times 0 -Exactly
         }
         It '1 updates everything, 2 checks, 8 turns the schedule on' {

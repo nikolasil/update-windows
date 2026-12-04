@@ -131,3 +131,66 @@ Describe 'Charts' {
         } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $culture }
     }
 }
+
+Describe 'Where the space went' {
+    It 'a drop names the folders on that drive that grew most' {
+        $grown = @(@{ Path = 'D:\Videos'; GB = 11 }, @{ Path = 'C:\Temp'; GB = 2 }, @{ Path = 'D:\Games\X'; GB = 1.5 })
+        $w = @(Get-DiskTrendWarnings (New-Rows 80, 80 'D:') (New-Drive 66 'D:' 'Data') (Get-TestSettings) $Now $grown)
+        $w[0] | Should -BeLike '*80 -> 66 GB. Grew most: D:\Videos +11 GB, D:\Games\X +1.5 GB.'
+    }
+    It 'reads the folders the step found during this run only' {
+        $path = Join-Path $Run.LogRoot 'state\folder-growth.json'
+        New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+        @{ Run = $Run.Started.AddMinutes(5).ToString('s'); Grown = @(@{ Path = 'C:\A'; GB = 2 }) } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $path
+        @(Get-FolderGrowth)[0].Path | Should -Be 'C:\A'
+        @{ Run = $Run.Started.AddDays(-1).ToString('s'); Grown = @(@{ Path = 'C:\A'; GB = 2 }) } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $path
+        @(Get-FolderGrowth).Count | Should -Be 0
+    }
+}
+
+Describe 'trends.csv' {
+    BeforeEach { Remove-Item -LiteralPath (Get-TrendsPath) -Force -ErrorAction SilentlyContinue }
+    It 'keeps one row per measure and item' {
+        Add-TrendRows @([pscustomobject]@{ Measure = 'Drive wear %'; Item = 'SSD'; Value = '3' }, [pscustomobject]@{ Measure = 'Apps updated'; Item = ''; Value = 4 })
+        $rows = @(Get-TrendRows)
+        $rows.Count | Should -Be 2
+        $rows[0].Run | Should -Be $Run.Started.ToString('yyyy-MM-dd HH:mm')
+        $rows[1].Value | Should -Be '4'
+    }
+    It 'warns about a drive wearing fast' {
+        $rows = @(0..3 | ForEach-Object { [pscustomobject]@{ Run = $Now.AddDays(-20 + $_).ToString('yyyy-MM-dd HH:mm'); Measure = 'Drive wear %'; Item = 'SSD'; Value = '3' } })
+        @(Get-TrendWarnings $rows @([pscustomobject]@{ Measure = 'Drive wear %'; Item = 'SSD'; Value = '9' }) $Now)[0] | Should -BeLike 'SSD wore 6% in the last 30 days (now 9% worn)*'
+        @(Get-TrendWarnings $rows @([pscustomobject]@{ Measure = 'Drive wear %'; Item = 'SSD'; Value = '4' }) $Now).Count | Should -Be 0
+        @(Get-TrendWarnings $rows @([pscustomobject]@{ Measure = 'Drive wear %'; Item = 'Other'; Value = '50' }) $Now).Count | Should -Be 0
+    }
+    It 'adds up counts per week' {
+        $pts = @(
+            [pscustomobject]@{ Date = [datetime]'2026-11-30 03:00'; Value = 2; Series = 'App crashes' }   # Monday
+            [pscustomobject]@{ Date = [datetime]'2026-12-06 03:00'; Value = 3; Series = 'App crashes' }   # Sunday, same week
+            [pscustomobject]@{ Date = [datetime]'2026-12-07 03:00'; Value = 1; Series = 'App crashes' }   # next Monday
+            [pscustomobject]@{ Date = [datetime]'2026-12-01 03:00'; Value = 1; Series = 'Blue screens' }
+        )
+        $w = @(ConvertTo-WeeklyPoints $pts | Sort-Object Series, Date)
+        $w.Count | Should -Be 3
+        $w[0].Value | Should -Be 5
+        $w[0].Date | Should -Be ([datetime]'2026-11-30')
+        $w[0].Label | Should -Be 'week of 2026-11-30'
+        $w[2].Series | Should -Be 'Blue screens'
+    }
+}
+
+Describe 'Charts with several lines' {
+    It 'draws a line and a legend entry per series' {
+        $pts = foreach ($s in 'SSD A', 'SSD B') { 1..3 | ForEach-Object { [pscustomobject]@{ Date = $Now.AddDays($_); Value = $_; Series = $s } } }
+        $svg = ConvertTo-SvgChart $pts '%'
+        ([regex]::Matches($svg, '<polyline')).Count | Should -Be 2
+        $svg | Should -Match 'class="series c0"'
+        $svg | Should -Match 'class="series c1"'
+        $svg | Should -Match '>SSD B</text>'
+        $svg | Should -Match '<title>SSD A - 2026-07-01 03:00: 1 %</title>'
+    }
+    It 'uses a label in place of the date' {
+        $pts = 1..2 | ForEach-Object { [pscustomobject]@{ Date = $Now.AddDays(7 * $_); Value = 1; Label = "week $_" } }
+        ConvertTo-SvgChart $pts 'apps' | Should -Match '<title>week 1: 1 apps</title>'
+    }
+}

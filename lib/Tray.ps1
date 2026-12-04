@@ -1,0 +1,147 @@
+# The tray icon (tray.cmd, update.ps1 -Tray): a dot by the clock showing how the last run went -
+# green all OK, yellow warnings, red a step failed, blue a run is going on, grey no runs yet - with
+# a right-click menu to start a run, open the report, the history, the menu or the settings.
+# Shortcuts (menu.cmd, option 9): "Update Windows" on the desktop, and the tray icon at sign-in.
+
+$TrayShortcutName = 'Update Windows tray.lnk'
+$DesktopShortcutName = 'Update Windows.lnk'
+
+# True while an update run is going on (it holds the lock from Enter-SingleRun in lib\Session.ps1).
+function Test-RunInProgress {
+    $m = $null
+    try {
+        if ([Threading.Mutex]::TryOpenExisting('Global\UpdateWindowsScript', [ref]$m)) { $m.Dispose(); return $true }
+        $false
+    } catch [UnauthorizedAccessException] {
+        $true   # it exists, made by the run as administrator
+    } catch { $false }
+}
+
+# What the icon shows: @{ Color = 'green' | 'yellow' | 'red' | 'blue' | 'gray'; Text (the tooltip) }.
+function Get-TrayStatus($History, [bool]$Running) {
+    if ($Running) { return @{ Color = 'blue'; Text = 'Update Windows: a run is going on...' } }
+    $rows = @($History)
+    if (-not $rows.Count) { return @{ Color = 'gray'; Text = 'Update Windows: no runs yet' } }
+    $last = ($rows | Sort-Object Run | Select-Object -Last 1).Run
+    $steps = @($rows | Where-Object { $_.Run -eq $last })
+    $failed = @($steps | Where-Object { $_.Status -like 'FAILED*' })
+    $warned = @($steps | Where-Object { $_.Status -like '*warnings*' })
+    $color = if ($failed.Count) { 'red' } elseif ($warned.Count) { 'yellow' } else { 'green' }
+    $what = if ($failed.Count) { "$($failed.Count) failed" } elseif ($warned.Count) { "$($warned.Count) with warnings" } else { 'all OK' }
+    # A tray tooltip holds at most 63 characters.
+    $text = "Update Windows`nLast run $last`n$what"
+    @{ Color = $color; Text = $(if ($text.Length -gt 63) { $text.Substring(0, 63) } else { $text }) }
+}
+
+# A 16x16 icon: a filled dot in the status colour.
+function New-StatusIcon([string]$Color) {
+    $c = switch ($Color) {
+        'green' { [Drawing.Color]::FromArgb(26, 127, 55) } 'yellow' { [Drawing.Color]::FromArgb(212, 160, 23) }
+        'red' { [Drawing.Color]::FromArgb(209, 36, 47) } 'blue' { [Drawing.Color]::FromArgb(9, 105, 218) }
+        default { [Drawing.Color]::Gray }
+    }
+    $bmp = New-Object Drawing.Bitmap 16, 16
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = 'AntiAlias'
+    $brush = New-Object Drawing.SolidBrush $c
+    $g.FillEllipse($brush, 1, 1, 14, 14)
+    $g.DrawEllipse([Drawing.Pens]::White, 1, 1, 13, 13)
+    $brush.Dispose(); $g.Dispose()
+    [Drawing.Icon]::FromHandle($bmp.GetHicon())
+}
+
+function Show-TrayIcon([string]$Root) {
+    # One tray icon at a time.
+    $single = New-Object Threading.Mutex($false, 'Local\UpdateWindowsTray')
+    if (-not $single.WaitOne(0)) { return }
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    [Windows.Forms.Application]::EnableVisualStyles()
+
+    $tray = New-Object Windows.Forms.NotifyIcon
+    $menu = New-Object Windows.Forms.ContextMenuStrip
+    $open = {
+        param([string]$Path, [string]$Missing)
+        if ($Path -and (Test-Path -LiteralPath $Path)) { Start-Process $Path }
+        else { $tray.ShowBalloonTip(3000, 'Update Windows', $Missing, 'Info') }
+    }
+    $add = {
+        param([string]$Text, [scriptblock]$Do)
+        $item = $menu.Items.Add($Text)
+        $item.add_Click($Do)
+        $item
+    }
+    $first = & $add 'Open the last report' { & $open (Get-LastReportPath $Run.LogRoot) 'No reports yet.' }
+    $first.Font = New-Object Drawing.Font($first.Font, [Drawing.FontStyle]::Bold)
+    [void](& $add 'Open the history' { & $open (Join-Path $Run.LogRoot 'History.html') 'No runs recorded yet.' })
+    [void]$menu.Items.Add('-')
+    [void](& $add 'Update now' { Start-Process (Join-Path $Root 'update.cmd') })
+    [void](& $add 'Check what would update' { Start-Process (Join-Path $Root 'update.cmd') -ArgumentList '-Check' })
+    [void](& $add 'Menu' { Start-Process (Join-Path $Root 'menu.cmd') })
+    [void](& $add 'Settings' { Start-Process (Join-Path $Root 'settings.cmd') })
+    [void]$menu.Items.Add('-')
+    [void](& $add 'Close the tray icon' { $tray.Visible = $false; [Windows.Forms.Application]::Exit() })
+    $tray.ContextMenuStrip = $menu
+    $tray.add_DoubleClick({ & $open (Get-LastReportPath $Run.LogRoot) 'No reports yet.' })
+
+    # Refresh every 20 seconds; the icon only changes when the status does.
+    # (A hashtable, because the timer's handler can't assign this function's variables.)
+    $shown = @{ Color = $null }
+    $refresh = {
+        $status = Get-TrayStatus (Get-RunHistory) (Test-RunInProgress)
+        if ($status.Color -ne $shown.Color) {
+            $old = $tray.Icon
+            $tray.Icon = New-StatusIcon $status.Color
+            if ($old) { $old.Dispose() }
+            $shown.Color = $status.Color
+        }
+        $tray.Text = $status.Text
+    }
+    . $refresh
+    $tray.Visible = $true
+    $timer = New-Object Windows.Forms.Timer
+    $timer.Interval = 20000
+    $timer.add_Tick({ . $refresh })
+    $timer.Start()
+    try { [Windows.Forms.Application]::Run() }
+    finally { $timer.Dispose(); $tray.Dispose(); $single.ReleaseMutex() }
+}
+
+# ----- Shortcuts -----
+
+function Get-ShortcutPaths {
+    @{
+        Desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) $DesktopShortcutName
+        Tray    = Join-Path ([Environment]::GetFolderPath('Startup')) $TrayShortcutName
+    }
+}
+
+function Test-ShortcutsOn { Test-Path -LiteralPath (Get-ShortcutPaths).Desktop }
+
+# Adds (or with -Remove, removes) the desktop shortcut to the menu and the tray icon at sign-in,
+# and starts (or leaves running) the tray icon.
+function Set-Shortcuts([string]$Root, [switch]$Remove) {
+    $paths = Get-ShortcutPaths
+    if ($Remove) {
+        foreach ($p in $paths.Values) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+        Write-Host 'Removed the desktop shortcut and the tray icon at sign-in (close the running one from its menu).'
+        return
+    }
+    $shell = New-Object -ComObject WScript.Shell
+    $icon = "$env:SystemRoot\System32\imageres.dll,229"
+    $lnk = $shell.CreateShortcut($paths.Desktop)
+    $lnk.TargetPath = Join-Path $Root 'menu.cmd'
+    $lnk.WorkingDirectory = $Root
+    $lnk.IconLocation = $icon
+    $lnk.Description = 'Update Windows: update everything, check, reports, settings'
+    $lnk.Save()
+    $lnk = $shell.CreateShortcut($paths.Tray)
+    $lnk.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+    $lnk.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $Root 'update.ps1')`" -Tray"
+    $lnk.WorkingDirectory = $Root
+    $lnk.IconLocation = $icon
+    $lnk.WindowStyle = 7   # minimized
+    $lnk.Description = 'Update Windows tray icon'
+    $lnk.Save()
+    Start-Process $paths.Tray
+    Write-Host "Added 'Update Windows' to the desktop, and the tray icon (it starts when you sign in; it's running now)." -ForegroundColor Green
+}

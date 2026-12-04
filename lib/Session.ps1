@@ -64,6 +64,8 @@ function Get-DefaultSettings {
         SystemFileCheckEveryDays = 30
         MaxDaysWithoutRestart    = 14
         LargeFolderReportBelowGB = 30
+        TrackFolderGrowth        = $true
+        FolderGrowthMinGB        = 1
         SaveAppLists             = $true
         RestartWhenNeeded        = 'ask'
         RestartDelayMinutes      = 10
@@ -74,6 +76,7 @@ function Get-DefaultSettings {
         WriteEventLog            = $true
         PushNotifyUrl            = ''
         PushNotifyWhen           = 'problems'
+        WeeklyDigest             = 'Monday'
         SuggestNewSteps          = $true
         IgnoredSuggestions       = @()
     }

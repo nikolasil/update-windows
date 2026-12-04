@@ -20,6 +20,13 @@ function Set-StepNote([string]$Text) {
     "##note: $Text"   # the marker Invoke-Step looks for (lib\Runner.ps1)
 }
 
+# Records a measurement for update-logs\trends.csv, charted in History.html, e.g.
+# Set-StepTrend 'Drive wear %' 'Samsung SSD 990' 3. Like Set-StepNote, call it as a plain statement.
+function Set-StepTrend([string]$Measure, [string]$Item, [double]$Value) {
+    $m = $Measure -replace '\|', '/'; $i = $Item -replace '\|', '/'
+    "##trend: $m|$i|$($Value.ToString([Globalization.CultureInfo]::InvariantCulture))"
+}
+
 # Windows PowerShell 5.1 may default to old TLS versions that the PowerShell Gallery refuses.
 function Enable-Tls12 {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -174,9 +181,12 @@ namespace UpdateWindows {
 }
 
 # Prints the biggest folders on a drive: the top level-1 folders, each with its biggest subfolders.
-function Show-BiggestFolders([string]$Root = "$env:SystemDrive\", [int]$Top = 8, [int]$Sub = 3) {
-    Write-Host "Finding the biggest folders on $Root (can take a few minutes)..."
-    $sizes = Get-FolderSizes $Root
+# $Sizes: from Get-FolderSizes, when already measured.
+function Show-BiggestFolders([string]$Root = "$env:SystemDrive\", [int]$Top = 8, [int]$Sub = 3, $Sizes) {
+    if ($Sizes) { $sizes = $Sizes } else {
+        Write-Host "Finding the biggest folders on $Root (can take a few minutes)..."
+        $sizes = Get-FolderSizes $Root
+    }
     $rootTrim = $Root.TrimEnd('\')
     $level1 = @($sizes.GetEnumerator() | Where-Object { ($_.Key.Substring($rootTrim.Length + 1) -split '\\').Count -eq 1 } |
         Sort-Object Value -Descending | Select-Object -First $Top)
@@ -187,6 +197,105 @@ function Show-BiggestFolders([string]$Root = "$env:SystemDrive\", [int]$Top = 8,
             ForEach-Object { Write-Host ("  {0,9}      {1}" -f (Format-Size $_.Value), $_.Key) }
     }
     $level1
+}
+
+# Folders that grew by $MinBytes or more between two Get-FolderSizes results (path -> bytes), the
+# most first: @{ Path; Bytes }. A level-1 folder is left out when one of its subfolders is listed
+# (the subfolder says more). New folders count from 0; shrinking and removed folders are left out.
+function Compare-FolderSizes($Old, $New, [double]$MinBytes) {
+    $grown = @(foreach ($k in @($New.Keys)) {
+        $before = if ($Old.Contains($k)) { [double]$Old[$k] } else { 0 }
+        $diff = [double]$New[$k] - $before
+        if ($diff -ge $MinBytes) { @{ Path = $k; Bytes = $diff } }
+    })
+    $grown = @($grown | Where-Object { $p = "$($_.Path)\"; -not ($grown | Where-Object { $_.Path.StartsWith($p, [StringComparison]::OrdinalIgnoreCase) }) })
+    @($grown | Sort-Object { $_.Bytes } -Descending)
+}
+
+# What a step saw last time, for steps that report what changed since then (kept as JSON in
+# update-logs\state\<Key>.json): $null the first time.
+function Get-StepState([string]$Key) {
+    $file = Join-Path (Join-Path $LogRoot 'state') "$Key.json"
+    if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Raw | ConvertFrom-Json }
+}
+
+function Save-StepState([string]$Key, $Value) {
+    $dir = Join-Path $LogRoot 'state'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    ConvertTo-Json -InputObject $Value -Depth 5 | Set-Content -LiteralPath (Join-Path $dir "$Key.json") -Encoding UTF8
+}
+
+# Everything set to start with Windows: Run keys (yours and all users'), the Startup folders, and
+# scheduled tasks that start at sign-in or at boot (except Windows' own, under \Microsoft\).
+# Each: @{ Key (unique); Name; Where; Command; Enabled } - Enabled is $false when switched off in
+# Task Manager's Startup apps.
+function Get-StartupApps {
+    $approvedBase = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved'
+    # Task Manager keeps a switched-off item in StartupApproved, with an odd first byte.
+    $isOff = {
+        param($Hive, $Sub, $Name)
+        $v = (Get-ItemProperty "${Hive}:\$approvedBase\$Sub" -Name $Name -ErrorAction SilentlyContinue).$Name
+        [bool]($v -and ($v[0] -band 1))
+    }
+    $runKeys = @(
+        @{ Path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; Where = 'Run (you)'; Hive = 'HKCU'; Sub = 'Run' }
+        @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'; Where = 'Run (all users)'; Hive = 'HKLM'; Sub = 'Run' }
+        @{ Path = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'; Where = 'Run (all users, 32-bit)'; Hive = 'HKLM'; Sub = 'Run32' }
+    )
+    foreach ($k in $runKeys) {
+        $props = Get-ItemProperty $k.Path -ErrorAction SilentlyContinue
+        if (-not $props) { continue }
+        foreach ($p in $props.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' }) {
+            @{ Key = "$($k.Where)|$($p.Name)"; Name = $p.Name; Where = $k.Where; Command = "$($p.Value)"; Enabled = -not (& $isOff $k.Hive $k.Sub $p.Name) }
+        }
+    }
+    foreach ($f in @(@{ Folder = 'Startup'; Hive = 'HKCU'; Where = 'Startup folder (you)' }, @{ Folder = 'CommonStartup'; Hive = 'HKLM'; Where = 'Startup folder (all users)' })) {
+        $dir = [Environment]::GetFolderPath($f.Folder)
+        if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { continue }
+        foreach ($item in Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object Name -ne 'desktop.ini') {
+            $target = $item.FullName
+            if ($item.Extension -eq '.lnk') {
+                try { $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($item.FullName); $target = "$($lnk.TargetPath) $($lnk.Arguments)".Trim() } catch { }
+            }
+            @{ Key = "$($f.Where)|$($item.Name)"; Name = $item.BaseName; Where = $f.Where; Command = $target; Enabled = -not (& $isOff $f.Hive 'StartupFolder' $item.Name) }
+        }
+    }
+    foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\Microsoft\*' })) {
+        $atStart = @($t.Triggers | Where-Object { $_.CimClass.CimClassName -in 'MSFT_TaskLogonTrigger', 'MSFT_TaskBootTrigger' })
+        if (-not $atStart.Count) { continue }
+        $cmd = (@($t.Actions) | ForEach-Object { "$($_.Execute) $($_.Arguments)".Trim() }) -join '; '
+        @{ Key = "Task|$($t.TaskPath)$($t.TaskName)"; Name = $t.TaskName; Where = 'Scheduled task'; Command = $cmd; Enabled = "$($t.State)" -ne 'Disabled' }
+    }
+}
+
+# Members of the local Administrators group (found by its SID, whatever the language of Windows).
+function Get-AdminAccounts {
+    try { @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | ForEach-Object { "$($_.Name)" }) }
+    catch {
+        # Get-LocalGroupMember fails on a member whose account no longer exists; ask the group directly.
+        $group = (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+        @(([ADSI]"WinNT://./$group,group").Invoke('Members') | ForEach-Object {
+            $_.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $_, $null) -replace '^WinNT://', '' -replace '/', '\'
+        })
+    }
+}
+
+# Devices using a driver without a valid signature: "device (provider)".
+function Get-UnsignedDrivers {
+    @(Get-CimInstance Win32_PnPSignedDriver -Filter 'IsSigned = FALSE' -ErrorAction SilentlyContinue | Where-Object DeviceName |
+        ForEach-Object { "$($_.DeviceName) ($($_.DriverProviderName))" } | Sort-Object -Unique)
+}
+
+# What changed between two Get-StartupApps lists (the old one may come back from JSON):
+# @{ Added; Changed } - only items that are switched on; Changed: its command is different now.
+function Compare-StartupApps($Old, $New) {
+    $before = @{}; foreach ($o in @($Old)) { if ($o) { $before[$o.Key] = $o } }
+    $added = @(); $changed = @()
+    foreach ($n in @($New | Where-Object { $_.Enabled })) {
+        if (-not $before.ContainsKey($n.Key)) { $added += $n }
+        elseif ("$($before[$n.Key].Command)" -ne "$($n.Command)") { $changed += $n }
+    }
+    @{ Added = $added; Changed = $changed }
 }
 
 # For steps that should run only every few days: the date the step last finished ($null if never).

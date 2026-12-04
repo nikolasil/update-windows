@@ -1,5 +1,5 @@
-# Trends across runs: update-logs\disk-space.csv gets one row per drive per run with its free
-# space, which warns about worrying changes and is charted in History.html.
+# Trends across runs, charted in History.html: update-logs\disk-space.csv (free space on each
+# drive, one row per drive per run) and update-logs\trends.csv (other measurements, below).
 
 function Get-DiskSpacePath { Join-Path $Run.LogRoot 'disk-space.csv' }
 
@@ -47,10 +47,11 @@ function Get-Slope([double[]]$X, [double[]]$Y) {
 }
 
 # Warnings about one drive ($Drive, from Get-DiskSpace), from earlier runs' rows and its free space now:
-# - it dropped by DiskDropWarnGB or more since the last run;
+# - it dropped by DiskDropWarnGB or more since the last run (naming the folders that grew, from
+#   $Grown: @{ Path; GB } from the "Disk space report" step);
 # - at the rate of the last 30 days it will be below MinFreeSpaceGB within DiskForecastDays (on the
 #   Windows drive, that's when update runs are cancelled).
-function Get-DiskTrendWarnings($Rows, $Drive, [hashtable]$Settings, [datetime]$Now = (Get-Date)) {
+function Get-DiskTrendWarnings($Rows, $Drive, [hashtable]$Settings, [datetime]$Now = (Get-Date), $Grown = @()) {
     $name = Get-DriveTitle $Drive
     $freeGB = [double]$Drive.FreeGB
     $mine = @($Rows | Where-Object { $_.Drive -eq $Drive.Drive -and "$($_.FreeGB)" -match '^\d+(\.\d+)?$' } | Sort-Object Run)
@@ -59,7 +60,9 @@ function Get-DiskTrendWarnings($Rows, $Drive, [hashtable]$Settings, [datetime]$N
     $last = $mine[-1]
     $drop = [double]$last.FreeGB - $freeGB
     if ($Settings.DiskDropWarnGB -gt 0 -and $drop -ge $Settings.DiskDropWarnGB) {
-        "$name has $([math]::Round($drop, 1)) GB less free space than at the last run ($($last.Run)): $($last.FreeGB) -> $freeGB GB."
+        $where = @($Grown | Where-Object { "$($_.Path)" -like "$($Drive.Drive)\*" } | Sort-Object { [double]$_.GB } -Descending | Select-Object -First 3)
+        $why = if ($where.Count) { " Grew most: $(($where | ForEach-Object { "$($_.Path) +$($_.GB) GB" }) -join ', ')." } else { '' }
+        "$name has $([math]::Round($drop, 1)) GB less free space than at the last run ($($last.Run)): $($last.FreeGB) -> $freeGB GB.$why"
     }
 
     $min = $Settings.MinFreeSpaceGB
@@ -83,12 +86,80 @@ function Get-DiskTrendWarnings($Rows, $Drive, [hashtable]$Settings, [datetime]$N
     }
 }
 
-# A small line chart as inline SVG, for History.html. $Points: objects with Date ([datetime]) and
-# Value. $Line: an optional dashed reference line (e.g. MinFreeSpaceGB) with $LineLabel.
+# Folders that grew, as the "Disk space report" step saved them during this run (none if it didn't run).
+function Get-FolderGrowth {
+    $path = Join-Path $Run.LogRoot 'state\folder-growth.json'
+    if (-not (Test-Path -LiteralPath $path)) { return @() }
+    $saved = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    if (-not $saved.Run -or [datetime]$saved.Run -lt $Run.Started) { return @() }
+    @($saved.Grown)
+}
+
+# ----- trends.csv: other measurements, one row per measure, item and run -----
+# Steps record them with Set-StepTrend (lib\StepHelpers.ps1): drive wear and temperature, battery
+# capacity, startup time, crashes; update.ps1 adds how many apps each run updated.
+
+function Get-TrendsPath { Join-Path $Run.LogRoot 'trends.csv' }
+
+function Get-TrendRows {
+    $path = Get-TrendsPath
+    if (Test-Path -LiteralPath $path) { @(Import-Csv -LiteralPath $path) } else { @() }
+}
+
+# Appends this run's measurements ($Values: objects with Measure, Item, Value) and drops rows older
+# than two years.
+function Add-TrendRows($Values) {
+    $when = $Run.Started.ToString('yyyy-MM-dd HH:mm')
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $keepFrom = (Get-Date).AddYears(-2).ToString('yyyy-MM-dd')
+    $rows = @(Get-TrendRows | Where-Object { $_.Run -ge $keepFrom })
+    foreach ($v in @($Values)) {
+        $rows += [pscustomobject][ordered]@{ Run = $when; Measure = $v.Measure; Item = $v.Item; Value = ([double]$v.Value).ToString($inv) }
+    }
+    New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
+    $rows | Export-Csv -LiteralPath (Get-TrendsPath) -NoTypeInformation -Encoding UTF8
+}
+
+# Warnings from this run's measurements ($Values) against earlier rows: a drive that wore 5% or
+# more in the last 30 days (SSDs usually wear about 1% in months).
+function Get-TrendWarnings($Rows, $Values, [datetime]$Now = (Get-Date)) {
+    $from = $Now.AddDays(-30).ToString('yyyy-MM-dd HH:mm')
+    foreach ($v in @($Values | Where-Object Measure -eq 'Drive wear %')) {
+        $earlier = @($Rows | Where-Object { $_.Measure -eq $v.Measure -and $_.Item -eq $v.Item -and $_.Run -ge $from } |
+            ForEach-Object { [double]$_.Value })
+        if (-not $earlier.Count) { continue }
+        $low = ($earlier | Measure-Object -Minimum).Minimum
+        $worn = [double]$v.Value
+        if ($worn - $low -ge 5) { "$($v.Item) wore $($worn - $low)% in the last 30 days (now $worn% worn) - much faster than usual; check what is writing to it." }
+    }
+}
+
+# Chart points (Date, Value, Series) from trends.csv rows of the given measures. $SeriesBy: 'Item'
+# (one line per drive, say) or 'Measure' (one line per measure).
+function Get-TrendPoints($Rows, [string[]]$Measures, [string]$SeriesBy = 'Item') {
+    $Rows | Where-Object { $_.Measure -in $Measures -and "$($_.Value)" -match '^-?\d+(\.\d+)?$' } | ForEach-Object {
+        [pscustomobject]@{ Date = [datetime]$_.Run; Value = [double]$_.Value; Series = "$($_.$SeriesBy)" }
+    }
+}
+
+# Adds up points per week (Monday to Sunday) and series: for counts such as crashes per run.
+function ConvertTo-WeeklyPoints($Points) {
+    @($Points) | Group-Object { $_.Date.Date.AddDays(-(([int]$_.Date.DayOfWeek + 6) % 7)).ToString('yyyy-MM-dd') }, Series | ForEach-Object {
+        $first = $_.Group[0]
+        $monday = $first.Date.Date.AddDays(-(([int]$first.Date.DayOfWeek + 6) % 7))
+        [pscustomobject]@{ Date = $monday; Value = ($_.Group | Measure-Object Value -Sum).Sum; Series = $first.Series; Label = "week of $($monday.ToString('yyyy-MM-dd'))" }
+    }
+}
+
+# A small line chart as inline SVG, for History.html. $Points: objects with Date ([datetime]), Value,
+# and optionally Series (one line each, with a legend) and Label (instead of the date in tooltips).
+# $Line: an optional dashed reference line (e.g. MinFreeSpaceGB) with $LineLabel.
 function ConvertTo-SvgChart($Points, [string]$Unit, [double]$Line = -1, [string]$LineLabel = '') {
     $pts = @($Points | Sort-Object Date)
     if ($pts.Count -lt 2) { return '<p class="sub">The chart appears after a few runs.</p>' }
-    $w = 900; $h = 200; $left = 48; $right = 12; $top = 12; $bottom = 28
+    $names = @($pts | ForEach-Object { "$($_.Series)" } | Select-Object -Unique)
+    $legend = $names.Count -gt 1 -or ($names.Count -eq 1 -and $names[0])
+    $w = 900; $h = 200; $left = 48; $right = 12; $top = $(if ($legend) { 30 } else { 12 }); $bottom = 28
     $t0 = $pts[0].Date; $span = [math]::Max(($pts[-1].Date - $t0).TotalHours, 1)
     $max = [math]::Max(($pts | Measure-Object Value -Maximum).Maximum, $Line) * 1.1
     if ($max -le 0) { $max = 1 }
@@ -100,17 +171,29 @@ function ConvertTo-SvgChart($Points, [string]$Unit, [double]$Line = -1, [string]
     foreach ($f in 0, 0.5, 1) {
         $v = $max / 1.1 * $f; $y = & $yOf $v
         $s += "<line x1=`"$left`" x2=`"$($w - $right)`" y1=`"$y`" y2=`"$y`" class=`"grid`"/>"
-        $s += "<text x=`"$($left - 6)`" y=`"$($y + 4)`" text-anchor=`"end`" class=`"axis`">$([math]::Round($v).ToString($inv))</text>"
+        $s += "<text x=`"$($left - 6)`" y=`"$($y + 4)`" text-anchor=`"end`" class=`"axis`">$([math]::Round($v, $(if ($max -lt 5) { 1 } else { 0 })).ToString($inv))</text>"
     }
     if ($Line -ge 0) {
         $y = & $yOf $Line
         $s += "<line x1=`"$left`" x2=`"$($w - $right)`" y1=`"$y`" y2=`"$y`" class=`"limit`"/>"
         $s += "<text x=`"$($w - $right)`" y=`"$($y - 4)`" text-anchor=`"end`" class=`"axis`">$(ConvertTo-HtmlText $LineLabel)</text>"
     }
-    $coords = ($pts | ForEach-Object { "$((& $xOf $_.Date).ToString($inv)),$((& $yOf $_.Value).ToString($inv))" }) -join ' '
-    $s += "<polyline points=`"$coords`" class=`"series`"/>"
-    foreach ($p in $pts) {
-        $s += "<circle cx=`"$((& $xOf $p.Date).ToString($inv))`" cy=`"$((& $yOf $p.Value).ToString($inv))`" r=`"3`" class=`"dot`"><title>$($p.Date.ToString('yyyy-MM-dd HH:mm')): $($p.Value) $Unit</title></circle>"
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        $c = "c$($i % 6)"
+        $mine = @($pts | Where-Object { "$($_.Series)" -eq $names[$i] })
+        $what = if ($names[$i]) { "$(ConvertTo-HtmlText $names[$i]) - " } else { '' }
+        if ($mine.Count -gt 1) {
+            $coords = ($mine | ForEach-Object { "$((& $xOf $_.Date).ToString($inv)),$((& $yOf $_.Value).ToString($inv))" }) -join ' '
+            $s += "<polyline points=`"$coords`" class=`"series $c`"/>"
+        }
+        foreach ($p in $mine) {
+            $when = if ($p.Label) { $p.Label } else { $p.Date.ToString('yyyy-MM-dd HH:mm') }
+            $s += "<circle cx=`"$((& $xOf $p.Date).ToString($inv))`" cy=`"$((& $yOf $p.Value).ToString($inv))`" r=`"3`" class=`"dot $c`"><title>$what${when}: $($p.Value) $Unit</title></circle>"
+        }
+        if ($legend) {
+            $x = $left + 160 * $i
+            $s += "<rect x=`"$x`" y=`"4`" width=`"10`" height=`"10`" class=`"dot $c`"/><text x=`"$($x + 14)`" y=`"13`" class=`"axis`">$(ConvertTo-HtmlText $names[$i])</text>"
+        }
     }
     $fmt = if ($span -lt 48) { 'yyyy-MM-dd HH:mm' } else { 'yyyy-MM-dd' }   # runs within two days: show the times
     $s += "<text x=`"$left`" y=`"$($h - 8)`" class=`"axis`">$($pts[0].Date.ToString($fmt))</text>"

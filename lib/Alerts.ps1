@@ -1,5 +1,6 @@
 # Telling you about a run when you weren't watching it: a Windows Event Log entry for every run
-# (WriteEventLog), and a push notification to your phone (PushNotifyUrl, PushNotifyWhen).
+# (WriteEventLog), a push notification to your phone (PushNotifyUrl, PushNotifyWhen), and a weekly
+# digest of the past week (WeeklyDigest).
 # Uses $Run (created in update.ps1) for Settings, Results and Notes.
 
 $EventSource = 'UpdateWindows'
@@ -100,4 +101,73 @@ function Send-RunAlerts([hashtable]$Info) {
 function Send-CancelAlerts([string[]]$Problems) {
     Write-RunEvent 1003 ("Run cancelled:`n" + ($Problems -join "`n"))
     if (Test-PushWanted $true) { Send-PushNotification "$env:COMPUTERNAME updates: not started" ($Problems -join "`n") }
+}
+
+# ----- Weekly digest (WeeklyDigest) -----
+
+# Whether a digest is due: on the first run on or after WeeklyDigest's day each week. $Last: when
+# the last one went out ($null: never - then the first one waits for that day to come round).
+function Test-DigestDue([string]$Day, $Last, [datetime]$Now = (Get-Date)) {
+    $index = [array]::IndexOf([string[]][Enum]::GetNames([DayOfWeek]), $Day)
+    if ($index -lt 0 -or $null -eq $Last) { return $false }
+    $lastDay = $Now.Date.AddDays(-((7 + [int]$Now.DayOfWeek - $index) % 7))   # that day this week, or before
+    ([datetime]$Last).Date -lt $lastDay
+}
+
+# The past week in a few lines: @{ Title; Lines }, or $null when there were no runs.
+function New-WeeklyDigest([datetime]$Now = (Get-Date)) {
+    $from = $Now.AddDays(-7).ToString('yyyy-MM-dd HH:mm')
+    $runs = @(Get-RunHistory | Where-Object { $_.Run -ge $from } | Group-Object Run)
+    if (-not $runs.Count) { return $null }
+    $lines = @()
+
+    $failedRuns = @($runs | Where-Object { $_.Group | Where-Object { $_.Status -like 'FAILED*' } })
+    $failedSteps = @($failedRuns | ForEach-Object { $_.Group | Where-Object { $_.Status -like 'FAILED*' } | ForEach-Object Step } | Select-Object -Unique)
+    $lines += "Runs: $($runs.Count)$(if ($failedRuns.Count) { " ($($failedRuns.Count) with a failed step: $($failedSteps -join ', '))" } else { ' (all OK)' })"
+
+    $trends = @(Get-TrendRows | Where-Object { $_.Run -ge $from })
+    $sum = { param($m) ($trends | Where-Object Measure -eq $m | ForEach-Object { [double]$_.Value } | Measure-Object -Sum).Sum }
+    if ($trends | Where-Object Measure -eq 'Apps updated') { $lines += "Apps updated: $(& $sum 'Apps updated')" }
+
+    $space = @(Get-DiskSpaceRows | Where-Object { "$($_.FreeGB)" -match '^\d+(\.\d+)?$' })
+    $drives = @($space | Group-Object Drive | Sort-Object { $_.Name -ne $env:SystemDrive }, Name | ForEach-Object {
+        $rows = @($_.Group | Sort-Object Run)
+        $latest = $rows[-1]
+        $start = @($rows | Where-Object { $_.Run -lt $from })
+        $start = if ($start.Count) { $start[-1] } else { $rows[0] }   # the last row before the week, or its first
+        $diff = [math]::Round([double]$latest.FreeGB - [double]$start.FreeGB, 1)
+        "$(Get-DriveTitle $latest) $([math]::Round([double]$latest.FreeGB)) GB ($(if ($diff -ge 0) { '+' })$diff)"
+    })
+    if ($drives.Count) { $lines += "Free space: $($drives -join ', ')" }
+
+    if ($trends | Where-Object Measure -in 'Blue screens', 'App crashes', 'App hangs', 'Unexpected shutdowns') {
+        $lines += "Crashes: $(& $sum 'Blue screens') blue screens, $(& $sum 'Unexpected shutdowns') unexpected shutdowns, " +
+                  "$(& $sum 'App crashes') app crashes, $(& $sum 'App hangs') app hangs"
+    }
+    $boot = @($trends | Where-Object Measure -eq 'Startup seconds' | ForEach-Object { [double]$_.Value })
+    if ($boot.Count) { $lines += "Startup: $([math]::Round(($boot | Measure-Object -Average).Average)) s on average" }
+
+    $title = "$env:COMPUTERNAME - the week in updates ($($Now.AddDays(-7).ToString('MMM d', [Globalization.CultureInfo]::InvariantCulture)) - $($Now.ToString('MMM d', [Globalization.CultureInfo]::InvariantCulture)))"
+    @{ Title = $title; Lines = $lines }
+}
+
+# Sends the weekly digest when it's due: a Windows notification (Notifications; click it for
+# History.html) and a push notification (when PushNotifyUrl is set).
+function Send-WeeklyDigest([datetime]$Now = (Get-Date)) {
+    $day = "$($Run.Settings.WeeklyDigest)"
+    if ($day -eq 'never') { return }
+    $statePath = Join-Path $Run.LogRoot 'state\weekly-digest.txt'
+    $last = if (Test-Path -LiteralPath $statePath) { (Get-Content -LiteralPath $statePath -TotalCount 1) -as [datetime] } else { $null }
+    $save = { New-Item -ItemType Directory -Force -Path (Split-Path $statePath) | Out-Null; Set-Content -LiteralPath $statePath -Value ($Now.ToString('s')) -Encoding UTF8 }
+    if ($null -eq $last) { & $save; return }   # start counting from now
+    if (-not (Test-DigestDue $day $last $Now)) { return }
+    $digest = New-WeeklyDigest $Now
+    if ($digest) {
+        Write-Host ''
+        Write-Host $digest.Title -ForegroundColor Cyan
+        $digest.Lines | ForEach-Object { Write-Host "  $_" }
+        if ($Run.Settings.Notifications) { Show-Toast $digest.Title ($digest.Lines -join "`n") (Join-Path $Run.LogRoot 'History.html') }
+        if ($Run.Settings.PushNotifyUrl) { Send-PushNotification $digest.Title ($digest.Lines -join "`n") }
+    }
+    & $save
 }

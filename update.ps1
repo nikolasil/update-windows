@@ -26,7 +26,8 @@ param(
     [switch]$Schedule,
     [switch]$Unschedule,
     [switch]$Unattended,
-    [switch]$MorningSummary   # used by scheduled runs: show the last run's results once someone is back
+    [switch]$MorningSummary,  # used by scheduled runs: show the last run's results once someone is back
+    [switch]$Tray             # the status icon by the clock (tray.cmd)
 )
 
 . (Join-Path $PSScriptRoot 'lib\StepHelpers.ps1')
@@ -41,6 +42,7 @@ param(
 . (Join-Path $PSScriptRoot 'lib\Alerts.ps1')
 . (Join-Path $PSScriptRoot 'lib\Trends.ps1')
 . (Join-Path $PSScriptRoot 'lib\Presence.ps1')
+. (Join-Path $PSScriptRoot 'lib\Tray.ps1')
 
 if ($History) {
     $page = Join-Path $PSScriptRoot 'update-logs\History.html'
@@ -50,7 +52,7 @@ if ($History) {
 
 # Relaunch as administrator once, so installers don't each ask for admin rights. Listing the steps
 # and changing settings don't need it (the settings window asks only to apply a new schedule).
-if (-not $List -and -not $EditSettings -and -not $MorningSummary -and -not (Test-IsAdmin)) {
+if (-not $List -and -not $EditSettings -and -not $MorningSummary -and -not $Tray -and -not (Test-IsAdmin)) {
     Restart-Elevated $PSCommandPath $PSBoundParameters
     exit
 }
@@ -68,12 +70,17 @@ $Run = @{
     Results    = [ordered]@{}   # step name -> 'OK', 'OK (warnings)' or 'FAILED (...)'
     Notes      = @{}            # step name -> short note on what changed
     Minutes    = @{}            # step name -> how long it took
+    Trends     = New-Object 'System.Collections.Generic.List[object]'   # measurements from Set-StepTrend
 }
 $Settings = $Run.Settings   # for the steps' When conditions
 $LogRoot  = $Run.LogRoot
 
 if ($MorningSummary) {
     Show-MorningSummaryWhenBack
+    exit
+}
+if ($Tray) {
+    Show-TrayIcon $PSScriptRoot
     exit
 }
 
@@ -202,7 +209,8 @@ try {
     try {
         $drives = @(Get-DiskSpace)
         $before = @(Get-DiskSpaceRows)
-        foreach ($d in $drives) { $info.Warnings += @(Get-DiskTrendWarnings $before $d $Settings) }
+        $grown = @(Get-FolderGrowth)
+        foreach ($d in $drives) { $info.Warnings += @(Get-DiskTrendWarnings $before $d $Settings (Get-Date) $grown) }
         Add-DiskSpaceRows $drives
     } catch { Write-Host "Couldn't record the free space: $_" -ForegroundColor Yellow }
     if ($appDir) {
@@ -213,6 +221,13 @@ try {
             $info.Changes = @(Compare-AppLists (Join-Path $appDir 'before') (Join-Path $appDir 'after'))
         } catch { Write-Host "Couldn't compare the app lists: $_" -ForegroundColor Yellow }
     }
+    # Measurements for History.html's charts (trends.csv): what the steps recorded, and how many
+    # apps this run updated.
+    try {
+        if ($null -ne $info.Changes) { $Run.Trends.Add([pscustomobject]@{ Measure = 'Apps updated'; Item = ''; Value = @($info.Changes).Count }) }
+        $info.Warnings += @(Get-TrendWarnings @(Get-TrendRows) $Run.Trends)
+        Add-TrendRows $Run.Trends
+    } catch { Write-Host "Couldn't record the trends: $_" -ForegroundColor Yellow }
     # The report is a bonus: a problem writing it mustn't hide the summary.
     try {
         Add-RunHistory
@@ -227,6 +242,7 @@ try {
     Write-RunSummary $Settings.Notifications $info
     Send-RunAlerts $info
     Request-MorningSummary (New-MorningSummary $info) $info.ReportPath $PSCommandPath
+    try { Send-WeeklyDigest } catch { Write-Host "Couldn't send the weekly digest: $_" -ForegroundColor Yellow }
     Write-Host ""
     Write-Host "Reports saved in $($Run.LogRoot)"
     if ($info.ReportPath) { Write-Host "This run's report: $($info.ReportPath)" }

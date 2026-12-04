@@ -1,18 +1,75 @@
-# When C: has less than LargeFolderReportBelowGB free, lists the biggest folders so you can see
-# what is using the space (0 = never). Changes nothing. The scan can take a few minutes.
+# What is using the disk space. Changes nothing. Measuring the folders takes a minute or two.
+# - TrackFolderGrowth: measures the folders on every local drive (two levels deep) and lists those
+#   that grew by FolderGrowthMinGB or more since the last run. A drop in free space then says
+#   where the space went. The sizes are kept in update-logs\state\folder-sizes.json.
+# - When C: has less than LargeFolderReportBelowGB free (0 = never), lists its biggest folders.
 @{
     Name    = 'Disk space report'
-    Timeout = 20
-    When    = { $Settings.LargeFolderReportBelowGB -gt 0 }
+    Timeout = 30
+    When    = { $Settings.TrackFolderGrowth -or $Settings.LargeFolderReportBelowGB -gt 0 }
     Run     = {
-        $freeGB = [math]::Round((Get-PSDrive $env:SystemDrive.TrimEnd(':')).Free / 1GB, 1)
-        if ($freeGB -ge $Settings.LargeFolderReportBelowGB) {
-            Write-Host "$freeGB GB free on $env:SystemDrive - no need to look for big folders."
-            Set-StepNote "$freeGB GB free"
-            return
+        $stateDir = Join-Path $LogRoot 'state'
+        $sizesPath = Join-Path $stateDir 'folder-sizes.json'
+        $old = @{}; $oldWhen = $null
+        if (Test-Path -LiteralPath $sizesPath) {
+            try {
+                $saved = Get-Content -LiteralPath $sizesPath -Raw | ConvertFrom-Json
+                $oldWhen = $saved.Run
+                foreach ($d in $saved.Drives.PSObject.Properties) {
+                    $map = @{}; foreach ($f in $d.Value.PSObject.Properties) { $map[$f.Name] = [double]$f.Value }
+                    $old[$d.Name] = $map
+                }
+            } catch { Write-Host "(Couldn't read the folder sizes from the last run: $_)" }
         }
-        Write-Warning "Only $freeGB GB free on $env:SystemDrive."
-        $top = @(Show-BiggestFolders "$env:SystemDrive\")
-        Set-StepNote "$freeGB GB free; biggest: $(($top | Select-Object -First 3 | ForEach-Object { "$(Split-Path $_.Key -Leaf) $(Format-Size $_.Value)" }) -join ', ')"
+
+        $drives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object { $_.Size -gt 0 } |
+            Sort-Object { $_.DeviceID -ne $env:SystemDrive }, DeviceID)
+        if (-not $Settings.TrackFolderGrowth) { $drives = @($drives | Where-Object DeviceID -eq $env:SystemDrive) }
+
+        $notes = @(); $grown = @(); $new = @{}
+        foreach ($d in $drives) {
+            $drive = $d.DeviceID
+            $freeGB = [math]::Round($d.FreeSpace / 1GB, 1)
+            $low = $drive -eq $env:SystemDrive -and $Settings.LargeFolderReportBelowGB -gt 0 -and $freeGB -lt $Settings.LargeFolderReportBelowGB
+            if (-not $Settings.TrackFolderGrowth -and -not $low) {
+                Write-Host "$freeGB GB free on $drive - no need to look for big folders."
+                $notes += "$freeGB GB free"
+                continue
+            }
+            Write-Host "Measuring the folders on $drive\ ($freeGB GB free)..."
+            $sizes = Get-FolderSizes "$drive\"
+            $map = @{}; foreach ($k in $sizes.Keys) { $map[$k] = $sizes[$k] }
+            $new[$drive] = $map
+            if ($low) {
+                Write-Warning "Only $freeGB GB free on $drive."
+                $top = @(Show-BiggestFolders "$drive\" -Sizes $sizes)
+                $notes += "$drive $freeGB GB free; biggest: $(($top | Select-Object -First 3 | ForEach-Object { "$(Split-Path $_.Key -Leaf) $(Format-Size $_.Value)" }) -join ', ')"
+            }
+            if ($Settings.TrackFolderGrowth -and $old.ContainsKey($drive)) {
+                $g = @(Compare-FolderSizes $old[$drive] $map ([double]$Settings.FolderGrowthMinGB * 1GB))
+                foreach ($x in $g) { Write-Host ("  grew {0,9}  {1}" -f (Format-Size $x.Bytes), $x.Path) }
+                $grown += $g
+            }
+        }
+
+        if ($Settings.TrackFolderGrowth) {
+            New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
+            # Keep drives not measured this time (e.g. an unplugged one) for when they're back.
+            foreach ($k in $old.Keys) { if (-not $new.ContainsKey($k)) { $new[$k] = $old[$k] } }
+            @{ Run = (Get-Date -Format 's'); Drives = $new } | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $sizesPath -Encoding UTF8
+            # For update.ps1: a drop in free space names the folders that grew.
+            @{ Run = (Get-Date -Format 's'); Grown = @($grown | ForEach-Object { @{ Path = $_.Path; GB = [math]::Round($_.Bytes / 1GB, 1) } }) } |
+                ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $stateDir 'folder-growth.json') -Encoding UTF8
+
+            if (-not $old.Count) { $notes += 'folder sizes saved; the next run shows what grew' }
+            elseif ($grown.Count) {
+                Write-Host "(Compared with $oldWhen.)"
+                $notes += "grew: $(($grown | Sort-Object { $_.Bytes } -Descending | Select-Object -First 3 | ForEach-Object { "$($_.Path) +$(Format-Size $_.Bytes)" }) -join ', ')"
+            } else {
+                Write-Host "No folder grew by $($Settings.FolderGrowthMinGB) GB or more since $oldWhen."
+                $notes += 'no folder grew much'
+            }
+        }
+        Set-StepNote ($notes -join '; ')
     }
 }

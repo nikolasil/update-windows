@@ -9,7 +9,7 @@
 param()
 
 $RepoRoot = Split-Path $PSScriptRoot -Parent
-foreach ($lib in 'StepHelpers', 'Session', 'Settings', 'SettingsWindow', 'Menu', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence') {
+foreach ($lib in 'StepHelpers', 'Session', 'Settings', 'SettingsWindow', 'Menu', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray') {
     . (Join-Path $RepoRoot "lib\$lib.ps1")
 }
 
@@ -29,6 +29,7 @@ function New-TestRun {
         Results    = [ordered]@{}
         Notes      = @{}
         Minutes    = @{}
+        Trends     = New-Object 'System.Collections.Generic.List[object]'
     }
 }
 $Run = New-TestRun
@@ -41,7 +42,8 @@ function Get-TestStep([string]$Name) { $AllSteps | Where-Object { $_.Name -eq $N
 
 # Runs a step's Run (or Check) block right here instead of in its own runspace, so Pester mocks of
 # the programs it calls (winget, npm, ...) apply. $Vars become variables the block sees, as a step's
-# Variables would. Returns its output lines, its note (from Set-StepNote) and the final exit code.
+# Variables would. Returns its output lines, its note (from Set-StepNote), its measurements (from
+# Set-StepTrend: "Measure|Item" -> value) and the final exit code.
 function Invoke-StepBody([hashtable]$Step, [hashtable]$Vars = @{}, [switch]$Check) {
     foreach ($k in $Vars.Keys) { Set-Variable -Name $k -Value $Vars[$k] }
     if ($global:FakeCalls) { $global:FakeCalls.Clear() }   # see Steps.Tests.ps1
@@ -50,9 +52,15 @@ function Invoke-StepBody([hashtable]$Step, [hashtable]$Vars = @{}, [switch]$Chec
     $out = @(& ([scriptblock]::Create($block.ToString())) *>&1 | ForEach-Object {
         if ($_ -is [System.Management.Automation.WarningRecord]) { "WARNING: $($_.Message)" } else { "$_" } })
     $notes = @($out | Where-Object { $_ -match '^##note: ' })
+    $trends = @{}
+    foreach ($t in @($out -match '^##trend: ')) {
+        $parts = ($t -replace '^##trend: ', '') -split '\|'
+        $trends["$($parts[0])|$($parts[1])"] = [double]$parts[2]
+    }
     @{
-        Output   = @($out | Where-Object { $_ -notmatch '^##note: ' })
+        Output   = @($out | Where-Object { $_ -notmatch '^##(note|trend): ' })
         Note     = if ($notes.Count) { $notes[-1] -replace '^##note: ', '' } else { $null }
+        Trends   = $trends
         ExitCode = $global:LASTEXITCODE
     }
 }

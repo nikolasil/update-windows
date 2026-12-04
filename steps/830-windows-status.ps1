@@ -1,6 +1,8 @@
 # Reports things about Windows itself that updates can't fix. Changes nothing.
 # - How long since the last restart (warns after MaxDaysWithoutRestart days; some updates only finish on restart).
-# - Blue screens and unexpected shutdowns since the last run (warns), and which apps crashed (note only).
+# - Blue screens and unexpected shutdowns since the last run (warns), and which apps crashed or hung (note only).
+# - How long Windows took to start, and which apps or drivers slowed it down.
+# Crash counts and the startup time are charted in History.html.
 # - Whether Windows is activated, and when this Windows version stops getting security updates.
 @{
     Name = 'Windows status'
@@ -18,11 +20,13 @@
 
         # Crashes since the last run of this step (or the last 30 days the first time).
         $since = Get-StepLastDone 'windows-status'
-        if (-not $since) { $since = (Get-Date).AddDays(-30) }
+        $firstTime = -not $since
+        if ($firstTime) { $since = (Get-Date).AddDays(-30) }
         $sinceText = $since.ToString('yyyy-MM-dd HH:mm')
         $bsod = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WER-SystemErrorReporting'; Id = 1001; StartTime = $since } -ErrorAction SilentlyContinue)
         $lost = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41; StartTime = $since } -ErrorAction SilentlyContinue)
         $apps = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error'; Id = 1000; StartTime = $since } -ErrorAction SilentlyContinue)
+        $hangs = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Hang'; Id = 1002; StartTime = $since } -ErrorAction SilentlyContinue)
         if ($bsod.Count) { Write-Warning "$($bsod.Count) blue screen(s) since $sinceText - see Reliability Monitor (perfmon /rel)." }
         if ($lost.Count) { Write-Warning "$($lost.Count) unexpected shutdown(s) since $sinceText (power loss, a freeze or a crash)." }
         if ($apps.Count) {
@@ -30,7 +34,46 @@
             $apps | Group-Object { $_.Properties[0].Value } | Sort-Object Count -Descending | Select-Object -First 5 |
                 ForEach-Object { Write-Host ("  {0,3} x {1}" -f $_.Count, $_.Name) }
         }
+        if ($hangs.Count) {
+            Write-Host "Apps that stopped responding since ${sinceText}:"
+            $hangs | Group-Object { $_.Properties[0].Value } | Sort-Object Count -Descending | Select-Object -First 5 |
+                ForEach-Object { Write-Host ("  {0,3} x {1}" -f $_.Count, $_.Name) }
+        }
         $notes += "$($bsod.Count) blue screens, $($apps.Count) app crashes since last run"
+        # Counts since the last run; the first time they cover 30 days, which would spike the chart.
+        if (-not $firstTime) {
+            Set-StepTrend 'Blue screens' '' $bsod.Count
+            Set-StepTrend 'Unexpected shutdowns' '' $lost.Count
+            Set-StepTrend 'App crashes' '' $apps.Count
+            Set-StepTrend 'App hangs' '' $hangs.Count
+        }
+
+        # Startup time: Windows measures each full start (not waking from sleep) in event 100, and
+        # names what slowed it in events 101-110 (apps, drivers, services...).
+        $perf = 'Microsoft-Windows-Diagnostics-Performance/Operational'
+        $boots = @(Get-WinEvent -FilterHashtable @{ LogName = $perf; Id = 100; StartTime = $since } -ErrorAction SilentlyContinue)
+        if ($boots.Count) {
+            $data = @(([xml]$boots[0].ToXml()).Event.EventData.Data)   # the newest start
+            $ms = ($data | Where-Object Name -eq 'BootTime').'#text'
+            if ($ms -as [double]) {
+                $secs = [math]::Round([double]$ms / 1000)
+                Write-Host "Last startup took $secs s ($($boots[0].TimeCreated.ToString('yyyy-MM-dd HH:mm')))."
+                Set-StepTrend 'Startup seconds' '' $secs
+                $notes += "started in $secs s"
+            }
+            $slow = @(Get-WinEvent -FilterHashtable @{ LogName = $perf; Id = 101..110; StartTime = $since } -ErrorAction SilentlyContinue | ForEach-Object {
+                $d = @(([xml]$_.ToXml()).Event.EventData.Data)
+                $who = ($d | Where-Object { $_.Name -in 'FriendlyName', 'Name' } | Select-Object -First 1).'#text'
+                $took = ($d | Where-Object Name -eq 'TotalTime').'#text'
+                if ($who) { [pscustomobject]@{ Name = $who; Ms = [double]$took } }
+            })
+            if ($slow.Count) {
+                Write-Host 'Slowed down startup:'
+                $slow | Group-Object Name | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Ms = ($_.Group | Measure-Object Ms -Maximum).Maximum } } |
+                    Sort-Object Ms -Descending | Select-Object -First 5 |
+                    ForEach-Object { Write-Host ("  {0,5:N1} s  {1}" -f ($_.Ms / 1000), $_.Name) }
+            }
+        }
 
         # Activation: the Windows licence (this application ID) with a product key installed.
         $lic = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID = '55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" -ErrorAction SilentlyContinue)

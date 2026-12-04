@@ -155,10 +155,15 @@ function Invoke-Step([hashtable]$Step) {
 
         # Handles new output lines; dot-sourced below so it can update these variables.
         $seen = 0; $warned = $false; $note = $null; $lines = New-Object 'System.Collections.Generic.List[string]'
+        $trends = @()
         $drain = {
             while ($seen -lt $out.Count) {
                 $line = [string]$out[$seen]; $seen++
                 if ($line -match '^##note: (.*)$') { $note = $Matches[1]; continue }   # from Set-StepNote
+                if ($line -match '^##trend: ([^|]*)\|([^|]*)\|(.*)$') {                 # from Set-StepTrend
+                    $trends += [pscustomobject]@{ Measure = $Matches[1]; Item = $Matches[2]; Value = $Matches[3] }
+                    continue
+                }
                 Write-Host $line
                 $lines.Add($line)
                 # Keep spinner/progress-bar lines out of the report.
@@ -214,6 +219,7 @@ function Invoke-Step([hashtable]$Step) {
     $mins = [math]::Round(((Get-Date) - $start).TotalMinutes, 1)
     $Run.Minutes[$name] = $mins
     if ($note) { $Run.Notes[$name] = $note; Write-Log $log "Note: $note" }
+    if ($null -ne $Run.Trends) { foreach ($t in $trends) { $Run.Trends.Add($t) } }
     Write-Host "$status$(if ($note) { " - $note" })" -ForegroundColor (Get-StatusColor $status)
     Write-Log $log "----- Result: $status (took $mins min) -----"
     Write-Log $log ""

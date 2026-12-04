@@ -133,9 +133,15 @@ $ReportStyle = @'
   svg .grid { stroke: #d1d9e0; } svg .axis { fill: #59636e; font-size: 11px; }
   svg .series { fill: none; stroke: #0969da; stroke-width: 2; } svg .dot { fill: #0969da; }
   svg .limit { stroke: #d1242f; stroke-dasharray: 5 4; }
+  svg .c1.series { stroke: #bc4c00; } svg .c1.dot { fill: #bc4c00; } svg .c2.series { stroke: #1a7f37; } svg .c2.dot { fill: #1a7f37; }
+  svg .c3.series { stroke: #8250df; } svg .c3.dot { fill: #8250df; } svg .c4.series { stroke: #bf3989; } svg .c4.dot { fill: #bf3989; }
+  svg .c5.series { stroke: #59636e; } svg .c5.dot { fill: #59636e; }
   @media (prefers-color-scheme: dark) {
     svg .grid { stroke: #30363d; } svg .axis { fill: #9198a1; } svg .series { stroke: #4493f8; } svg .dot { fill: #4493f8; }
     svg .limit { stroke: #f85149; }
+    svg .c1.series { stroke: #f0883e; } svg .c1.dot { fill: #f0883e; } svg .c2.series { stroke: #3fb950; } svg .c2.dot { fill: #3fb950; }
+    svg .c3.series { stroke: #a371f7; } svg .c3.dot { fill: #a371f7; } svg .c4.series { stroke: #db61a2; } svg .c4.dot { fill: #db61a2; }
+    svg .c5.series { stroke: #9198a1; } svg .c5.dot { fill: #9198a1; }
     body { color: #e6edf3; background: #0d1117; } th { background: #161b22; } th, td { border-color: #30363d; }
     .sub { color: #9198a1; } .ok { color: #3fb950; } .warn { color: #d29922; } .fail { color: #f85149; }
     .cell-ok { background: #12261e; } .cell-warn { background: #272115; } .cell-fail { background: #2d1214; }
@@ -235,6 +241,26 @@ function Write-HistoryPage {
         [pscustomobject]@{ Date = [datetime]$_.Name; Value = [math]::Round((($_.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1) } })
     $h += '<h2>Run length (minutes)</h2>'
     $h += ConvertTo-SvgChart $length 'min'
+
+    # Measurements from trends.csv; a chart shows up once its measure has been recorded.
+    $trendRows = @(Get-TrendRows)
+    $charts = @(
+        @{ Title = 'Apps updated per week'; Measures = @('Apps updated'); By = 'Measure'; Weekly = $true; Unit = 'apps' }
+        @{ Title = 'Crashes per week'; Measures = @('Blue screens', 'Unexpected shutdowns', 'App crashes', 'App hangs'); By = 'Measure'; Weekly = $true; Unit = '' }
+        @{ Title = 'Startup time (seconds)'; Measures = @('Startup seconds'); By = 'Measure'; Unit = 's' }
+        @{ Title = 'Drive wear (%)'; Measures = @('Drive wear %'); By = 'Item'; Unit = '%' }
+        @{ Title = 'Drive temperature (C)'; Measures = @('Drive temperature C'); By = 'Item'; Unit = 'C' }
+        @{ Title = 'Battery capacity (% of new)'; Measures = @('Battery capacity %'); By = 'Measure'; Unit = '%' }
+    )
+    foreach ($c in $charts) {
+        $pts = @(Get-TrendPoints $trendRows $c.Measures $c.By)
+        if (-not $pts.Count) { continue }
+        if ($c.Weekly) { $pts = @(ConvertTo-WeeklyPoints $pts) }
+        # One measure on its own needs no legend.
+        if ($c.By -eq 'Measure' -and $c.Measures.Count -eq 1) { $pts = @($pts | ForEach-Object { $_.Series = ''; $_ }) }
+        $h += "<h2>$($c.Title)</h2>"
+        $h += ConvertTo-SvgChart $pts $c.Unit
+    }
 
     $h += '<h2>Every run</h2>'
     $h += "<p class=`"sub`">Each cell is the step's minutes, coloured by its result; hover for its note. " +
