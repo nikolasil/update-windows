@@ -174,7 +174,8 @@ function Format-Size([double]$Bytes) {
 # The text of a cleanup record: $Items are @{ Group; Path; Bytes ($null when not known) }, listed by
 # group, biggest first, after a total per group.
 function Format-CleanupRecord($Items, [string]$Summary, [datetime]$When = (Get-Date)) {
-    $rows = @($Items)
+    # Not @($Items): on a List Windows PowerShell fails with "Argument types do not match".
+    $rows = @($Items | ForEach-Object { $_ })
     "Disk cleanup on $($When.ToString('yyyy-MM-dd HH:mm'))$(if ($Summary) { " - $Summary" })"
     if (-not $rows.Count) { ''; 'Nothing was removed.'; return }
     foreach ($g in @($rows | Group-Object Group)) {

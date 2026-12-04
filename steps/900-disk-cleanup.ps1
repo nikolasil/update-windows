@@ -93,7 +93,7 @@
 
         $freedGB = [math]::Max(0, [math]::Round(((Get-PSDrive $driveName).Free - $freeBefore) / 1GB, 2))
         Write-Host "Freed about $freedGB GB on ${driveName}:."
-        $saved = Save-CleanupRecord $record "Freed about $freedGB GB on ${driveName}:."
+        $saved = Save-CleanupRecord $record.ToArray() "Freed about $freedGB GB on ${driveName}:."
         if ($saved) { Write-Host "The list of what was removed: $saved" }
         Set-StepNote "freed about $freedGB GB"
     }

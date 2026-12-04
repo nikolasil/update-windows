@@ -384,6 +384,10 @@ Describe 'Cleanup records' {
         ($text | Select-String 'b.tmp').LineNumber | Should -BeLessThan ($text | Select-String 'a.tmp').LineNumber
         $text | Should -Contain 'Windows components: 1 item(s)'
         @(Format-CleanupRecord @() '')[-1] | Should -Be 'Nothing was removed.'
+        # As the step keeps them: in a List.
+        $list = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($i in $items) { $list.Add($i) }
+        @(Format-CleanupRecord $list 'x') | Should -Contain 'Temp files: 2 item(s), 5 MB'
 
         $LogRoot = Join-Path $TestTemp 'record-logs'
         $file = Save-CleanupRecord $items 'x'
