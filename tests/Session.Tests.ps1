@@ -65,6 +65,9 @@ Describe 'Relaunching as administrator' {
         $a = Get-RelaunchArguments 'C:\x y\update.ps1' @{ Only = @('winget', 'pip'); Unattended = [switch]$true; Check = [switch]$false }
         $a | Should -Be '-NoProfile -ExecutionPolicy Bypass -File "C:\x y\update.ps1" -Only "winget,pip" -Unattended'
     }
+    It 'hides the console of a menu window opened by itself' {
+        Get-RelaunchArguments 'C:\u.ps1' @{ Window = 'Biggest' } | Should -Be '-WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File "C:\u.ps1" -Window "Biggest"'
+    }
 }
 
 Describe 'Unattended runs' {

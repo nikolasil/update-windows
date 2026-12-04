@@ -533,3 +533,77 @@ function Show-BiggestFiles {
     try { [void]$form.ShowDialog() } finally { $form.Dispose() }
     $null
 }
+
+# ----- Duplicate files -----
+
+# The duplicates window: @{ Form; Summary; List; RemoveButton }; one list group per file, each copy
+# an item (Tag: its path), none ticked.
+function New-DuplicatesForm($State) {
+    $ui = New-ListWindow 'duplicate files' 900 560 -CheckBoxes
+    [void]$ui.List.Columns.Add('Copy', 760)
+    [void]$ui.List.Columns.Add('Size', 80, 'Right')
+    $ui.RemoveButton = New-Object Windows.Forms.Button -Property @{ Text = 'To the Recycle Bin...'; Width = 140 }
+    $ui.Bar.Controls.Add($ui.RemoveButton)
+    Set-DuplicatesView $ui $State
+    $ui
+}
+
+function Set-DuplicatesView($Ui, $State) {
+    $groups = @($State.Groups)
+    $when = if ($State.Run) { ([datetime]$State.Run).ToString('yyyy-MM-dd HH:mm') }
+    $Ui.Summary.Text = if ($groups.Count) {
+        "$($groups.Count) file(s) stored more than once, $(Format-Size ($groups | Measure-Object Wasted -Sum).Sum) in extra copies (found by the run on $when). Tick the copies you don't need - at least one of each stays - then send them to the Recycle Bin.`nProgram and game folders are left out of the search."
+    } else { 'No duplicate files left from the last search.' }
+    $Ui.List.BeginUpdate()
+    $Ui.List.Items.Clear(); $Ui.List.Groups.Clear()
+    # Each file's copies together, shaded in turn (and in a group where Windows draws them).
+    $shade = $false
+    foreach ($g in $groups) {
+        $lg = New-Object Windows.Forms.ListViewGroup("$($g.Count) copies of $(Split-Path @($g.Paths)[0] -Leaf), $(Format-Size $g.Bytes) each")
+        [void]$Ui.List.Groups.Add($lg)
+        foreach ($p in @($g.Paths)) {
+            $row = New-Object Windows.Forms.ListViewItem("$p", $lg)
+            $row.Tag = "$p"
+            [void]$row.SubItems.Add((Format-Size $g.Bytes))
+            if ($shade) { $row.BackColor = [Drawing.Color]::FromArgb(236, 242, 250) }
+            [void]$Ui.List.Items.Add($row)
+        }
+        $shade = -not $shade
+    }
+    $Ui.List.EndUpdate()
+}
+
+function Show-DuplicateFiles {
+    $state = Get-StepState 'duplicate-files'
+    if (-not $state) { return "No search for duplicate files yet: the Duplicate files step runs every DuplicateFilesEveryDays days." }
+    $box = @{ State = [pscustomobject]@{ Run = $state.Run; Groups = @($state.Groups) } }
+    $ui = New-DuplicatesForm $box.State
+    $form = $ui.Form
+    $ui.RemoveButton.add_Click({
+        $ticked = @($ui.List.CheckedItems | ForEach-Object Tag)
+        if (-not $ticked.Count) { Show-MenuMessage $form 'Tick the copies to remove first.'; return }
+        $all = @(Select-FullyTickedGroups $box.State.Groups $ticked)
+        if ($all.Count) { Show-MenuMessage $form "Leave at least one copy of each file unticked:`n$($all -join "`n")"; return }
+        if ((Show-MenuQuestion $form "Send $($ticked.Count) copie(s) to the Recycle Bin?`n`nYou can get them back from there until it's emptied." 'YesNo' 'Question') -ne 'Yes') { return }
+        $gone = @(); $failed = @()
+        foreach ($p in $ticked) { try { Remove-FileToRecycleBin $p; $gone += $p } catch { $failed += "${p}: $($_.Exception.Message)" } }
+        $box.State.Groups = @(Remove-PathsFromGroups $box.State.Groups $gone)
+        Save-StepState 'duplicate-files' $box.State
+        Set-DuplicatesView $ui $box.State
+        Show-MenuMessage $form ("Sent $($gone.Count) to the Recycle Bin." + $(if ($failed.Count) { "`n`nCouldn't move:`n$($failed -join "`n")" }))
+    })
+    try { [void]$form.ShowDialog() } finally { $form.Dispose() }
+    $null
+}
+
+# ----- Opening a menu window by itself (from the tray icon) -----
+
+# Opens the window of the menu entry whose Action is $Action, without the menu; a message it
+# returns is shown in a box.
+function Show-MenuWindow([string]$Root, [string]$Action) {
+    Add-Type -AssemblyName System.Windows.Forms
+    [Windows.Forms.Application]::EnableVisualStyles()
+    $item = Get-MenuItems $false | Where-Object { $_.Action -eq $Action } | Select-Object -First 1
+    $msg = if ($item) { Invoke-MenuItem $item $Root @() } else { "No menu entry '$Action'." }
+    if ($msg) { [void][Windows.Forms.MessageBox]::Show("$msg", 'Update Windows') }
+}

@@ -444,3 +444,100 @@ Describe 'Leftovers, extensions, tasks, network and features' {
         $b[0].Modified | Should -BeOfType [datetime]
     }
 }
+
+Describe 'Duplicates, Secure Boot, network, heat, sleep, crashes and certificates' {
+    It 'keeps one copy of each duplicate' {
+        $g = @([pscustomobject]@{ Bytes = 10; Paths = @('a1', 'a2') }, [pscustomobject]@{ Bytes = 5; Paths = @('b1', 'b2', 'b3') })
+        Select-FullyTickedGroups $g @('a1', 'a2', 'b1') | Should -Be @('a1')
+        @(Select-FullyTickedGroups $g @('a1', 'b1', 'b2')) | Should -BeNullOrEmpty
+        $left = @(Remove-PathsFromGroups $g @('a1', 'b1'))
+        $left | Should -HaveCount 1
+        $left[0].Paths | Should -Be @('b2', 'b3')
+        $left[0].Wasted | Should -Be 5
+    }
+    It 'says how to turn Secure Boot on: <Case>' -ForEach @(
+        @{ Case = 'UEFI and GPT'; State = @{ Uefi = $true; Gpt = $true; Maker = 'Gigabyte Technology Co., Ltd.' }; Like = 'This PC can use Secure Boot*press Del at start-up; Secure Boot is under Boot*' }
+        @{ Case = 'legacy on MBR'; State = @{ Uefi = $false; Gpt = $false; Maker = 'ASUSTeK' }; Like = '*MBR disk*' }
+        @{ Case = 'legacy on GPT'; State = @{ Uefi = $false; Gpt = $true; Maker = 'Unknown' }; Like = '*ready for UEFI*often Del or F2*' }
+    ) {
+        $a = @(Get-SecureBootAdvice $State)
+        $a[0] | Should -BeLike $Like
+        $a[-1] | Should -BeLike '*BitLocker*'
+        if ($Case -eq 'legacy on MBR') { $a[1] | Should -BeLike '*mbr2gpt /validate*' }
+    }
+    It 'reads the Wi-Fi connection from netsh' {
+        $w = ConvertFrom-WlanInterfaces @('    Name                   : Wi-Fi', '    State                  : connected', '    SSID                   : Home', '    BSSID                  : aa:bb',
+                                          '    Receive rate (Mbps)    : 866.7', '    Transmit rate (Mbps)   : 650', '    Signal                 : 38% ')
+        $w.Ssid | Should -Be 'Home'
+        $w.Signal | Should -Be 38
+        $w.RxMbps | Should -Be 866.7
+        ConvertFrom-WlanInterfaces @('    State                  : disconnected') | Should -BeNullOrEmpty
+    }
+    It 'sums up the network' {
+        $f = Get-NetworkFindings @{ Ssid = 'Home'; Signal = 30; RxMbps = 100; TxMbps = 50 } @([pscustomobject]@{ Name = 'Ethernet'; Mbps = 100 }) `
+            @{ Target = '192.168.1.1'; Sent = 10; Lost = 2; AvgMs = 3 } @{ Target = '1.1.1.1'; Sent = 10; Lost = 0; AvgMs = 18 } 6
+        $f.Warnings.Count | Should -Be 4   # 100 Mbps, weak signal, drops, lost pings
+        $f.Note | Should -Be 'wired 100 Mbps, Wi-Fi 30%, 6 Wi-Fi drop(s), ping 18 ms'
+        $ok = Get-NetworkFindings $null @([pscustomobject]@{ Name = 'Ethernet'; Mbps = 1000 }) $null @{ Target = '1.1.1.1'; Sent = 10; Lost = 0; AvgMs = 9 } 0
+        $ok.Warnings | Should -BeNullOrEmpty
+        $ok.Note | Should -Be 'wired 1 Gbps, ping 9 ms'
+    }
+    It 'pings' {
+        $p = Get-PingStats '127.0.0.1' 2
+        $p.Lost | Should -Be 0
+        $p.AvgMs | Should -Not -BeNullOrEmpty
+    }
+    It 'warns about heat and slowing down' {
+        $f = Get-ThermalFindings @([pscustomobject]@{ Name = 'Thermal zone TZ00'; Celsius = 95 }, [pscustomobject]@{ Name = 'odd'; Celsius = -270 }) 3 @([pscustomobject]@{ Name = 'SSD'; Celsius = 41; MaxCelsius = 70 })
+        $f.Lines | Should -Be @('Thermal zone TZ00: 95 C', 'SSD: 41 C (highest it reports: 70 C)', 'The processor was slowed down 3 time(s) since the last run.')
+        $f.Warnings.Count | Should -Be 2
+        (Get-ThermalFindings @() 0 @()).Lines | Should -BeLike "*doesn't report its temperatures*"
+    }
+    It 'reads what keeps the PC awake' {
+        $lines = @('DISPLAY:', '[PROCESS] \Device\HarddiskVolume3\Program Files\Mozilla Firefox\firefox.exe', 'Playing video', '', 'SYSTEM:', '[DRIVER] Realtek High Definition Audio', 'An audio stream is in use.', '', 'AWAYMODE:', 'None.', '', 'EXECUTION:', '[PROCESS] x.exe', '', 'PERFBOOST:', 'None.')
+        $r = @(ConvertFrom-PowerRequests $lines)
+        $r | Should -HaveCount 2
+        $r[0] | Should -Be '[PROCESS] \Device\HarddiskVolume3\Program Files\Mozilla Firefox\firefox.exe: Playing video (keeps the display on)'
+        $r[1] | Should -Be '[DRIVER] Realtek High Definition Audio: An audio stream is in use. (keeps the system on)'
+    }
+    It 'sums up what woke the PC' {
+        $e = @(
+            [pscustomobject]@{ Time = (Get-Date '2026-12-01 03:00'); Source = "Timer - Windows will execute 'Update Windows (update-windows)' scheduled task" }
+            [pscustomobject]@{ Time = (Get-Date '2026-12-02 02:10'); Source = 'Device -Intel(R) Ethernet' }
+            [pscustomobject]@{ Time = (Get-Date '2026-12-02 14:10'); Source = 'Device -Intel(R) Ethernet' }
+        )
+        $w = @(Get-WakeSummary $e 'Update Windows (update-windows)')
+        $w[0].Source | Should -Be 'Device -Intel(R) Ethernet'
+        $w[0].Count | Should -Be 2
+        $w[0].Night | Should -Be 1
+        $w[1].Own | Should -BeTrue
+    }
+    It 'says which app crashed, how, and whether it was updated since' {
+        $e = @(
+            [pscustomobject]@{ App = 'game.exe'; Version = '1.2.0.0'; Module = 'd3d11.dll'; Code = 'c0000005'; Path = 'C:\g\game.exe'; Time = (Get-Date '2026-12-01') }
+            [pscustomobject]@{ App = 'game.exe'; Version = '1.2.0.0'; Module = 'd3d11.dll'; Code = 'c0000005'; Path = 'C:\g\game.exe'; Time = (Get-Date '2026-12-02') }
+            [pscustomobject]@{ App = 'tool.exe'; Version = '3.0'; Module = 'tool.exe'; Code = 'e0434352'; Path = 'C:\t\tool.exe'; Time = (Get-Date '2026-12-02') }
+        )
+        $s = @(Get-CrashSummary $e { param($p) if ($p -like '*game*') { '1.3.0.0' } else { '3.0' } })
+        $s[0].App | Should -Be 'game.exe'
+        $s[0].Count | Should -Be 2
+        $s[0].Hint | Should -Be 'memory access error'
+        $s[0].Fixed | Should -BeTrue
+        $s[1].Hint | Should -Be '.NET error'
+        $s[1].Fixed | Should -BeFalse
+    }
+    It 'finds the certificates about to expire, not renewed ones' {
+        $now = Get-Date '2026-12-04'
+        $c = @(
+            [pscustomobject]@{ Subject = 'CN=Signing'; NotAfter = $now.AddDays(10); HasPrivateKey = $true; Store = 'yours' }
+            [pscustomobject]@{ Subject = 'CN=Renewed'; NotAfter = $now.AddDays(5); HasPrivateKey = $true; Store = 'yours' }
+            [pscustomobject]@{ Subject = 'CN=Renewed'; NotAfter = $now.AddDays(400); HasPrivateKey = $true; Store = 'yours' }
+            [pscustomobject]@{ Subject = 'CN=Gone'; NotAfter = $now.AddDays(-10); HasPrivateKey = $true; Store = "the PC's" }
+            [pscustomobject]@{ Subject = 'CN=Ancient'; NotAfter = $now.AddDays(-400); HasPrivateKey = $true; Store = 'yours' }
+            [pscustomobject]@{ Subject = 'CN=NoKey'; NotAfter = $now.AddDays(3); HasPrivateKey = $false; Store = 'yours' }
+        )
+        $x = @(Select-ExpiringCertificates $c 30 $now)
+        @($x | ForEach-Object Subject) | Should -Be @('CN=Gone', 'CN=Signing')
+        $x[0].Expired | Should -BeTrue
+    }
+}

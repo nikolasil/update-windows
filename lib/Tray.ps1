@@ -55,6 +55,19 @@ function New-StatusIcon([string]$Color) {
     [Drawing.Icon]::FromHandle($bmp.GetHicon())
 }
 
+# The menu windows the tray icon's Open menu offers: Label, Action (as in Get-MenuItems).
+function Get-TrayWindows {
+    @(
+        @{ Label = 'Biggest files'; Action = 'Biggest' }
+        @{ Label = 'Duplicate files'; Action = 'Duplicates' }
+        @{ Label = 'Unused apps'; Action = 'UnusedApps' }
+        @{ Label = 'What starts with Windows'; Action = 'Startup' }
+        @{ Label = 'Old driver versions'; Action = 'OldDrivers' }
+        @{ Label = "A step's log"; Action = 'Logs' }
+        @{ Label = 'Restore points'; Action = 'RestorePoints' }
+    ) | ForEach-Object { [pscustomobject]$_ }
+}
+
 function Show-TrayIcon([string]$Root) {
     # One tray icon at a time.
     $single = New-Object Threading.Mutex($false, 'Local\UpdateWindowsTray')
@@ -86,6 +99,13 @@ function Show-TrayIcon([string]$Root) {
         if ([Windows.Forms.MessageBox]::Show($q, 'Update Windows', 'YesNo', 'Warning') -eq 'Yes') { Request-RunStop $Run.LogRoot }
     }
     [void](& $add 'Menu' { Start-Process (Join-Path $Root 'menu.cmd') })
+    # The menu's windows by themselves (update.ps1 -Window; it asks for admin rights like the menu).
+    $windows = $menu.Items.Add('Open')
+    foreach ($w in Get-TrayWindows) {
+        $sub = $windows.DropDownItems.Add($w.Label)
+        $sub.Tag = $w.Action
+        $sub.add_Click({ param($s) Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $Root 'update.ps1')`"", '-Window', $s.Tag })
+    }
     [void](& $add 'Settings' { Start-Process (Join-Path $Root 'settings.cmd') })
     [void]$menu.Items.Add('-')
     [void](& $add 'Close the tray icon' { $tray.Visible = $false; [Windows.Forms.Application]::Exit() })

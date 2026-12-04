@@ -1417,3 +1417,224 @@ function Get-BiggestFiles([string]$Root, [int]$Top = 200, [double]$MinBytes = 50
         [pscustomobject]@{ Path = $_.Path; Bytes = $_.Bytes; Modified = (Get-Item -LiteralPath $_.Path -Force -ErrorAction SilentlyContinue).LastWriteTime }
     })
 }
+
+# ----- Duplicate files: removing copies (the menu) -----
+
+# The groups ($Groups: Paths) whose copies would all go if $Ticked went: none may, so one copy of
+# each file stays. Returns the first path of each such group.
+function Select-FullyTickedGroups($Groups, [string[]]$Ticked) {
+    @(foreach ($g in @($Groups)) { if (-not @($g.Paths | Where-Object { @($Ticked) -notcontains $_ }).Count) { $g.Paths[0] } })
+}
+
+# The groups without the removed paths; a group with one copy left is no longer a duplicate.
+function Remove-PathsFromGroups($Groups, [string[]]$Removed) {
+    @(foreach ($g in @($Groups)) {
+        $left = @($g.Paths | Where-Object { @($Removed) -notcontains $_ })
+        if ($left.Count -ge 2) { [pscustomobject]@{ Bytes = [double]$g.Bytes; Count = $left.Count; Wasted = [double]$g.Bytes * ($left.Count - 1); Paths = $left } }
+    })
+}
+
+# Moves a file to the Recycle Bin.
+function Remove-FileToRecycleBin([string]$Path) {
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($Path, 'OnlyErrorDialogs', 'SendToRecycleBin')
+}
+
+# ----- Secure Boot (steps\800-security-status.ps1) -----
+
+# What this PC needs for Secure Boot: @{ Uefi; Gpt; Maker } from the firmware, the Windows disk and the board.
+function Get-SecureBootReadiness {
+    $gpt = try { "$((Get-Partition -DriveLetter $env:SystemDrive.TrimEnd(':') -ErrorAction Stop | Get-Disk -ErrorAction Stop).PartitionStyle)" -eq 'GPT' } catch { $null }
+    @{ Uefi = "$env:firmware_type" -eq 'UEFI'; Gpt = $gpt; Maker = "$((Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue).Manufacturer)".Trim() }
+}
+
+# How to turn Secure Boot on, from Get-SecureBootReadiness: lines to show.
+function Get-SecureBootAdvice([hashtable]$State) {
+    $keys = [ordered]@{ 'Gigabyte' = 'press Del at start-up; Secure Boot is under Boot'; 'ASUS' = 'press Del or F2 at start-up; Secure Boot is under Boot (OS Type: Windows UEFI mode)'
+                        'Micro-Star|MSI' = 'press Del at start-up; Secure Boot is under Settings > Security'; 'ASRock' = 'press F2 at start-up; Secure Boot is under Security'
+                        'Dell' = 'press F2 at start-up'; 'HP|Hewlett' = 'press F10 at start-up'; 'Lenovo' = 'press F1 or F2 at start-up' }
+    $key = 'press the key shown at start-up, often Del or F2'
+    foreach ($k in $keys.Keys) { if ($State.Maker -match $k) { $key = $keys[$k]; break } }
+    $lines = @()
+    if (-not $State.Uefi -and $State.Gpt -eq $false) {
+        $lines += "Secure Boot needs Windows to start in UEFI mode, and this PC starts the old way (Legacy/CSM) from an MBR disk. First convert the disk (back up first):"
+        $lines += '  mbr2gpt /validate /allowFullOS    then    mbr2gpt /convert /allowFullOS'
+        $lines += "Then in the BIOS ($key): turn CSM off (boot mode UEFI) and Secure Boot on."
+    } elseif (-not $State.Uefi) {
+        $lines += "This PC starts the old way (Legacy/CSM) although the Windows disk is ready for UEFI. In the BIOS ($key): turn CSM off (boot mode UEFI), then Secure Boot on."
+    } else {
+        $lines += "This PC can use Secure Boot (it starts in UEFI mode from a GPT disk). In the BIOS ($key): turn CSM off if it's on, then Secure Boot on; if it asks for keys, choose Standard / install the default keys."
+    }
+    $lines += 'With BitLocker on, suspend it first (Manage BitLocker > Suspend protection).'
+    $lines
+}
+
+# ----- Network (steps\834-network.ps1) -----
+
+# The Wi-Fi connection from "netsh wlan show interfaces": @{ Ssid; Signal (%); RxMbps; TxMbps }, or
+# $null when not on Wi-Fi.
+function ConvertFrom-WlanInterfaces([string[]]$Lines) {
+    $v = @{}
+    foreach ($l in @($Lines)) { if ($l -match '^\s*([^:]+?)\s*:\s*(.*)$') { if (-not $v.ContainsKey($Matches[1])) { $v[$Matches[1]] = $Matches[2].Trim() } } }
+    if ("$($v['State'])" -ne 'connected' -or -not $v['Signal']) { return $null }
+    @{ Ssid = $v['SSID']; Signal = [int]("$($v['Signal'])" -replace '\D', ''); RxMbps = [double]("$($v['Receive rate (Mbps)'])" -replace '[^\d.]', ''); TxMbps = [double]("$($v['Transmit rate (Mbps)'])" -replace '[^\d.]', '') }
+}
+
+# $Count pings of $Target: @{ Target; Sent; Lost; AvgMs ($null when none came back) }.
+function Get-PingStats([string]$Target, [int]$Count = 10) {
+    $ping = New-Object Net.NetworkInformation.Ping
+    $times = @(); $lost = 0
+    for ($i = 0; $i -lt $Count; $i++) {
+        try { $r = $ping.Send($Target, 1000); if ($r.Status -eq 'Success') { $times += $r.RoundtripTime } else { $lost++ } } catch { $lost++ }
+    }
+    $ping.Dispose()
+    @{ Target = $Target; Sent = $Count; Lost = $lost; AvgMs = $(if ($times.Count) { [math]::Round(($times | Measure-Object -Average).Average) }) }
+}
+
+# What to say about the network: @{ Lines; Warnings; Note }. $Wifi: ConvertFrom-WlanInterfaces;
+# $Wired: Name, Mbps (connected wired adapters); $Router, $Internet: Get-PingStats; $Drops: Wi-Fi
+# disconnections since the last run.
+function Get-NetworkFindings($Wifi, $Wired, $Router, $Internet, [int]$Drops) {
+    $lines = @(); $warn = @(); $note = @()
+    foreach ($w in @($Wired)) {
+        $lines += "Wired: $($w.Name) at $(if ($w.Mbps -ge 1000) { "$($w.Mbps / 1000) Gbps" } else { "$($w.Mbps) Mbps" })"
+        if ($w.Mbps -lt 1000) { $warn += "$($w.Name) is connected at only $($w.Mbps) Mbps - usually a damaged cable, or a router port or switch that's only that fast." }
+        $note += "wired $(if ($w.Mbps -ge 1000) { "$($w.Mbps / 1000) Gbps" } else { "$($w.Mbps) Mbps" })"
+    }
+    if ($Wifi) {
+        $lines += "Wi-Fi: $($Wifi.Ssid), signal $($Wifi.Signal)%, $($Wifi.RxMbps) Mbps down / $($Wifi.TxMbps) Mbps up (link)"
+        if ($Wifi.Signal -lt 40) { $warn += "The Wi-Fi signal is weak ($($Wifi.Signal)%) - move closer to the router, or use a cable or a mesh point." }
+        $note += "Wi-Fi $($Wifi.Signal)%"
+    }
+    if ($Drops) {
+        $lines += "Wi-Fi disconnected $Drops time(s) since the last run."
+        if ($Drops -ge 5) { $warn += "Wi-Fi dropped $Drops times since the last run - check the signal, the router, or update the Wi-Fi driver." }
+        $note += "$Drops Wi-Fi drop(s)"
+    }
+    foreach ($p in @(@($Router, 'router'), @($Internet, 'internet'))) {
+        $s = $p[0]; if (-not $s) { continue }
+        $lines += "Ping $($p[1]) ($($s.Target)): $(if ($null -ne $s.AvgMs) { "$($s.AvgMs) ms" } else { 'no answer' }), $($s.Lost) of $($s.Sent) lost"
+        if ($s.Lost -and $s.Lost -lt $s.Sent) { $warn += "$($s.Lost) of $($s.Sent) pings to the $($p[1]) were lost - the connection is unreliable." }
+    }
+    if ($Internet -and $null -ne $Internet.AvgMs) { $note += "ping $($Internet.AvgMs) ms" }
+    elseif ($Internet) { $note += 'internet not answering' }
+    @{ Lines = $lines; Warnings = $warn; Note = ($note -join ', ') }
+}
+
+# ----- Temperatures (steps\812-temperatures.ps1) -----
+
+# What to say about heat: @{ Lines; Warnings }. $Zones: Name, Celsius (the board's thermal zones; odd
+# values left out); $Throttles: how often the firmware slowed the processor since the last run;
+# $Drives: Name, Celsius, MaxCelsius.
+function Get-ThermalFindings($Zones, [int]$Throttles, $Drives) {
+    $lines = @(); $warn = @()
+    foreach ($z in @($Zones | Where-Object { $_.Celsius -ge 15 -and $_.Celsius -le 115 })) {
+        $lines += "$($z.Name): $($z.Celsius) C"
+        if ($z.Celsius -ge 90) { $warn += "$($z.Name) is at $($z.Celsius) C - clean the dust out and check the cooler and fans." }
+    }
+    foreach ($d in @($Drives | Where-Object { $_.Celsius -gt 0 })) {
+        $lines += "$($d.Name): $($d.Celsius) C$(if ($d.MaxCelsius -gt 0) { " (highest it reports: $($d.MaxCelsius) C)" })"
+    }
+    if ($Throttles) {
+        $lines += "The processor was slowed down $Throttles time(s) since the last run."
+        $warn += "The firmware slowed the processor down $Throttles time(s) since the last run - usually heat (dust, a dried-out cooler, a blocked vent) or a power limit."
+    }
+    if (-not $lines.Count) { $lines += "This PC doesn't report its temperatures to Windows (the board maker's tool can show them)." }
+    @{ Lines = $lines; Warnings = $warn }
+}
+
+# ----- Sleep and wake (steps\833-sleep-wake.ps1) -----
+
+# What keeps the PC awake, from "powercfg /requests": the entries under DISPLAY, SYSTEM and
+# AWAYMODE, each "[kind] what: why".
+function ConvertFrom-PowerRequests([string[]]$Lines) {
+    $section = $null; $out = @()
+    for ($i = 0; $i -lt @($Lines).Count; $i++) {
+        $l = "$($Lines[$i])".Trim()
+        if ($l -match '^([A-Z]+):$') { $section = $Matches[1]; continue }
+        if ($section -notin 'DISPLAY', 'SYSTEM', 'AWAYMODE' -or -not $l -or $l -eq 'None.') { continue }
+        if ($l -match '^\[') {
+            $why = if ($i + 1 -lt @($Lines).Count -and "$($Lines[$i + 1])".Trim() -and "$($Lines[$i + 1])".Trim() -notmatch '^(\[|[A-Z]+:$)') { "$($Lines[$i + 1])".Trim() }
+            $out += "$l$(if ($why) { ": $why" }) (keeps the $($section.ToLower()) on)"
+        }
+    }
+    $out
+}
+
+# The wake-ups ($Events: Time, Source) grouped by what woke the PC: Source, Count, Night (between
+# midnight and 6), Own (this script's scheduled run). Most first.
+function Get-WakeSummary($Events, [string]$OwnTask) {
+    @($Events | Group-Object Source | ForEach-Object {
+        [pscustomobject]@{ Source = $_.Name; Count = $_.Count; Night = @($_.Group | Where-Object { ([datetime]$_.Time).Hour -lt 6 }).Count
+                           Own = [bool]($OwnTask -and $_.Name -like "*$OwnTask*") }
+    } | Sort-Object Count -Descending)
+}
+
+# The wake-ups since $Since from the System log: Time, Source.
+function Get-WakeEvents([datetime]$Since) {
+    foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Power-Troubleshooter'; Id = 1; StartTime = $Since } -ErrorAction SilentlyContinue)) {
+        $src = if ("$($e.Message)" -match 'Wake Source:\s*(.+)') { $Matches[1].Trim() } else { 'Unknown' }
+        [pscustomobject]@{ Time = $e.TimeCreated; Source = $src }
+    }
+}
+
+# ----- App crashes (steps\830-windows-status.ps1) -----
+
+# A plain word for an exception code in a crash.
+function Get-CrashCodeHint([string]$Code) {
+    switch -Regex ($Code.ToLower() -replace '^0x', '') {
+        '^c0000005$' { 'memory access error' }
+        '^c0000409$' { 'the app stopped itself (a check failed)' }
+        '^c0000374$' { 'memory corruption' }
+        '^e0434352$' { '.NET error' }
+        '^c06d007e$' { 'a missing DLL' }
+        '^80000003$' { 'breakpoint' }
+        '^c00000fd$' { 'stack overflow' }
+        '^c000027b$' { 'a Store app error' }
+        default { $null }
+    }
+}
+
+# The apps that crashed ($Events: App, Version, Module, Code, Path, Time), most first: App, Count,
+# Module, Code, Hint, Version (at the last crash), Now (installed now), Fixed (updated since).
+function Get-CrashSummary($Events, [scriptblock]$CurrentVersion = { param($p) if ($p -and (Test-Path -LiteralPath $p)) { (Get-Item -LiteralPath $p).VersionInfo.FileVersion } }) {
+    @($Events | Group-Object App | ForEach-Object {
+        $last = $_.Group | Sort-Object Time | Select-Object -Last 1
+        $now = "$(& $CurrentVersion $last.Path)".Trim()
+        $was = ConvertTo-Version "$($last.Version)"; $is = ConvertTo-Version ($now -replace '[^\d.].*$', '')
+        [pscustomobject]@{
+            App = $_.Name; Count = $_.Count; Module = "$($last.Module)"; Code = "$($last.Code)"; Hint = Get-CrashCodeHint "$($last.Code)"
+            Version = "$($last.Version)"; Now = $now; Fixed = [bool]($was -and $is -and $is -gt $was)
+        }
+    } | Sort-Object Count -Descending)
+}
+
+# The app crashes since $Since from the Application log: App, Version, Module, Code, Path, Time.
+function Get-CrashEvents([datetime]$Since) {
+    foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error'; Id = 1000; StartTime = $Since } -ErrorAction SilentlyContinue)) {
+        $p = $e.Properties
+        [pscustomobject]@{ App = "$($p[0].Value)"; Version = "$($p[1].Value)"; Module = "$($p[3].Value)"; Code = "$($p[6].Value)"; Path = "$($p[10].Value)"; Time = $e.TimeCreated }
+    }
+}
+
+# ----- Certificates and passwords (steps\803-certificates.ps1) -----
+
+# Your certificates (with a private key) that expire within $Days or expired in the last 90 days,
+# unless one with the same subject is valid for longer (renewed): Subject, Store, NotAfter, Expired.
+function Select-ExpiringCertificates($Certs, [int]$Days = 30, [datetime]$Now = (Get-Date)) {
+    $mine = @($Certs | Where-Object HasPrivateKey)
+    @(foreach ($c in $mine) {
+        if ($c.NotAfter -gt $Now.AddDays($Days) -or $c.NotAfter -lt $Now.AddDays(-90)) { continue }
+        if (@($mine | Where-Object { $_.Subject -eq $c.Subject -and $_.NotAfter -gt $Now.AddDays($Days) }).Count) { continue }
+        [pscustomobject]@{ Subject = "$($c.Subject)"; Store = "$($c.Store)"; NotAfter = $c.NotAfter; Expired = $c.NotAfter -lt $Now }
+    }) | Sort-Object NotAfter
+}
+
+# The certificates in your and the PC's personal stores: Subject, NotAfter, HasPrivateKey, Store.
+function Get-PersonalCertificates {
+    foreach ($store in 'CurrentUser', 'LocalMachine') {
+        foreach ($c in @(Get-ChildItem "Cert:\$store\My" -ErrorAction SilentlyContinue)) {
+            [pscustomobject]@{ Subject = $c.Subject; NotAfter = $c.NotAfter; HasPrivateKey = $c.HasPrivateKey; Store = $(if ($store -eq 'CurrentUser') { 'yours' } else { "the PC's" }) }
+        }
+    }
+}

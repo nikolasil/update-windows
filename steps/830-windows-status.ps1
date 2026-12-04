@@ -33,9 +33,13 @@
         if ($bsod.Count) { Write-Warning "$($bsod.Count) blue screen(s) since $sinceText - see Reliability Monitor (perfmon /rel)." }
         if ($lost.Count) { Write-Warning "$($lost.Count) unexpected shutdown(s) since $sinceText (power loss, a freeze or a crash)." }
         if ($apps.Count) {
+            # Which app, in what part (module), with what error - and whether it was updated since.
             Write-Host "App crashes since ${sinceText}:"
-            $apps | Group-Object { $_.Properties[0].Value } | Sort-Object Count -Descending | Select-Object -First 5 |
-                ForEach-Object { Write-Host ("  {0,3} x {1}" -f $_.Count, $_.Name) }
+            foreach ($c in @(Get-CrashSummary @(Get-CrashEvents $since)) | Select-Object -First 8) {
+                $why = @($c.Module, $(if ($c.Hint) { "$($c.Code) $($c.Hint)" } else { $c.Code })) | Where-Object { $_ }
+                Write-Host ("  {0,3} x {1} {2} ({3}){4}" -f $c.Count, $c.App, $c.Version, ($why -join ', '),
+                    $(if ($c.Fixed) { " - updated to $($c.Now) since, which may have fixed it" }))
+            }
         }
         if ($hangs.Count) {
             Write-Host "Apps that stopped responding since ${sinceText}:"

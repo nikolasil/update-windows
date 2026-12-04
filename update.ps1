@@ -8,6 +8,7 @@
 #   -History              open the page with every past run (update-logs\History.html)
 #   -Menu                 a menu of everything below (menu.cmd)
 #   -Settings             a window to change the settings (settings.cmd)
+#   -Window Biggest       one of the menu's windows by itself (the tray icon's Open menu)
 #   -Schedule             run by itself on ScheduleDays at ScheduleTime (enable-schedule.cmd)
 #   -Unschedule           stop the scheduled runs (disable-schedule.cmd)
 #   -Unattended           never wait for Enter (used by the scheduled runs)
@@ -27,7 +28,8 @@ param(
     [switch]$Unschedule,
     [switch]$Unattended,
     [switch]$MorningSummary,  # used by scheduled runs: show the last run's results once someone is back
-    [switch]$Tray             # the status icon by the clock (tray.cmd)
+    [switch]$Tray,            # the status icon by the clock (tray.cmd)
+    [string]$Window           # one of the menu's windows by itself: Biggest, Duplicates, Logs, ...
 )
 
 . (Join-Path $PSScriptRoot 'lib\StepHelpers.ps1')
@@ -96,6 +98,10 @@ foreach ($p in $SettingProblems) { Write-Host $p -ForegroundColor Yellow }
 
 if ($Menu) {
     Show-Menu $PSScriptRoot
+    exit
+}
+if ($Window) {
+    Show-MenuWindow $PSScriptRoot $Window
     exit
 }
 

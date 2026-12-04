@@ -168,6 +168,9 @@ Describe 'trends.csv' {
         $rows = @(0..3 | ForEach-Object { [pscustomobject]@{ Run = $Now.AddDays(-20 + $_).ToString('yyyy-MM-dd HH:mm'); Measure = 'Drive wear %'; Item = 'SSD'; Value = '3' } })
         @(Get-TrendWarnings $rows @([pscustomobject]@{ Measure = 'Drive wear %'; Item = 'SSD'; Value = '9' }) $Now)[0] | Should -BeLike 'SSD wore 6% in the last 30 days (now 9% worn)*'
         @(Get-TrendWarnings $rows @([pscustomobject]@{ Measure = 'Drive wear %'; Item = 'SSD'; Value = '4' }) $Now).Count | Should -Be 0
+        $battery = @([pscustomobject]@{ Run = $Now.AddDays(-60).ToString('yyyy-MM-dd HH:mm'); Measure = 'Battery capacity %'; Item = 'Battery'; Value = '90' })
+        @(Get-TrendWarnings $battery @([pscustomobject]@{ Measure = 'Battery capacity %'; Item = 'Battery'; Value = '84' }) $Now)[0] | Should -BeLike 'The battery lost 6% of its capacity in the last 90 days (now 84%)*'
+        @(Get-TrendWarnings $battery @([pscustomobject]@{ Measure = 'Battery capacity %'; Item = 'Battery'; Value = '88' }) $Now).Count | Should -Be 0
         @(Get-TrendWarnings $rows @([pscustomobject]@{ Measure = 'Drive wear %'; Item = 'Other'; Value = '50' }) $Now).Count | Should -Be 0
     }
     It 'adds up counts per week' {

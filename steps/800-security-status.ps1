@@ -43,6 +43,8 @@
 
         try { $status['Secure Boot'] = if (Confirm-SecureBootUEFI -ErrorAction Stop) { 'on' } else { 'off' } }
         catch { $status['Secure Boot'] = 'not supported' }
+        # Off, or "not supported" because Windows starts the old way: how to turn it on.
+        if ($status['Secure Boot'] -ne 'on') { Get-SecureBootAdvice (Get-SecureBootReadiness) | ForEach-Object { Write-Host $_ } }
 
         try {
             $bl = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction Stop

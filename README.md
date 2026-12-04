@@ -25,8 +25,14 @@ on C: that would fit on another drive when C: runs low, new scheduled tasks and 
 (`CheckTasksAndServices`), changes to the hosts file, the DNS servers or the proxy
 (`CheckHostsAndDns`), Windows optional features most PCs don't need (`CheckWindowsFeatures`),
 folders of `LeftoversMinMB` (50) MB or more left by apps you uninstalled, the Chrome, Edge, Brave
-and Firefox extensions with a warning for new ones (`CheckBrowserExtensions`), and (monthly)
-repairs Windows' own system files. Every `DefenderScanEveryDays` (7) days it runs a Defender quick scan. Store apps are updated through winget's `msstore`
+and Firefox extensions with a warning for new ones (`CheckBrowserExtensions`), the network (wired
+link speed, Wi-Fi signal and drops, pings to the router and the internet; `CheckNetwork`),
+temperatures and whether the processor was slowed down by heat (`CheckTemperatures`), what woke
+the PC and what keeps it from sleeping (`CheckSleepWake`), certificates of yours about to expire
+and your Windows password's expiry (`CertificateWarnDays`), and (monthly) repairs Windows' own
+system files. App crashes are listed with the part that failed, the error in plain words, and
+whether the app was updated since; with Secure Boot off, the security check says whether and how
+it can be turned on; a battery losing capacity fast gets a warning. Every `DefenderScanEveryDays` (7) days it runs a Defender quick scan. Store apps are updated through winget's `msstore`
 source as well as by the Store's own background scan, which can take hours to get to them.
 
 `KeepPackages` keeps packages on the version they have, whatever installed them: winget IDs, npm,
@@ -41,7 +47,7 @@ shows a summary and a Windows notification (click it to open the run's report), 
 
 Or double-click **`menu.cmd`** for a window with everything, on three tabs like the settings
 window: **Update** (everything, check what would update, stop the run going on, clean up now with
-the space the cleanup items take up, the unused apps, the biggest files, removing old driver versions, only the
+the space the cleanup items take up, the unused apps, removing duplicate files, the biggest files, removing old driver versions, only the
 steps you tick, or all but those), **Reports** (the last report, the history, going back to an
 older version, comparing two runs, each step's logs, the restore points with the space they use and
 a button to make one now, clearing all runs and the history, the steps) and **Setup** (settings,
@@ -59,7 +65,10 @@ was installed at a run (winget, Chocolatey, npm, pip, VS Code, PowerShell module
 versions or the same ones), for a new PC or to get back what went missing. **Open a step's log**
 shows each step's log by day, with a box to show only the lines with a word in them. **Remove old
 driver versions** lists the old ones in the driver store, ticked, to remove. **Show the biggest
-files** lists a drive's 200 biggest files, with a button to show one in File Explorer. Clearing asks first and moves everything to the Recycle Bin,
+files** lists a drive's 200 biggest files, with a button to show one in File Explorer. **Remove
+duplicate files** lists the copies the last search found: tick the ones you don't need (one of each
+always stays) to send them to the Recycle Bin. The tray icon's **Open** menu opens these windows
+(and the unused apps, startup apps, step logs and restore points) without the menu. Clearing asks first and moves everything to the Recycle Bin,
 except the driver backups and the `state` folder the checks compare with. Its top line says how
 the last run went (green, yellow or red), or while a run is going on which step it's on and for
 how long; below it, whether runs are scheduled and how much space the driver backups take. It
@@ -229,7 +238,7 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 | `lib\Settings.ps1` | Checks setting values, reads the help text from `settings.psd1`, writes `settings.local.psd1`. |
 | `lib\SettingsWindow.ps1` | The settings window. |
 | `lib\Menu.ps1` | The menu. |
-| `lib\MenuWindows.ps1` | The menu's windows: unused apps, going back to an older version, comparing two runs, startup apps, installing from a run's lists, step logs, old driver versions, biggest files. |
+| `lib\MenuWindows.ps1` | The menu's windows: unused apps, going back to an older version, comparing two runs, startup apps, installing from a run's lists, step logs, old driver versions, biggest files, duplicate files. |
 | `steps\` | One file per step, run in file-name order: updates up to `799`, health checks `800`-`899`, disk cleanup `900`. |
 | `lib\Runner.ps1` | Loads step files and runs each step (own runspace, time limit, log, result). |
 | `lib\StepHelpers.ps1` | Functions you can use inside steps (`Set-StepNote`, `Test-Tool`, ...). |

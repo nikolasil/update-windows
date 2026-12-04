@@ -634,3 +634,28 @@ Describe 'Biggest files window' {
         $ui.Form.Dispose()
     }
 }
+
+Describe 'Duplicates window and the tray windows' {
+    It 'lists each copy under its file, none ticked' {
+        $state = [pscustomobject]@{ Run = '2026-12-04T12:45:00'; Groups = @([pscustomobject]@{ Bytes = 1GB; Count = 2; Wasted = 1GB; Paths = @('D:\a\x.mov', 'D:\b\x.mov') }) }
+        $ui = New-DuplicatesForm $state
+        $ui.List.Groups.Count | Should -Be 1
+        $ui.List.Items.Count | Should -Be 2
+        @($ui.List.CheckedItems).Count | Should -Be 0
+        $ui.Summary.Text | Should -BeLike "1 file(s) stored more than once, $(Format-Size 1GB) in extra copies (found by the run on 2026-12-04 12:45)*"
+        $ui.Form.Dispose()
+    }
+    It 'says when there was no search yet' {
+        $LogRoot = Join-Path $TestTemp 'no-dupes'
+        Show-DuplicateFiles | Should -BeLike 'No search for duplicate files yet*'
+    }
+    It 'offers only windows the menu has' {
+        $actions = @(Get-MenuItems $false | ForEach-Object Action)
+        foreach ($w in Get-TrayWindows) { $actions | Should -Contain $w.Action }
+    }
+    It 'opens a menu window by itself' {
+        Mock Invoke-MenuItem { $null }
+        Show-MenuWindow $RepoRoot 'Logs'
+        Should -Invoke Invoke-MenuItem -Times 1 -Exactly -ParameterFilter { $Item.Action -eq 'Logs' }
+    }
+}

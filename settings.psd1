@@ -146,6 +146,14 @@
     LeftoversMinMB           = 50
     # List the Chrome, Edge, Brave and Firefox extensions, and warn about new ones.
     CheckBrowserExtensions   = $true
+    # Wired link speed, Wi-Fi signal and drops, and pings to the router and the internet.
+    CheckNetwork             = $true
+    # Temperatures, and whether the processor was slowed down by heat.
+    CheckTemperatures        = $true
+    # What woke the PC up, what can, and what keeps it from sleeping.
+    CheckSleepWake           = $true
+    # Warn about your certificates that expire within this many days. 0 = don't check.
+    CertificateWarnDays      = 30
     # Warn when the graphics driver is older than this many days, with where to get a new one.
     # 0 = don't check.
     GraphicsDriverMaxAgeDays = 365

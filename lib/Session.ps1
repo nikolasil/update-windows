@@ -8,7 +8,7 @@ function Test-IsAdmin {
 
 # The powershell.exe arguments that run update.ps1 with the same options ($PSBoundParameters).
 function Get-RelaunchArguments([string]$ScriptPath, [hashtable]$Options) {
-    $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`""
+    $argList = "$(if ($Options.Window) { '-WindowStyle Hidden ' })-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`""
     foreach ($k in ($Options.Keys | Sort-Object)) {
         $v = $Options[$k]
         if ($v -is [switch] -or $v -is [bool]) { if ($v) { $argList += " -$k" } }
@@ -78,6 +78,10 @@ function Get-DefaultSettings {
         CheckWindowsFeatures     = $true
         LeftoversMinMB           = 50
         CheckBrowserExtensions   = $true
+        CheckNetwork             = $true
+        CheckTemperatures        = $true
+        CheckSleepWake           = $true
+        CertificateWarnDays      = 30
         GraphicsDriverMaxAgeDays = 365
         BiosMaxAgeDays           = 730
         UpgradeAllPipPackages    = $true

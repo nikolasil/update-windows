@@ -1058,3 +1058,50 @@ Describe 'Browser extensions' {
         $r.Note | Should -Be '2 extension(s), 1 new: Coupons'
     }
 }
+
+Describe 'Network' {
+    It 'sums up the connection' {
+        Mock Get-NetAdapter { [pscustomobject]@{ Name = 'Ethernet'; Status = 'Up'; MediaType = '802.3'; ReceiveLinkSpeed = 1e9 } }
+        Mock netsh { 'There is no wireless interface on the system.' }
+        Mock Get-WinEvent { }
+        Mock Get-NetRoute { [pscustomobject]@{ NextHop = '192.168.1.1'; RouteMetric = 0 } }
+        Mock Get-PingStats { @{ Target = $Target; Sent = 10; Lost = 0; AvgMs = 12 } }
+        $r = Invoke-StepBody (Get-TestStep 'Network') @{ Settings = (New-TestSettings @{}); LogRoot = (Join-Path $TestTemp 'net2-logs') }
+        $r.Note | Should -Be 'wired 1 Gbps, ping 12 ms'
+        @($r.Output -like 'WARNING*').Count | Should -Be 0
+    }
+}
+
+Describe 'Temperatures' {
+    It 'warns when the processor was slowed down' {
+        Mock Get-CimInstance { [pscustomobject]@{ InstanceName = 'ACPI\ThermalZone\TZ00_0'; CurrentTemperature = 3332 } } -ParameterFilter { $ClassName -eq 'MSAcpi_ThermalZoneTemperature' }
+        Mock Get-PhysicalDisk { }
+        Mock Get-WinEvent { 1, 2 }
+        $r = Invoke-StepBody (Get-TestStep 'Temperatures') @{ Settings = (New-TestSettings @{}); LogRoot = (Join-Path $TestTemp 'temp-logs') }
+        $r.Note | Should -Be 'hottest 60 C, slowed down 2 time(s)'
+        @($r.Output -like 'WARNING: The firmware slowed*').Count | Should -Be 1
+    }
+}
+
+Describe 'Sleep and wake' {
+    It 'lists what woke the PC, and warns about night wake-ups that are not its own' {
+        Mock Get-WakeEvents {
+            foreach ($d in 1..3) { [pscustomobject]@{ Time = (Get-Date "2026-12-0$d 02:00"); Source = 'Device -Mouse' } }
+            [pscustomobject]@{ Time = (Get-Date '2026-12-03 03:00'); Source = "Timer - 'Update Windows (update-windows)'" }
+        }
+        Mock powercfg { }
+        $r = Invoke-StepBody (Get-TestStep 'Sleep and wake') @{ Settings = (New-TestSettings @{}); LogRoot = (Join-Path $TestTemp 'sleep-logs') }
+        $r.Output | Should -Contain 'WARNING: Device -Mouse woke the PC 3 times at night since the last run.'
+        $r.Note | Should -Be '4 wake-up(s), 3 at night, 0 device(s) can wake it'
+    }
+}
+
+Describe 'Certificates and passwords' {
+    It 'warns about expiring certificates' {
+        Mock Get-PersonalCertificates { [pscustomobject]@{ Subject = 'CN=Me'; NotAfter = (Get-Date).AddDays(5); HasPrivateKey = $true; Store = 'yours' } }
+        Mock Get-LocalUser { [pscustomobject]@{ PrincipalSource = 'MicrosoftAccount'; PasswordExpires = $null } }
+        $r = Invoke-StepBody (Get-TestStep 'Certificates and passwords') @{ Settings = (New-TestSettings @{ CertificateWarnDays = 30 }) }
+        @($r.Output -like 'WARNING: Expires * - a certificate of yours: CN=Me*').Count | Should -Be 1
+        $r.Note | Should -Be '1 certificate(s) of yours, 1 expiring'
+    }
+}

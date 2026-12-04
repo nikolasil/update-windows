@@ -123,8 +123,16 @@ function Add-TrendRows($Values) {
 }
 
 # Warnings from this run's measurements ($Values) against earlier rows: a drive that wore 5% or
-# more in the last 30 days (SSDs usually wear about 1% in months).
+# more in the last 30 days (SSDs usually wear about 1% in months), a battery that lost 5% or more
+# of its capacity in the last 90 days (they usually lose that in about a year).
 function Get-TrendWarnings($Rows, $Values, [datetime]$Now = (Get-Date)) {
+    $from90 = $Now.AddDays(-90).ToString('yyyy-MM-dd HH:mm')
+    foreach ($v in @($Values | Where-Object Measure -eq 'Battery capacity %')) {
+        $earlier = @($Rows | Where-Object { $_.Measure -eq $v.Measure -and $_.Item -eq $v.Item -and $_.Run -ge $from90 } | ForEach-Object { [double]$_.Value })
+        if (-not $earlier.Count) { continue }
+        $high = ($earlier | Measure-Object -Maximum).Maximum
+        if ($high - [double]$v.Value -ge 5) { "The battery lost $($high - [double]$v.Value)% of its capacity in the last 90 days (now $($v.Value)%) - faster than usual; keeping it between 20 and 80% charged, and cool, slows that." }
+    }
     $from = $Now.AddDays(-30).ToString('yyyy-MM-dd HH:mm')
     foreach ($v in @($Values | Where-Object Measure -eq 'Drive wear %')) {
         $earlier = @($Rows | Where-Object { $_.Measure -eq $v.Measure -and $_.Item -eq $v.Item -and $_.Run -ge $from } |
