@@ -254,7 +254,10 @@ Rules for `Run` and `Check`:
   visible inside them.
 - The step fails if it throws or if the last program it ran exits with a non-zero code. Set
   `$global:LASTEXITCODE = 0` after a program whose failure you've handled.
-- Any line containing `warning`/`warn` (or `Write-Warning`) marks the step "OK (warnings)".
+- Any line containing `warning`/`warn` (or `Write-Warning`) marks the step "OK (warnings)", and so
+  does an error in the step's own script that doesn't stop it (a bad command, a cmdlet that
+  failed). Add `-ErrorAction SilentlyContinue` where a failure is expected. A program writing to
+  stderr doesn't count.
 - A file can return several hashtables to create several steps (see `steps\120-pip.ps1`).
 - For something that should only run every few days, use `Get-StepLastDone` / `Save-StepDone`
   (see `steps\820-system-file-check.ps1`).

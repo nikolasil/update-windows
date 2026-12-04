@@ -108,7 +108,8 @@ function Start-StepRunspace([hashtable]$Step, $Output) {
     # All output streams become text lines. Warnings lose their "WARNING:" label when turned
     # into text, so add it back (it's how warnings are detected). What a program writes to stderr
     # (code, npm, ... print notices there) arrives as an error record that would be shown with
-    # "NativeCommandError", the line of the step and so on: keep just its text.
+    # "NativeCommandError", the line of the step and so on: keep just its text. Any other error
+    # record is an error in the step's own script: mark it (##error) so the step turns yellow.
     [void]$ps.AddScript(@'
 param($Code, $HelpersPath)
 . $HelpersPath
@@ -117,6 +118,7 @@ $global:LASTEXITCODE = 0
     ForEach-Object {
         if ($_ -is [System.Management.Automation.WarningRecord]) { "WARNING: $($_.Message)" }
         elseif ($_ -is [System.Management.Automation.ErrorRecord] -and $_.Exception -is [System.Management.Automation.RemoteException]) { "$($_.Exception.Message)" }
+        elseif ($_ -is [System.Management.Automation.ErrorRecord]) { '##error'; $_ }
         else { $_ }
     } |
     Out-String -Stream
@@ -170,6 +172,7 @@ function Invoke-Step([hashtable]$Step) {
             while ($seen -lt $out.Count) {
                 $line = [string]$out[$seen]; $seen++
                 if ($line -match '^##note: (.*)$') { $note = $Matches[1]; continue }   # from Set-StepNote
+                if ($line -eq '##error') { $warned = $true; continue }                  # a script error
                 if ($line -match '^##trend: ([^|]*)\|([^|]*)\|(.*)$') {                 # from Set-StepTrend
                     $trends += [pscustomobject]@{ Measure = $Matches[1]; Item = $Matches[2]; Value = $Matches[3] }
                     continue

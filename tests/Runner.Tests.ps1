@@ -92,6 +92,7 @@ Describe 'Running steps' {
         $quiet = { param($s) Invoke-Step $s 6>&1 | Out-Null }
         & $quiet @{ Name = 'Ok';    Run = { 'hello'; cmd /c 'exit 0'; Set-StepNote 'did a thing' } }
         & $quiet @{ Name = 'Warn';  Run = { Write-Warning 'odd' } }
+        & $quiet @{ Name = 'ScriptError'; Run = { $x = 'a' -replace '\', '/'; Set-StepNote 'went on' } }
         & $quiet @{ Name = 'Deprecated'; Run = { '(node:3180) [DEP0169] DeprecationWarning: url.parse() is old'; '(Use `Code --trace-deprecation ...` to show where the warning was created)' } }
         & $quiet @{ Name = 'Stderr'; Run = { cmd /c 'echo (node:1) [DEP0169] DeprecationWarning: old 1>&2'; 'No extension to update' } }
         & $quiet @{ Name = 'Exit';  Run = { cmd /c 'exit 3' } }
@@ -113,6 +114,12 @@ Describe 'Running steps' {
         Get-Content -LiteralPath (Get-LogFile 'Measure') -Raw | Should -Not -Match '##trend'
     }
     It 'a warning makes the step yellow' { $Run.Results['Warn'] | Should -Be 'OK (warnings)' }
+    It "an error in the step's script makes the step yellow, and is shown" {
+        $Run.Results['ScriptError'] | Should -Be 'OK (warnings)'
+        $Run.Notes['ScriptError'] | Should -Be 'went on'
+        ($Run.Output['ScriptError'] -join "`n") | Should -Match 'regular expression pattern'
+        ($Run.Output['ScriptError'] -join "`n") | Should -Not -Match '##error'
+    }
     It 'a Node.js deprecation notice is not a warning' { $Run.Results['Deprecated'] | Should -Be 'OK' }
     It "a program's stderr is shown as plain lines, without PowerShell's error details" {
         $Run.Results['Stderr'] | Should -Be 'OK'

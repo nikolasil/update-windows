@@ -9,7 +9,7 @@
     Run       = {
         if (-not (Test-Path -LiteralPath (Join-Path $Root '.git'))) { Set-StepNote 'not a git copy - nothing to check'; return }
         # The run is elevated while the folder belongs to you, and git refuses such folders unless told.
-        $safe = "safe.directory=$($Root -replace '\', '/')"
+        $safe = "safe.directory=$($Root.Replace('\', '/'))"
         $git = { git -C $Root -c $safe @args }
         & $git fetch --quiet
         if ($LASTEXITCODE -ne 0) {
