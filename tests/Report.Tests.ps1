@@ -68,7 +68,8 @@ Describe 'Run history and reports' {
     }
     It 'the report shows how the run started and on which Windows' {
         $html | Should -Match '<th>Started by</th><td>the schedule</td>'
-        $html | Should -Match '<th>Windows</th><td>Windows \d+'
+        # Any edition: the checks on GitHub run on Windows Server.
+        $html | Should -Match '<th>Windows</th><td>Windows [^<]+\(build \d+\.\d+\)</td>'
         $html | Should -Match '<th>Steps</th><td>2 ran, 1 not run</td>'
     }
     It 'compares with the run before: <Show>' -ForEach @(

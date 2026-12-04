@@ -106,13 +106,19 @@ function Start-StepRunspace([hashtable]$Step, $Output) {
     $ps = [powershell]::Create()
     $ps.Runspace = $rs
     # All output streams become text lines. Warnings lose their "WARNING:" label when turned
-    # into text, so add it back (it's how warnings are detected).
+    # into text, so add it back (it's how warnings are detected). What a program writes to stderr
+    # (code, npm, ... print notices there) arrives as an error record that would be shown with
+    # "NativeCommandError", the line of the step and so on: keep just its text.
     [void]$ps.AddScript(@'
 param($Code, $HelpersPath)
 . $HelpersPath
 $global:LASTEXITCODE = 0
 & ([scriptblock]::Create($Code)) *>&1 |
-    ForEach-Object { if ($_ -is [System.Management.Automation.WarningRecord]) { "WARNING: $($_.Message)" } else { $_ } } |
+    ForEach-Object {
+        if ($_ -is [System.Management.Automation.WarningRecord]) { "WARNING: $($_.Message)" }
+        elseif ($_ -is [System.Management.Automation.ErrorRecord] -and $_.Exception -is [System.Management.Automation.RemoteException]) { "$($_.Exception.Message)" }
+        else { $_ }
+    } |
     Out-String -Stream
 '@).AddArgument($Step.Run.ToString()).AddArgument($StepHelpersPath)
 
