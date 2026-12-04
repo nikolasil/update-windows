@@ -76,6 +76,12 @@
     # winget package IDs to leave on their current version, e.g. @('Microsoft.VisualStudio.2022.Community').
     # They are pinned only while the run upgrades; any pins of your own are left as they are.
     WingetExclude            = @()
+    # Before updating a winget app, check who signed its new installer: when it isn't who signed it
+    # last time (or isn't validly signed any more), skip it this run with a warning. Each installer
+    # is downloaded once more for this.
+    CheckInstallerSigners    = $true
+    # Warn when a winget app has failed to update this many runs in a row, with what to do. 0 = never.
+    WingetFailStreak         = 3
     # Packages to keep on the version they have now, of any kind: winget IDs, npm, pip, Chocolatey
     # and PowerShell Gallery package names, VS Code extension IDs, e.g. @('typescript', 'requests').
     # The menu's "Go back to an older version" can add one when it puts an older version back.

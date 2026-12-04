@@ -44,77 +44,135 @@ AfterAll {
 }
 
 Describe 'winget apps' {
-    BeforeAll { $step = Get-TestStep 'winget apps'; Mock Start-Sleep { } }
+    BeforeAll {
+        $step = Get-TestStep 'winget apps'
+        Mock Start-Sleep { }
+        $logs = Join-Path $TestTemp 'winget-logs'
+        # winget's list of updates: Foo.Bar 1 -> 2, Baz.Qux 2 -> 3, and a Store app (left to the Store step).
+        $global:WingetList = @(
+            'Name  Id       Version  Available  Source'
+            '------------------------------------------'
+            'Foo   Foo.Bar  1        2          winget'
+            'Baz   Baz.Qux  2        3          winget'
+            'Viber XPFM5P5  29.3     29.7       msstore'
+            '3 upgrades available.'
+        )
+        function Get-Settings([hashtable]$Change = @{}) { $c = @{ CheckInstallerSigners = $false }; foreach ($k in $Change.Keys) { $c[$k] = $Change[$k] }; New-TestSettings $c }
+    }
+    AfterAll { Remove-Variable WingetList -Scope Global -ErrorAction SilentlyContinue }
+    BeforeEach { Remove-Item -LiteralPath (Join-Path $logs 'state') -Recurse -Force -ErrorAction SilentlyContinue }
 
-    It 'counts what it updated' {
-        Set-Fake winget { 'Successfully installed'; 'Successfully installed'; $global:LASTEXITCODE = 0 }
-        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+    It 'updates each app on its own, and leaves Store apps to the Store step' {
+        Set-Fake winget {
+            if ($args -contains '--id') { 'Successfully installed'; $global:LASTEXITCODE = 0 } else { $global:WingetList; $global:LASTEXITCODE = 0 }
+        }
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings); LogRoot = $logs }
         $r.Note | Should -Be '2 updated'
         $r.ExitCode | Should -Be 0
+        @(Get-FakeCalls winget | Where-Object { $_ -like 'winget upgrade --id *' }) | Should -HaveCount 2
+        Get-FakeCalls winget | Where-Object { $_ -like '*XPFM5P5*' } | Should -BeNullOrEmpty
+        $r.Output | Should -Contain '  Foo 1 -> 2: updated'
     }
-    It 'retries packages that failed only because another installation was running (1618)' {
+    It 'goes on with the others when one fails, and names it' {
         Set-Fake winget {
-            if ($args -contains '--all') {
-                '(1/2) Found Foo [Foo.Bar] Version 2'; 'Installer failed with exit code: 1618'
-                '(2/2) Found Baz [Baz.Qux] Version 3'; 'Successfully installed'
-                $global:LASTEXITCODE = -1978335226
-            } else { 'Successfully installed'; $global:LASTEXITCODE = 0 }
+            if ($args -contains 'Foo.Bar' -and $args -contains 'upgrade') { 'Installer failed with exit code: 5'; $global:LASTEXITCODE = -1978335226 }
+            elseif ($args -contains 'list') { 'Foo   Foo.Bar  1  2  winget'; $global:LASTEXITCODE = 0 }
+            elseif ($args -contains '--id') { 'Successfully installed'; $global:LASTEXITCODE = 0 }
+            else { $global:WingetList; $global:LASTEXITCODE = 0 }
         }
-        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings); LogRoot = $logs }
+        $r.Note | Should -Be '1 updated, failed: Foo.Bar'
+        $r.ExitCode | Should -Not -Be 0
+        $r.Output | Should -Contain '  Foo 1 -> 2: failed (installer exit code 5)'
+        $r.Output | Should -Contain '  Baz 2 -> 3: updated'
+    }
+    It 'retries an app whose installer found another installation running (1618)' {
+        $global:Tries = 0
+        Set-Fake winget {
+            if ($args -contains 'Foo.Bar' -and $args -contains 'upgrade') {
+                $global:Tries++
+                if ($global:Tries -lt 2) { 'Installer failed with exit code: 1618'; $global:LASTEXITCODE = -1978335226 } else { 'Successfully installed'; $global:LASTEXITCODE = 0 }
+            } elseif ($args -contains '--id') { 'Successfully installed'; $global:LASTEXITCODE = 0 }
+            else { $global:WingetList; $global:LASTEXITCODE = 0 }
+        }
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings); LogRoot = $logs }
         $r.Note | Should -Be '2 updated'
+        $global:Tries | Should -Be 2
+        Remove-Variable Tries -Scope Global
+    }
+    It "counts an app as updated when its installer fails but it's at the new version" {
+        Set-Fake winget {
+            if ($args -contains 'upgrade' -and $args -contains 'Foo.Bar') { 'Installer failed with exit code: 1008'; $global:LASTEXITCODE = -1978335188 }
+            elseif ($args -contains 'list') { 'Foo   Foo.Bar  2  winget'; $global:LASTEXITCODE = 0 }
+            elseif ($args -contains '--id') { 'Successfully installed'; $global:LASTEXITCODE = 0 }
+            else { $global:WingetList; $global:LASTEXITCODE = 0 }
+        }
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings); LogRoot = $logs }
         $r.ExitCode | Should -Be 0
-        Get-FakeCalls winget | Where-Object { $_ -like 'winget upgrade --id Foo.Bar *' } | Should -HaveCount 1
+        $r.Note | Should -Be "2 updated (Foo.Bar: the installer reported an error, but it's at the new version)"
     }
-    It 'fails, naming the package, when an installer really fails' {
+    It 'warns about an app that has failed WingetFailStreak runs in a row' {
         Set-Fake winget {
-            '(1/1) Found Foo [Foo.Bar] Version 2'; 'Installer failed with exit code: 5'
-            $global:LASTEXITCODE = -1978335226
+            if ($args -contains 'upgrade' -and $args -contains 'Foo.Bar') { 'Installer failed with exit code: 5'; $global:LASTEXITCODE = 1 }
+            elseif ($args -contains 'list') { $global:LASTEXITCODE = 0 }
+            elseif ($args -contains '--id') { 'Successfully installed'; $global:LASTEXITCODE = 0 }
+            else { $global:WingetList; $global:LASTEXITCODE = 0 }
         }
-        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
-        $r.Note | Should -BeLike '*failed: Foo.Bar'
-        $r.ExitCode | Should -Not -Be 0
-        Get-FakeCalls winget | Where-Object { $_ -like 'winget upgrade --id *' } | Should -BeNullOrEmpty
+        foreach ($run in 1..2) {
+            $r = Invoke-StepBody $step @{ Settings = (Get-Settings @{ WingetFailStreak = 3 }); LogRoot = $logs }
+            @($r.Output -like 'WARNING:*runs in a row*') | Should -HaveCount 0
+        }
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings @{ WingetFailStreak = 3 }); LogRoot = $logs }
+        @($r.Output -like 'WARNING:*Foo has failed to update 3 runs in a row*winget uninstall --id Foo.Bar --exact*') | Should -HaveCount 1
     }
-    It "counts a package as updated when its installer fails but it's at the new version" {
-        Set-Fake winget {
-            if ($args -contains '--all') {
-                '(1/1) Found Logi Options+ [Logitech.OptionsPlus] Version 3.0.1033036'; 'Installer failed with exit code: 1008'
-                $global:LASTEXITCODE = -1978335188
-            } else {
-                'Name          Id                   Version     Source'
-                'Logi Options+ Logitech.OptionsPlus 3.0.1033036 winget'
-                $global:LASTEXITCODE = 0
-            }
-        }
-        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+    It 'skips an update whose installer is signed by someone else than last time' {
+        Set-Fake winget { if ($args -contains '--id') { 'Successfully installed'; $global:LASTEXITCODE = 0 } else { $global:WingetList; $global:LASTEXITCODE = 0 } }
+        Mock Get-InstallerSigner { @{ Signer = $(if ($Id -eq 'Foo.Bar') { 'Someone Else' } else { 'Baz Inc' }); Status = 'Valid' } }
+        New-Item -ItemType Directory -Force -Path (Join-Path $logs 'state') | Out-Null
+        '{"Foo.Bar":"Foo Ltd","Baz.Qux":"Baz Inc"}' | Set-Content -LiteralPath (Join-Path $logs 'state\installer-signers.json')
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings @{ CheckInstallerSigners = $true }); LogRoot = $logs }
+        $r.Note | Should -Be '1 updated, skipped (signer changed): Foo.Bar'
+        @($r.Output -like "WARNING: Foo: its installer is signed by 'Someone Else', last time by 'Foo Ltd'*") | Should -HaveCount 1
+        @(Get-FakeCalls winget | Where-Object { $_ -like 'winget upgrade --id Foo.Bar*' }) | Should -HaveCount 0
+        (Get-Content -LiteralPath (Join-Path $logs 'state\installer-signers.json') -Raw | ConvertFrom-Json).'Foo.Bar' | Should -Be 'Someone Else'
+    }
+    It 'has nothing to do when nothing is waiting' {
+        Set-Fake winget { 'No installed package found matching input criteria.'; $global:LASTEXITCODE = 0 }
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings); LogRoot = $logs }
+        $r.Note | Should -Be 'nothing to update'
         $r.ExitCode | Should -Be 0
-        $r.Note | Should -Be "1 updated (Logitech.OptionsPlus: the installer reported an error, but it's at the new version)"
     }
-    It 'still fails when the old version is still there' {
-        Set-Fake winget {
-            if ($args -contains '--all') {
-                '(1/1) Found Logi Options+ [Logitech.OptionsPlus] Version 3.0.1033036'; 'Installer failed with exit code: 1008'
-                $global:LASTEXITCODE = -1978335188
-            } else {
-                'Logi Options+ Logitech.OptionsPlus 3.0.1033034 3.0.1033036 winget'
-                $global:LASTEXITCODE = 0
-            }
-        }
-        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
-        $r.ExitCode | Should -Not -Be 0
-        $r.Note | Should -Be '0 updated, failed: Logitech.OptionsPlus'
-    }
-    It 'pins WingetExclude packages during the upgrade only' {
+    It 'pins WingetExclude packages during the run only' {
         Set-Fake winget { $global:LASTEXITCODE = 0 }
-        [void](Invoke-StepBody $step @{ Settings = (New-TestSettings @{ WingetExclude = @('Keep.Me') }) })
+        [void](Invoke-StepBody $step @{ Settings = (Get-Settings @{ WingetExclude = @('Keep.Me') }); LogRoot = $logs })
         $calls = Get-FakeCalls winget
         $calls[0] | Should -BeLike 'winget pin add --id Keep.Me *'
-        $calls[1] | Should -BeLike 'winget upgrade --all *'
-        $calls[2] | Should -BeLike 'winget pin remove --id Keep.Me *'
+        $calls[1] | Should -BeLike 'winget upgrade --include-unknown *'
+        $calls[-1] | Should -BeLike 'winget pin remove --id Keep.Me *'
     }
     It 'checks how many upgrades are available' {
         Set-Fake winget { 'Name  Id  Version  Available'; '2 upgrades available.' }
         (Invoke-StepBody $step @{ Settings = (New-TestSettings) } -Check).Note | Should -Be '2 available'
+    }
+}
+
+Describe 'Installer signers' {
+    It 'reads the name from a certificate subject' {
+        ConvertTo-SignerName 'CN=Google LLC, O=Google LLC, L=Mountain View, S=California, C=US' | Should -Be 'Google LLC'
+        ConvertTo-SignerName 'CN="Foo, Inc.", O=Foo' | Should -Be 'Foo'
+    }
+    It 'worries about a new signer or a broken signature, not the first time or an unknown one' {
+        Test-SignerChange 'Foo Ltd' @{ Signer = 'Foo Ltd'; Status = 'Valid' } | Should -BeNullOrEmpty
+        Test-SignerChange $null @{ Signer = 'Foo Ltd'; Status = 'Valid' } | Should -BeNullOrEmpty
+        Test-SignerChange 'Foo Ltd' @{ Signer = $null; Status = 'unknown' } | Should -BeNullOrEmpty
+        Test-SignerChange 'Foo Ltd' @{ Signer = 'Bar'; Status = 'Valid' } | Should -Be "its installer is signed by 'Bar', last time by 'Foo Ltd'"
+        Test-SignerChange 'Foo Ltd' @{ Signer = 'Foo Ltd'; Status = 'HashMismatch' } | Should -BeLike "*isn't validly signed any more (HashMismatch*"
+    }
+    It 'counts the runs in a row each package failed' {
+        $h = Update-FailStreaks ([pscustomobject]@{ 'A.A' = 2; 'B.B' = 1 }) @('A.A', 'C.C') @('B.B')
+        $h['A.A'] | Should -Be 3
+        $h['C.C'] | Should -Be 1
+        $h.ContainsKey('B.B') | Should -BeFalse
     }
 }
 
@@ -530,6 +588,26 @@ Describe 'System file check' {
         $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
         $r.Note | Should -Be 'damaged files left unrepaired'
         $r.Output -match '^WARNING: SFC found damaged files' | Should -Not -BeNullOrEmpty
+    }
+    It "skips DISM's repair when its quick check finds the store fine" {
+        Mock Dism.exe { 'No component store corruption detected.'; $global:LASTEXITCODE = 0 }
+        Mock sfc.exe { 'did not find any integrity violations' }
+        [void](Invoke-StepBody $step @{ Settings = (New-TestSettings) })
+        Should -Invoke Dism.exe -Times 0 -Exactly -ParameterFilter { $args -contains '/RestoreHealth' }
+        Should -Invoke Dism.exe -Times 1 -Exactly -ParameterFilter { $args -contains '/CheckHealth' }
+    }
+    It 'repairs the store when the quick check finds it damaged' {
+        Mock Dism.exe { 'The component store is repairable.'; $global:LASTEXITCODE = 0 }
+        Mock sfc.exe { 'did not find any integrity violations' }
+        [void](Invoke-StepBody $step @{ Settings = (New-TestSettings) })
+        Should -Invoke Dism.exe -Times 1 -Exactly -ParameterFilter { $args -contains '/RestoreHealth' }
+    }
+    It "repairs the store and checks again when SFC can't fix something" {
+        Mock Dism.exe { 'No component store corruption detected.'; $global:LASTEXITCODE = 0 }
+        Mock sfc.exe { 'found corrupt files but was unable to fix some of them.' }
+        [void](Invoke-StepBody $step @{ Settings = (New-TestSettings) })
+        Should -Invoke Dism.exe -Times 1 -Exactly -ParameterFilter { $args -contains '/RestoreHealth' }
+        Should -Invoke sfc.exe -Times 2 -Exactly
     }
     It 'waits SystemFileCheckEveryDays before checking again' {
         Mock sfc.exe { 'did not find any integrity violations' }

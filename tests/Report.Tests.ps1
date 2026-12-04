@@ -216,6 +216,28 @@ Describe 'What changed (app lists)' {
         Get-UndoCommand $byName['7-Zip'] | Should -BeNullOrEmpty
         Get-UndoCommand $byName['New App'] | Should -BeNullOrEmpty
     }
+    It "the report's Go back link opens the undo window for that run and app" {
+        $Run.Started = [datetime]'2026-12-01 03:00'
+        try { $html = Get-Content -LiteralPath (Write-RunReport @{ Usual = @{}; Changes = @($byName['requests'], $byName['7-Zip']) }) -Raw }
+        finally { $Run.Started = Get-Date }
+        $html | Should -Match '<td><a href="update-windows:undo\?run=2026-12-01%2003%3A00&amp;name=requests">Go back</a> <code>py -3.12 -m pip install &quot;requests==2.31.0&quot;</code></td>'
+        ([regex]::Matches($html, 'Go back</a>')).Count | Should -Be 1
+    }
+    It 'reads a Go back link back, and turns down anything else' {
+        $link = ConvertFrom-UpdateLink (Get-UndoLink '2026-12-01 03:00' 'Name & <odd> 1+1=2')
+        $link.Action | Should -Be 'undo'
+        $link.Run | Should -Be '2026-12-01 03:00'
+        $link.Name | Should -Be 'Name & <odd> 1+1=2'
+        (ConvertFrom-UpdateLink 'update-windows://undo/?run=2026-12-01+03%3A00&name=git').Name | Should -Be 'git'
+        foreach ($bad in 'update-windows:install?run=2026-12-01%2003%3A00&name=git',
+                         'update-windows:undo?run=yesterday&name=git',
+                         'update-windows:undo?run=2026-12-01%2003%3A00',
+                         'update-windows:undo?run=2026-12-01%2003%3A00&name=a%0Ab',
+                         "update-windows:undo?run=2026-12-01%2003%3A00&name=$('x' * 201)",
+                         'https://example.com/?run=2026-12-01%2003%3A00&name=git') {
+            ConvertFrom-UpdateLink $bad | Should -BeNullOrEmpty -Because $bad
+        }
+    }
     It 'finds the runs whose lists were saved, and compares two runs on a page' {
         $logs = Join-Path $TestTemp 'compare-logs'
         $Run = @{ LogRoot = $logs }

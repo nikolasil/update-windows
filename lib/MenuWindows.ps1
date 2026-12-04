@@ -176,13 +176,20 @@ function Start-CommandWindow([string]$Command) {
     Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
 }
 
-function Show-UndoWindow([string]$Root) {
+# $PickRun and $PickName (from the report's Go back link) pick a run and an app in it.
+function Show-UndoWindow([string]$Root, [string]$PickRun, [string]$PickName) {
     $runs = @(Get-AppListRuns $Run.LogRoot | Where-Object { $_.Before -and $_.After })
     if (-not $runs.Count) { return 'No run has saved its lists of installed apps before and after yet (SaveAppLists in the settings).' }
     $ui = New-UndoForm $runs
     $form = $ui.Form
     $ui.RunBox.add_SelectedIndexChanged({ Set-UndoView $ui $runs[$ui.RunBox.SelectedIndex] })
-    $ui.RunBox.SelectedIndex = 0
+    $first = if ($PickRun) { [array]::IndexOf(@($runs | ForEach-Object Run), $PickRun) } else { -1 }
+    $ui.RunBox.SelectedIndex = [math]::Max(0, $first)
+    if ($PickName) {
+        foreach ($item in $ui.List.Items) {
+            if ("$($item.Tag.Name)" -eq $PickName) { $item.Selected = $true; $item.Focused = $true; $item.EnsureVisible(); $ui.List.Select(); break }
+        }
+    }
     $ui.GoButton.add_Click({
         $item = @($ui.List.SelectedItems)[0]
         $change = if ($item) { $item.Tag }

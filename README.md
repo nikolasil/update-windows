@@ -42,7 +42,7 @@ backs up the drivers. Then come the updates, the checks and the cleanup, in file
 | Driver backup | Not an update: backs up the third-party drivers when they changed (see [Reports and alerts](#reports-and-alerts)). |
 | Windows Update | Everything Windows Update offers, drivers included (`WindowsUpdateSkipDrivers`, `WindowsUpdateSkipKBs`). Never restarts by itself. |
 | Defender definitions | Microsoft Defender's virus definitions. |
-| winget apps | Every app winget knows; retries ones blocked by another installation. |
+| winget apps | Every app winget knows, one at a time, so one that fails doesn't stop the rest; each app's result is in the log and the report. Retries ones blocked by another installation. With `CheckInstallerSigners` it first checks who signed each new installer and skips one signed by someone else than last time, with a warning. An app that fails `WingetFailStreak` runs in a row gets a warning saying what to do (reinstall it, or leave it out with `WingetExclude`). |
 | Microsoft Store apps | Asks the Store to update, and updates what it can through winget's `msstore` source right away. Names the apps only the Store itself can update (winget says the update doesn't apply here), with a link to the Store's updates page. |
 | Chocolatey packages | All Chocolatey packages. |
 | WSL | The Windows Subsystem for Linux itself. When Microsoft's update server turns the update down (403 and other HTTP errors), it tries again once, then warns instead of failing. |
@@ -74,7 +74,7 @@ output is shown in one piece when it ends.
 | Temperatures | The board's temperatures (when it reports them), the drives', and whether heat made the firmware slow the processor down. | `CheckTemperatures` |
 | Graphics driver and BIOS | Whether the graphics driver, the BIOS or the motherboard's drivers (chipset, wired and Wi-Fi network, sound) are old, with the board maker's download page. It can't tell the newest version (makers' sites can't be read reliably), so it goes by age. An old BIOS comes with how to update it with the board's own tool (Q-Flash, EZ Flash, M-Flash, Instant Flash) and what to note down first. | `GraphicsDriverMaxAgeDays`, `BiosMaxAgeDays`, `BoardDriverMaxAgeDays` |
 | Old driver versions | Old driver versions left in Windows' driver store, with their size; removes them with `RemoveOldDrivers`. | `RemoveOldDrivers` |
-| System file check | DISM and SFC repair Windows' own files. | `SystemFileCheckEveryDays` |
+| System file check | A quick DISM check first; DISM repairs Windows' files only when that finds damage (or when SFC can't fix something), then SFC. | `SystemFileCheckEveryDays` |
 | Windows status | Days since the last restart, blue screens, unexpected shutdowns, app crashes (which app, the failing part, the error in plain words, whether it was updated since, and the usual fix), startup time, activation, support end date, what a restart is waiting for, Windows updates that keep failing. | |
 | Optional updates | Updates and drivers Windows Update has waiting. | `ListOptionalUpdates` |
 | Sleep and wake | What woke the PC (and how often at night), wake timers, devices that can wake it, what keeps it awake. | `CheckSleepWake` |
@@ -223,7 +223,7 @@ say so, with the line of its output that most likely says why.
 - **This run's report** (`update-logs\Report\<month>\<date>_<time>.html`): warnings, the health
   score, whether a restart is needed and why, steps that got worse or better since the last run, each step's result
   and minutes against the usual (slow ones stand out), every app and package updated, added or
-  removed, each once (with a link to its release notes and the command that puts the old version back), each step's output, measurements, free
+  removed, each once (with a link to its release notes, and a **Go back** link and the command that puts the old version back), each step's output, measurements, free
   space and folders that grew, steps that didn't run and why.
 - **History** (`update-logs\History.html`, `update.cmd -History`): the last run, a search box
   (which runs mention an app or a step: `chrome`, `winget failed`), steps that keep
@@ -247,7 +247,11 @@ say so, with the line of its output that most likely says why.
 - **Old logs**: kept for `LogRetentionMonths`; months longer ago than `CompressLogsAfterMonths` are
   zipped (`<step>\<month>.zip`, about a tenth of the space).
 - **App lists** (`update-logs\App lists\<month>\<date>_<time>\before|after\`): winget, Chocolatey,
-  npm, pip, VS Code, PowerShell module, Store app and installed-program lists.
+  npm, pip, VS Code, PowerShell module, Store app and installed-program lists, saved side by side.
+- **Go back links**: a run sets up `update-windows:` links for your user (in
+  `HKCU\Software\Classes\update-windows`), so a report's **Go back** opens the menu's "Go back to an
+  older version" window with that run and app picked. Your browser asks before opening one, and
+  nothing changes until you press Go back in the window. A link can't do anything else.
 - **Driver backups** (`update-logs\Driver backups\<date>\`): at most `DriverBackupsToKeep` of them
   and `DriverBackupsMaxGB` in all, zipped (`DriverBackupsCompress`), optionally without the graphics
   driver (`DriverBackupsSkipGraphics`). To put them back, unzip `drivers.zip` there, then:
@@ -279,14 +283,14 @@ say so, with the line of its output that most likely says why.
 | `settings.psd1` | The settings, with a comment on each. Defaults are in `Get-DefaultSettings` in `lib\Session.ps1`. |
 | `steps\` | One file per step, run in file-name order: updates up to `799`, checks `800`-`899`, cleanup `900`. |
 | `lib\Runner.ps1` | Loads step files and runs each step (own runspace, time limit, log, result). |
-| `lib\StepHelpers.ps1` | Functions the steps use (`Set-StepNote`, `Test-Tool`, ...). |
+| `lib\StepHelpers.ps1`, `lib\helpers\` | Functions the steps use (`Set-StepNote`, `Test-Tool`, ...); the ones for one step or the menu are in `lib\helpers\` by topic (apps, browsers, cleanup, drivers, files, system). |
 | `lib\Session.ps1` | Admin rights, settings, lock, keep-awake, checks before the run, scheduling, restarts, notifications. |
 | `lib\Settings.ps1`, `lib\SettingsWindow.ps1` | Checking and saving settings; the settings window. |
 | `lib\Menu.ps1`, `lib\MenuWindows.ps1` | The menu, and its windows. |
 | `lib\Theme.ps1` | Dark windows when Windows uses the dark theme. |
 | `lib\Tray.ps1` | The tray icon, and the desktop and sign-in shortcuts. |
 | `lib\Logging.ps1` | Log files and the end-of-run summary. |
-| `lib\Report.ps1` | Run history, app list comparison, the run report, `History.html`, the monthly summary and the support bundle. |
+| `lib\Report.ps1`, `lib\report\` | Run history and the run report; in `lib\report\`: what changed and release notes, `History.html` and comparing runs, the support bundle, the monthly summary, the dashboard. |
 | `lib\Trends.ps1` | `disk-space.csv` and `trends.csv`, their warnings and the charts. |
 | `lib\Alerts.ps1` | Event Log entries, push notifications and the weekly digest. |
 | `lib\Presence.ps1` | Whether someone is using the PC, and the morning summary. |

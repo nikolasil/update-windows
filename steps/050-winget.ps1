@@ -1,73 +1,113 @@
-# Upgrades every app winget knows about. Packages that fail only because another
-# installation was running (exit code 1618) are retried up to 3 times, a minute apart.
-# Packages in WingetExclude (settings.psd1) are pinned for the run so they are left alone.
-# Some installers report an error although they did update (Logi Options+ exits with 1008): a
-# package that failed but is at the new version afterwards counts as updated.
+# Updates every app winget knows about, one at a time, so one that fails doesn't hold up the rest
+# and each app's result is in the log and the report. Store apps are left to the Store step.
+# - Packages in WingetExclude (and winget ids in KeepPackages) are pinned for the run, so left alone.
+# - An installer that fails only because another installation was running (1618) is retried up to 3
+#   times, a minute apart.
+# - Some installers report an error although they did update (Logi Options+ exits with 1008): one
+#   that failed but is at the new version afterwards counts as updated.
+# - With CheckInstallerSigners, each installer's signer is compared with the one seen last time; an
+#   update whose installer is signed by someone else (or not validly signed any more) is skipped
+#   this run, with a warning.
+# - An app that fails WingetFailStreak runs in a row gets a warning with what to do about it.
 @{
     Name     = 'winget apps'
     Requires = 'winget'
     Run      = {
         $wingetArgs = Get-WingetArgs
         $pinned = @(Add-WingetExclusions)
+        $results = New-Object 'System.Collections.Generic.List[object]'
         try {
-            winget upgrade --all --include-unknown @wingetArgs | Tee-Object -Variable out
-        } finally { Remove-WingetExclusions $pinned }
-        $code = $LASTEXITCODE
-        $installed = Measure-Match $out 'Successfully installed'
-        if ($code -eq 0) {
-            if ($installed) { Set-StepNote "$installed updated" } else { Set-StepNote 'nothing to update' }
-            return
-        }
-
-        # Which packages failed, and which of those failed only because of 1618.
-        $failed = @(); $busy = @(); $current = $null; $target = @{}
-        foreach ($line in $out) {
-            if ($line -match '^\(\d+/\d+\) Found .* \[(.+)\](?: Version (\S+))?') { $current = $Matches[1]; $target[$current] = $Matches[2] }
-            elseif ($line -match 'Installer failed with exit code: (-?\d+)' -and $current) {
-                $failed += $current
-                if ($Matches[1] -eq '1618') { $busy += $current }
-            }
-        }
-
-        $stillFailing = @($failed | Where-Object { $busy -notcontains $_ })
-        foreach ($id in $busy) {
-            $ok = $false
-            for ($try = 1; $try -le 3 -and -not $ok; $try++) {
-                Write-Host "Another installation was in progress - retrying $id in 60 s (attempt $try of 3)..."
-                Start-Sleep -Seconds 60
-                winget upgrade --id $id --exact @wingetArgs
-                $ok = ($LASTEXITCODE -eq 0)
-            }
-            if ($ok) { $installed++ } else { $stillFailing += $id }
-        }
-
-        # Is a package that failed at the new version anyway? (winget list shows the version installed.)
-        $reportedOnly = @()
-        foreach ($id in @($stillFailing)) {
-            $v = $target[$id]
-            if (-not $v) { continue }
-            $listed = @(winget list --id $id --exact --accept-source-agreements --disable-interactivity 2>$null)
-            if (@($listed -match "(^|\s)$([regex]::Escape($id))\s+$([regex]::Escape($v))(\s|$)").Count) {
-                Write-Host "$id's installer reported an error, but $v is installed - counted as updated."
-                $reportedOnly += $id
-            }
-        }
-        if ($reportedOnly.Count) {
-            $installed += $reportedOnly.Count
-            $stillFailing = @($stillFailing | Where-Object { $reportedOnly -notcontains $_ })
-        }
-
-        # Succeed only if every failure was a 1618 that a retry fixed, or an error the installer
-        # reported although it updated.
-        if ($failed.Count -and -not $stillFailing.Count) {
-            if ($busy.Count) { Write-Host 'All retried packages installed.' }
-            Set-StepNote "$installed updated$(if ($reportedOnly.Count) { " ($($reportedOnly -join ', '): the installer reported an error, but it's at the new version)" })"
+            $listed = @(winget upgrade --include-unknown --accept-source-agreements --disable-interactivity 2>$null)
             $global:LASTEXITCODE = 0
-        } else {
-            if ($stillFailing.Count) { Write-Host "Still failing: $($stillFailing -join ', ')" }
-            Set-StepNote "$installed updated, failed: $(if ($stillFailing.Count) { $stillFailing -join ', ' } else { 'see log' })"
-            $global:LASTEXITCODE = $code
+            $leaveOut = @(@($Settings.WingetExclude) + @(Get-KeptPackages) | Where-Object { $_ })
+            $apps = @(ConvertFrom-WingetTable $listed | Where-Object { $_.Id -and $_.Source -ne 'msstore' -and $leaveOut -notcontains $_.Id })
+            if (-not $apps.Count) { Write-Host 'Nothing to update.' }
+            else { Write-Host "$($apps.Count) app(s) to update: $(($apps | ForEach-Object { $_.Name }) -join ', ')" }
+
+            $signers = @{}
+            if ($Settings.CheckInstallerSigners) {
+                $saved = Get-StepState 'installer-signers'
+                if ($saved) { foreach ($p in $saved.PSObject.Properties) { $signers[$p.Name] = "$($p.Value)" } }
+            }
+            $i = 0
+            foreach ($app in $apps) {
+                $i++
+                Write-Host ''
+                Write-Host "($i/$($apps.Count)) $($app.Name) [$($app.Id)] $($app.Version) -> $($app.Available)"
+                $result = [pscustomobject]@{ Id = $app.Id; Name = $app.Name; From = $app.Version; To = $app.Available; Result = ''; Ok = $false }
+
+                # Who signed the new installer, against last time.
+                if ($Settings.CheckInstallerSigners) {
+                    $sig = Get-InstallerSigner $app.Id
+                    $change = Test-SignerChange $signers[$app.Id] $sig
+                    if ($change) {
+                        Write-Warning "$($app.Name): $change - not updated this run. If you don't trust it, add $($app.Id) to WingetExclude; otherwise the next run updates it."
+                        $result.Result = 'skipped: installer signer changed'
+                        if ($sig.Signer) { $signers[$app.Id] = $sig.Signer }
+                        $results.Add($result)
+                        continue
+                    }
+                    if ($sig.Signer) { $signers[$app.Id] = $sig.Signer }
+                }
+
+                $ok = $false; $reported = $null
+                for ($try = 1; $try -le 4 -and -not $ok; $try++) {
+                    $out = @(winget upgrade --id $app.Id --exact --include-unknown @wingetArgs 2>&1 | ForEach-Object { "$_" })
+                    $code = $LASTEXITCODE
+                    $out | ForEach-Object { Write-Host $_ }
+                    $installerCode = if (($out -join "`n") -match 'Installer failed with exit code: (-?\d+)') { $Matches[1] }
+                    if ($code -eq 0) { $ok = $true; break }
+                    # Another installation is running: wait a minute and try again (3 times).
+                    if ($installerCode -eq '1618' -and $try -le 3) {
+                        Write-Host "Another installation was in progress - retrying $($app.Id) in 60 s (attempt $try of 3)..."
+                        Start-Sleep -Seconds 60
+                        continue
+                    }
+                    break
+                }
+                if (-not $ok -and $app.Available -and (Test-WingetVersionInstalled $app.Id $app.Available)) {
+                    Write-Host "$($app.Id)'s installer reported an error, but $($app.Available) is installed - counted as updated."
+                    $ok = $true; $reported = $installerCode
+                }
+                $result.Ok = $ok
+                $result.Result = if ($ok -and $reported) { "updated (the installer reported error $reported)" }
+                                 elseif ($ok) { 'updated' }
+                                 elseif ($installerCode) { "failed (installer exit code $installerCode)" }
+                                 else { "failed (winget exit code $code)" }
+                $results.Add($result)
+            }
+            if ($Settings.CheckInstallerSigners -and $signers.Count) { Save-StepState 'installer-signers' $signers }
+        } finally { Remove-WingetExclusions $pinned }
+
+        # Each app's result, for the log and the report.
+        $all = $results.ToArray()
+        if ($all.Count) {
+            Write-Host ''
+            Write-Host 'Results:'
+            foreach ($r in $all) { Write-Host "  $($r.Name) $($r.From) -> $($r.To): $($r.Result)" }
         }
+
+        # Apps that keep failing.
+        $streaks = Update-FailStreaks (Get-StepState 'winget-failures') @($all | Where-Object { -not $_.Ok -and $_.Result -like 'failed*' } | ForEach-Object Id) @($all | Where-Object Ok | ForEach-Object Id)
+        Save-StepState 'winget-failures' $streaks
+        foreach ($r in @($all | Where-Object { -not $_.Ok -and $_.Result -like 'failed*' })) {
+            $n = [int]$streaks[$r.Id]
+            if ($Settings.WingetFailStreak -gt 0 -and $n -ge $Settings.WingetFailStreak) {
+                Write-Warning ("$($r.Name) has failed to update $n runs in a row. Reinstalling it often helps: winget uninstall --id $($r.Id) --exact, then winget install --id $($r.Id) --exact. " +
+                               "Or add $($r.Id) to WingetExclude to leave it alone.")
+            }
+        }
+
+        $updated = @($all | Where-Object Ok)
+        $failed = @($all | Where-Object { -not $_.Ok -and $_.Result -like 'failed*' })
+        $skipped = @($all | Where-Object { $_.Result -like 'skipped*' })
+        $note = if (-not $all.Count) { 'nothing to update' } else { "$($updated.Count) updated" }
+        $odd = @($updated | Where-Object { $_.Result -like '*reported*' })
+        if ($odd.Count) { $note += " ($(($odd | ForEach-Object Id) -join ', '): the installer reported an error, but it's at the new version)" }
+        if ($skipped.Count) { $note += ", skipped (signer changed): $(($skipped | ForEach-Object Id) -join ', ')" }
+        if ($failed.Count) { $note += ", failed: $(($failed | ForEach-Object Id) -join ', ')" }
+        Set-StepNote $note
+        $global:LASTEXITCODE = if ($failed.Count) { 1 } else { 0 }
     }
     Check    = {
         winget upgrade --include-unknown --accept-source-agreements --disable-interactivity | Tee-Object -Variable out

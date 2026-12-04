@@ -30,6 +30,7 @@ param(
     [switch]$MorningSummary,  # used by scheduled runs: show the last run's results once someone is back
     [switch]$Tray,            # the status icon by the clock (tray.cmd)
     [switch]$Doctor,          # quick checks of what runs depend on (winget, internet, schedule, ...)
+    [string]$Link,            # an update-windows: link (the report's Go back links)
     [string]$Window           # one of the menu's windows by itself: Biggest, Duplicates, Logs, ...
 )
 
@@ -95,6 +96,17 @@ if ($Tray) {
 
 if ($EditSettings) {
     Show-SettingsWindow $PSScriptRoot
+    exit
+}
+if ($Link) {
+    # Only the undo window, with a run and an app picked (ConvertFrom-UpdateLink checks the link).
+    $what = ConvertFrom-UpdateLink $Link
+    if ($what) {
+        Add-Type -AssemblyName System.Windows.Forms
+        [Windows.Forms.Application]::EnableVisualStyles()
+        $msg = Show-UndoWindow $PSScriptRoot $what.Run $what.Name
+        if ($msg) { [void](Show-Message @("$msg", 'Update Windows')) }
+    }
     exit
 }
 if ($Doctor) {
@@ -307,6 +319,8 @@ try {
         Add-RunHistory
         $info.Usual = Get-UsualMinutes (Get-RunHistory)
         $info.Slow = @(Get-SlowSteps $info.Usual)
+        # The report's Go back links open the undo window (update-windows: links, this user only).
+        try { Register-LinkHandler $PSCommandPath } catch { Write-Host "Couldn't set up the report's Go back links: $_" }
         $info.ReportPath = Write-RunReport $info
         [void](Write-MonthPage)
         [void](Write-HistoryPage)

@@ -8,7 +8,7 @@ function Test-IsAdmin {
 
 # The powershell.exe arguments that run update.ps1 with the same options ($PSBoundParameters).
 function Get-RelaunchArguments([string]$ScriptPath, [hashtable]$Options) {
-    $argList = "$(if ($Options.Window) { '-WindowStyle Hidden ' })-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`""
+    $argList = "$(if ($Options.Window -or $Options.Link) { '-WindowStyle Hidden ' })-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`""
     foreach ($k in ($Options.Keys | Sort-Object)) {
         $v = $Options[$k]
         if ($v -is [switch] -or $v -is [bool]) { if ($v) { $argList += " -$k" } }
@@ -60,6 +60,8 @@ function Get-DefaultSettings {
         ParallelChecks           = 4
         DisabledSteps            = @()
         WingetExclude            = @()
+        CheckInstallerSigners    = $true
+        WingetFailStreak         = 3
         KeepPackages             = @()
         UpdateBrowsers           = $true
         WindowsUpdateSkipDrivers = $false
@@ -393,6 +395,21 @@ function Show-Toast([string]$Title, [string]$Body, [string]$OpenPath) {
     } catch {
         Write-Host "(Couldn't show a notification: $_)"
     }
+}
+
+# ----- update-windows: links (the report's Go back links) -----
+
+# Makes Windows open update-windows: links with update.ps1 -Link, for this user only (no admin
+# rights needed). Does nothing when it's already set up for $ScriptPath.
+function Register-LinkHandler([string]$ScriptPath) {
+    $key = 'HKCU:\Software\Classes\update-windows'
+    $command = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ScriptPath`" -Link `"%1`""
+    $now = (Get-ItemProperty -LiteralPath "$key\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
+    if ($now -eq $command) { return }
+    New-Item -Path "$key\shell\open\command" -Force | Out-Null
+    Set-ItemProperty -LiteralPath $key -Name '(default)' -Value 'URL:Update Windows'
+    Set-ItemProperty -LiteralPath $key -Name 'URL Protocol' -Value ''
+    Set-ItemProperty -LiteralPath "$key\shell\open\command" -Name '(default)' -Value $command
 }
 
 # ----- Doctor (update.cmd -Doctor) -----
