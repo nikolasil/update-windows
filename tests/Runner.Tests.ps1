@@ -91,6 +91,7 @@ Describe 'Running steps' {
         $quiet = { param($s) Invoke-Step $s 6>&1 | Out-Null }
         & $quiet @{ Name = 'Ok';    Run = { 'hello'; cmd /c 'exit 0'; Set-StepNote 'did a thing' } }
         & $quiet @{ Name = 'Warn';  Run = { Write-Warning 'odd' } }
+        & $quiet @{ Name = 'Deprecated'; Run = { '(node:3180) [DEP0169] DeprecationWarning: url.parse() is old'; '(Use `Code --trace-deprecation ...` to show where the warning was created)' } }
         & $quiet @{ Name = 'Exit';  Run = { cmd /c 'exit 3' } }
         & $quiet @{ Name = 'Throw'; Run = { throw 'boom' } }
         & $quiet @{ Name = 'Vars';  Variables = @{ X = 42 }; Run = { if ($X -ne 42 -or -not $Settings -or -not $LogRoot -or -not (Test-Tool cmd)) { throw 'missing' } } }
@@ -102,6 +103,7 @@ Describe 'Running steps' {
         $Run.Notes['Ok'] | Should -Be 'did a thing'
     }
     It 'a warning makes the step yellow' { $Run.Results['Warn'] | Should -Be 'OK (warnings)' }
+    It 'a Node.js deprecation notice is not a warning' { $Run.Results['Deprecated'] | Should -Be 'OK' }
     It 'a non-zero exit code fails the step' { $Run.Results['Exit'] | Should -Be 'FAILED (exit code 3)' }
     It 'an error fails the step with its message' { $Run.Results['Throw'] | Should -Be 'FAILED (boom)' }
     It 'steps see their Variables, $Settings, $LogRoot and the helpers' { $Run.Results['Vars'] | Should -Be 'OK' }

@@ -117,6 +117,12 @@ $global:LASTEXITCODE = 0
     @{ PowerShell = $ps; Runspace = $rs; Handle = $ps.BeginInvoke($in, $Output) }
 }
 
+# Warning lines that don't mean anything went wrong: Node.js deprecation notices that
+# tools built on Node (code, npm, ...) print to stderr.
+function Test-IgnoredWarning([string]$Line) {
+    $Line -match '(?i)DeprecationWarning|--trace-deprecation'
+}
+
 # Runs one step: shows its output, writes it to the step's log for today, stops it after its
 # time limit, and records the result in $Run.Results (its note in $Run.Notes, its minutes in $Run.Minutes).
 function Invoke-Step([hashtable]$Step) {
@@ -140,7 +146,7 @@ function Invoke-Step([hashtable]$Step) {
             Write-Host $line
             # Keep spinner/progress-bar lines out of the report.
             if ($line -notmatch '^\s*[-\\|/]?\s*$' -and $line -notmatch "[$([char]0x2588)$([char]0x2592)]") { Write-Log $log $line }
-            if ($line -match '(?i)(^|[\s:])warn(ing)?\b') { $warned = $true }
+            if ($line -match '(?i)(^|[\s:])warn(ing)?\b' -and -not (Test-IgnoredWarning $line)) { $warned = $true }
         }
     }
 

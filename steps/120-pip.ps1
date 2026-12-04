@@ -21,10 +21,11 @@ foreach ($version in $pythons.Keys) {
             }
             if ($junk.Count) { $done += "removed $($junk.Count) broken leftovers" }
 
-            $before = (& $Python -m pip --version) -replace '^pip (\S+).*', '$1'
+            # Newer pip prints a blank line after the version; only the first line counts.
+            $before = @(& $Python -m pip --version)[0] -replace '^pip (\S+).*', '$1'
             & $Python -m pip install --upgrade pip
             if ($LASTEXITCODE -ne 0) { return }
-            $after = (& $Python -m pip --version) -replace '^pip (\S+).*', '$1'
+            $after = @(& $Python -m pip --version)[0] -replace '^pip (\S+).*', '$1'
             if ($before -ne $after) { $done += "pip $before -> $after" }
 
             if ($Settings.UpgradeAllPipPackages) {

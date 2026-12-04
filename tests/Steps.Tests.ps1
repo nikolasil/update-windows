@@ -162,7 +162,7 @@ Describe 'pip' {
             $global:LASTEXITCODE = 0
             $a = $args -join ' '
             if ($a -like '-c *sysconfig*') { $global:site }
-            elseif ($a -eq '-m pip --version') { 'pip 24.0 from somewhere' }
+            elseif ($a -eq '-m pip --version') { 'pip 24.0 from somewhere'; '' }   # newer pip adds a blank line
             elseif ($a -like '-m pip list --outdated*') { '[{"name":"requests","version":"2.31.0","latest_version":"2.32.0"},{"name":"rich","version":"13.0","latest_version":"14.0"}]' }
         }
     }
