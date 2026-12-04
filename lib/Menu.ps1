@@ -11,10 +11,14 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = 'Runs every step: Windows Update, apps, tools, health checks and cleanup. Takes 5-30 minutes.' }
         @{ Key = 'check'; Tab = 'Update'; Label = 'Check what would update'; Args = @('-Check')
            Help = 'Lists the updates that are waiting, installing nothing.' }
+        @{ Key = 'stop'; Tab = 'Update'; Label = 'Stop the run'; Action = 'Stop'
+           Help = 'While a run is going on: stops the step running now, and the rest are not run. The report says what was done.' }
         @{ Key = 'cleanup'; Tab = 'Update'; Label = 'Clean up now'; Args = @('-Only', 'Disk cleanup')
            Help = "Runs the Disk cleanup step only (what it removes is on the Cleanup tab of the settings). $CleanupTotal" }
         @{ Key = 'only'; Tab = 'Update'; Label = 'Update only the ticked steps'; Action = 'Only'
-           Help = 'Tick the steps to run below, then click.' }
+           Help = 'Tick the steps to run below, then click. Point at a step for when it last ran and how it went.' }
+        @{ Key = 'skip'; Tab = 'Update'; Label = 'Update all but the ticked steps'; Action = 'Skip'
+           Help = 'Runs every step except the ones ticked above.' }
         @{ Key = 'report'; Tab = 'Reports'; Label = 'Open the last report'; Action = 'Report'
            Help = "The last run's results, what changed, warnings, and how long each step took." }
         @{ Key = 'history'; Tab = 'Reports'; Label = 'Open the history'; Action = 'History'
@@ -85,6 +89,19 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
             if (-not $picked.Count) { return 'Tick the steps to run first.' }
             Start-UpdateScript $script @('-Only', ($picked -join ',')) $false
         }
+        'Skip' {
+            $picked = @($Steps | Where-Object { "$_".Trim() })
+            if (-not $picked.Count) { return 'Tick the steps to leave out first.' }
+            Start-UpdateScript $script @('-Skip', ($picked -join ',')) $false
+        }
+        'Stop' {
+            if (-not (Test-RunInProgress)) { return 'No run is going on.' }
+            $p = Get-RunProgress $Run.LogRoot
+            $now = if ($p) { " It's on $(Format-RunProgress $p)." }
+            if (-not (& $AskYesNo "Stop the run?$now`n`nThe step running now is stopped, and the steps after it are not run.")) { return $null }
+            Request-RunStop $Run.LogRoot
+            return "Stopping the run. Its window says when it's done; the report lists what was stopped."
+        }
         'Report' {
             $report = Get-LastReportPath $Run.LogRoot
             if ($report) { Start-Process $report } else { return 'No reports yet.' }
@@ -136,6 +153,18 @@ function New-MenuForm([string]$Root) {
     $buttons = @{}; $helps = @{}
     $steps = New-Object Windows.Forms.CheckedListBox -Property @{ CheckOnClick = $true; Width = 320; Height = 190; Margin = '0,6,0,0' }
     [void]$steps.Items.AddRange([object[]](Get-StepNames $Root))
+    # Point at a step: when it last ran, how it went and how long it usually takes (Update-MenuForm
+    # fills in the texts).
+    $stepTip = New-Object Windows.Forms.ToolTip -Property @{ AutoPopDelay = 20000; InitialDelay = 300 }
+    $tipState = @{ Tips = @{}; Index = -1 }
+    $steps.add_MouseMove({
+        param($list, $e)
+        $i = $list.IndexFromPoint($e.Location)
+        if ($i -eq $tipState.Index) { return }
+        $tipState.Index = $i
+        $text = if ($i -ge 0) { $t = $tipState.Tips["$($list.Items[$i])"]; if ($t) { $t } else { 'Not run yet.' } } else { '' }
+        $stepTip.SetToolTip($list, $text)
+    }.GetNewClosure())
     foreach ($item in (Get-MenuItems $false $false $false)) {
         if (-not $pages.Contains($item.Tab)) {
             $page = New-Object Windows.Forms.TabPage -Property @{ Text = $item.Tab; Padding = '8,8,8,8' }
@@ -169,7 +198,7 @@ function New-MenuForm([string]$Root) {
     $form.CancelButton = $close
 
     @{
-        Form = $form; Tabs = $tabs; LastRun = $lastRun; Status = $status; Buttons = $buttons; Helps = $helps; Steps = $steps; Root = $Root
+        Form = $form; Tabs = $tabs; LastRun = $lastRun; Status = $status; Buttons = $buttons; Helps = $helps; Steps = $steps; Root = $Root; StepTips = $tipState
         Cleanup = @{ Job = $null; Total = $null; Due = $true }   # see Update-MenuCleanup
     }
 }
@@ -199,13 +228,17 @@ function Update-MenuForm($Ui) {
     foreach ($i in (Get-MenuItems $scheduled (Test-Shortcut 'Desktop') (Test-Shortcut 'Tray'))) { $Ui.Buttons[$i.Key].Text = $i.Label; $Ui.Helps[$i.Key].Text = $i.Help }
     $history = @(Get-RunHistory)
     $tray = Get-TrayStatus $history (Test-RunInProgress)
-    $Ui.LastRun.Text = if ($tray.Color -eq 'blue') { 'A run is going on...' } else { Get-LastRunText $history }
+    $running = $tray.Color -eq 'blue'
+    $progress = if ($running) { Get-RunProgress $Run.LogRoot }
+    $Ui.LastRun.Text = if ($progress) { "A run is going on: $(Format-RunProgress $progress)." } elseif ($running) { 'A run is going on...' } else { Get-LastRunText $history }
+    $Ui.Buttons['stop'].Enabled = $running
+    $Ui.StepTips.Tips = Get-StepTips $history
     $Ui.LastRun.ForeColor = switch ($tray.Color) {
         'green' { [Drawing.Color]::FromArgb(26, 127, 55) } 'yellow' { [Drawing.Color]::FromArgb(154, 103, 0) }
         'red' { [Drawing.Color]::FromArgb(209, 36, 47) } 'blue' { [Drawing.Color]::FromArgb(9, 105, 218) }
         default { [Drawing.SystemColors]::ControlText }
     }
-    $Ui.Status.Text = Get-UpdateTaskStatus
+    $Ui.Status.Text = (@(Get-UpdateTaskStatus) + @(Get-DriverBackupsText $Run.LogRoot) | Where-Object { $_ }) -join "`n"
     Update-MenuCleanup $Ui ($tray.Color -eq 'blue')
 }
 
@@ -236,33 +269,53 @@ function Get-RestorePointSpace([string[]]$VssadminOutput = @(vssadmin list shado
     "$used$(if ($max) { " of at most $max" })"
 }
 
-# The restore points window: @{ Form; List; Summary; OpenButton }.
+# The restore points window: @{ Form; List; Summary; OpenButton; CreateButton }.
 function New-RestorePointsForm($Points, [string]$Space) {
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    $points = @($Points)
     $form = New-Object Windows.Forms.Form -Property @{
         Text = 'Update Windows - restore points'; Width = 680; Height = 420; StartPosition = 'CenterParent'
-        Font = New-Object Drawing.Font('Segoe UI', 9); MinimumSize = New-Object Drawing.Size(500, 300)
+        Font = New-Object Drawing.Font('Segoe UI', 9); MinimumSize = New-Object Drawing.Size(560, 300)
     }
     $summary = New-Object Windows.Forms.Label -Property @{ Dock = 'Top'; AutoSize = $false; Height = 52; Padding = '12,10,12,4' }
-    $summary.Text = $(if ($points.Count) { "$($points.Count) restore point(s); the newest is from $($points[0].Created.ToString('dddd d MMMM yyyy, HH:mm'))." }
-                      else { 'No restore points. (System Restore may be off for the Windows drive; the Restore point step turns it on.)' }) +
-                    $(if ($Space) { "`nThey use $Space on $env:SystemDrive (RestorePointMaxGB in the settings)." })
     $list = New-Object Windows.Forms.ListView -Property @{ Dock = 'Fill'; View = 'Details'; FullRowSelect = $true; GridLines = $true; HeaderStyle = 'Nonclickable' }
     [void]$list.Columns.Add('Created', 170); [void]$list.Columns.Add('What', 130); [void]$list.Columns.Add('Description', 340)
-    foreach ($p in $points) {
-        $row = New-Object Windows.Forms.ListViewItem($p.Created.ToString('yyyy-MM-dd HH:mm'))
-        [void]$row.SubItems.Add("$($p.Type)"); [void]$row.SubItems.Add("$($p.Description)")
-        [void]$list.Items.Add($row)
-    }
     $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Bottom'; FlowDirection = 'RightToLeft'; Height = 44; Padding = '8,6,8,6' }
     $close = New-Object Windows.Forms.Button -Property @{ Text = 'Close'; Width = 90; DialogResult = 'Cancel' }
     $open = New-Object Windows.Forms.Button -Property @{ Text = 'Open System Restore'; Width = 160 }
+    $create = New-Object Windows.Forms.Button -Property @{ Text = 'Create one now'; Width = 130 }
     $note = New-Object Windows.Forms.Label -Property @{ Text = 'System Restore takes Windows back to one of these.'; AutoSize = $true; Padding = '0,7,12,0'; ForeColor = [Drawing.Color]::DimGray }
-    $bar.Controls.AddRange(@($close, $open, $note))
+    $bar.Controls.AddRange(@($close, $open, $create, $note))
     $form.Controls.Add($list); $form.Controls.Add($summary); $form.Controls.Add($bar)
     $form.CancelButton = $close
-    @{ Form = $form; List = $list; Summary = $summary; OpenButton = $open }
+    $ui = @{ Form = $form; List = $list; Summary = $summary; OpenButton = $open; CreateButton = $create }
+    Set-RestorePointsView $ui $Points $Space
+    $ui
+}
+
+# Fills the window ($Ui from New-RestorePointsForm) with the restore points, newest first.
+function Set-RestorePointsView($Ui, $Points, [string]$Space) {
+    $points = @($Points)
+    $Ui.Summary.Text = $(if ($points.Count) { "$($points.Count) restore point(s); the newest is from $($points[0].Created.ToString('dddd d MMMM yyyy, HH:mm'))." }
+                         else { 'No restore points. (System Restore may be off for the Windows drive; the Restore point step turns it on.)' }) +
+                       $(if ($Space) { "`nThey use $Space on $env:SystemDrive (RestorePointMaxGB in the settings)." })
+    $Ui.List.Items.Clear()
+    foreach ($p in $points) {
+        $row = New-Object Windows.Forms.ListViewItem($p.Created.ToString('yyyy-MM-dd HH:mm'))
+        [void]$row.SubItems.Add("$($p.Type)"); [void]$row.SubItems.Add("$($p.Description)")
+        [void]$Ui.List.Items.Add($row)
+    }
+}
+
+# Makes a restore point now (turning System Restore on for the Windows drive, as the Restore point
+# step does) and says how it went. Windows makes at most one a day and declines with a warning.
+function New-RestorePointNow {
+    try {
+        Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction Stop
+        Checkpoint-Computer -Description "Made by hand (Update Windows) $(Get-Date -Format 'yyyy-MM-dd HH:mm')" -RestorePointType MODIFY_SETTINGS `
+            -WarningVariable declined -WarningAction SilentlyContinue -ErrorAction Stop
+    } catch { return "Couldn't make a restore point: $_" }
+    if ($declined) { return 'Windows makes at most one restore point a day, and there is one from the last 24 hours already.' }
+    'Made a restore point.'
 }
 
 function Show-RestorePoints {
@@ -270,7 +323,31 @@ function Show-RestorePoints {
     catch { [void][Windows.Forms.MessageBox]::Show("Couldn't read the restore points: $_", 'Update Windows', 'OK', 'Warning'); return }
     $ui = New-RestorePointsForm $points (Get-RestorePointSpace)
     $ui.OpenButton.add_Click({ Start-Process rstrui.exe })
+    # No GetNewClosure: the handler runs during ShowDialog, inside this function.
+    $ui.CreateButton.add_Click({
+        $ui.Form.UseWaitCursor = $true; $ui.CreateButton.Enabled = $false
+        [Windows.Forms.Application]::DoEvents()
+        try { $message = New-RestorePointNow }
+        finally { $ui.Form.UseWaitCursor = $false; $ui.CreateButton.Enabled = $true }
+        try { Set-RestorePointsView $ui (Get-RestorePoints) (Get-RestorePointSpace) } catch { }
+        [void][Windows.Forms.MessageBox]::Show($ui.Form, $message, 'Update Windows', 'OK', 'Information')
+    })
     try { [void]$ui.Form.ShowDialog() } finally { $ui.Form.Dispose() }
+}
+
+# What the menu shows when you point at a step in its list, from history.csv rows: step name ->
+# when it last ran, how it went, its note, and how long it usually takes.
+function Get-StepTips($History) {
+    $tips = @{}
+    foreach ($g in @($History | Group-Object Step)) {
+        $rows = @($g.Group | Sort-Object Run)
+        $last = $rows[-1]
+        $ok = @($rows | Where-Object { $_.Status -like 'OK*' } | ForEach-Object { [double]$_.Minutes })
+        $usual = if ($ok.Count) { "usually $([math]::Round((Get-Median $ok), 1)) min" } else { 'no successful run yet' }
+        $tips[$g.Name] = "Last run $($last.Run): $($last.Status)$(if ($last.Note) { " - $($last.Note)" })`n" +
+                         "$($ok.Count) of $($rows.Count) runs OK; $usual."
+    }
+    $tips
 }
 
 # Hides (or shows again) this PowerShell's console window: an empty window behind the menu.

@@ -90,6 +90,36 @@ Describe 'Help text from settings.psd1' {
     }
 }
 
+Describe 'Exporting and importing settings' {
+    It 'exports the settings that differ from the defaults, and imports them back' {
+        $main = Join-Path $RepoRoot 'settings.psd1'
+        $base = Read-Settings $main $null
+        $values = [ordered]@{}; foreach ($k in $base.Keys) { $values[$k] = $base[$k] }
+        $values.UnusedAppDays = 30
+        $values.SelfUpdate = 'tell'
+        $file = Join-Path $TestTemp 'exported.psd1'
+        $names = @(Save-LocalSettings $file $values $base @('# exported'))
+        $names | Sort-Object | Should -Be @('SelfUpdate', 'UnusedAppDays')
+        (Get-Content $file)[0] | Should -Be '# exported'
+        $r = Import-SettingsFile $file $main
+        $r.Values.UnusedAppDays | Should -Be 30
+        $r.Values.SelfUpdate | Should -Be 'tell'
+        $r.Problems | Should -BeNullOrEmpty
+        Set-Content $file "@{ UnusedAppDays = 30; NoSuchSetting = 1 }"
+        $r = Import-SettingsFile $file $main
+        $r.Values.UnusedAppDays | Should -Be 30
+        $r.Problems | Should -HaveCount 1
+    }
+    It 'has Import and Export buttons in the settings window' {
+        $main = Join-Path $RepoRoot 'settings.psd1'
+        $s = Read-Settings $main $null
+        $ui = New-SettingsForm (Get-SettingsHelp $main) $s $s
+        $ui.ImportButton.Text | Should -Be 'Import...'
+        $ui.ExportButton.Text | Should -Be 'Export...'
+        $ui.Form.Dispose()
+    }
+}
+
 Describe 'Saving settings.local.psd1' {
     It 'writes only what differs from settings.psd1, in a form Read-Settings reads back' {
         $base = Get-DefaultSettings
@@ -183,7 +213,7 @@ Describe 'Settings window' {
         & $ui.RestoreDefaults
         $r = Get-SettingsFormValues $ui.Editors
         @($r.Values.Keys | Where-Object { (ConvertTo-SettingText $r.Values[$_]) -ne (ConvertTo-SettingText $base[$_]) }) | Should -BeNullOrEmpty
-        $ui.Note.Text | Should -BeLike 'All back to the defaults*'
+        $ui.Note.Text | Should -BeLike 'Defaults set*'
         $ui.DefaultsButton.Text | Should -Be 'Restore all defaults'
     }
     It 'has a "Clean up now" button at the end of the Cleanup tab' {
@@ -198,7 +228,8 @@ Describe 'Settings window' {
     }
     It 'gets the steps from the steps folder, in the order they run' {
         $names = Get-StepNames $RepoRoot
-        $names[0] | Should -Be 'Restore point'
+        $names[0] | Should -Be 'Self-update'
+        $names[1] | Should -Be 'Restore point'
         $names | Should -Contain 'winget apps'
     }
     It 'labels <Name> as "<Label>"' -ForEach @(
@@ -327,6 +358,26 @@ Describe 'Menu' {
             Mock Test-RunInProgress { $false }
             Invoke-MenuItem (Get-TestMenuItem 'clear') $RepoRoot @() { $true } | Should -Be 'There are no runs to clear.'
         }
+        It '"Update all but the ticked steps" needs a ticked step, and leaves those out' {
+            Invoke-MenuItem (Get-TestMenuItem 'skip') $RepoRoot @() | Should -BeLike 'Tick the steps to leave out*'
+            [void](Invoke-MenuItem (Get-TestMenuItem 'skip') $RepoRoot @('Docker cleanup', 'WSL'))
+            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ' ') -like "*update.ps1' -Skip 'Docker cleanup,WSL'" }
+        }
+        It '"Stop the run" asks first, then asks the run to stop' {
+            $Run = @{ LogRoot = Join-Path $TestTemp 'stop-logs'; Started = Get-Date }
+            Mock Test-RunInProgress { $false }
+            Invoke-MenuItem (Get-TestMenuItem 'stop') $RepoRoot @() { $true } | Should -Be 'No run is going on.'
+            Mock Test-RunInProgress { $true }
+            Set-RunProgress 'winget apps' 2 9
+            $global:asked = $null
+            Invoke-MenuItem (Get-TestMenuItem 'stop') $RepoRoot @() { param($q) $global:asked = $q; $false } | Should -BeNullOrEmpty
+            $global:asked | Should -BeLike '*step 2 of 9, winget apps*'
+            Test-StopRequested | Should -BeFalse
+            Invoke-MenuItem (Get-TestMenuItem 'stop') $RepoRoot @() { $true } | Should -BeLike 'Stopping the run*'
+            Test-StopRequested | Should -BeTrue
+            Clear-RunProgress
+            Remove-Variable asked -Scope Global
+        }
         It '"Show the restore points" opens their window' {
             Mock Show-RestorePoints { }
             [void](Invoke-MenuItem (Get-TestMenuItem 'restore') $RepoRoot @())
@@ -389,7 +440,36 @@ Describe 'Menu' {
         $ui.Form.Dispose()
         $none = New-RestorePointsForm @() $null
         $none.Summary.Text | Should -BeLike 'No restore points*'
+        $none.CreateButton.Text | Should -Be 'Create one now'
+        Set-RestorePointsView $none $p $null
+        $none.List.Items.Count | Should -Be 2
+        $none.Summary.Text | Should -BeLike '2 restore point(s)*'
         $none.Form.Dispose()
+    }
+    It 'makes a restore point now, and says when Windows declines' {
+        Mock Enable-ComputerRestore { }
+        Mock Checkpoint-Computer { }
+        New-RestorePointNow | Should -Be 'Made a restore point.'
+        Mock Checkpoint-Computer { Write-Warning 'A new system restore point cannot be created because one has already been created within the past 1440 minutes.' }
+        New-RestorePointNow | Should -BeLike 'Windows makes at most one restore point a day*'
+        Mock Checkpoint-Computer { throw 'access denied' }
+        New-RestorePointNow | Should -BeLike "Couldn't make a restore point: access denied"
+    }
+    It 'shows what each step did last when you point at it' {
+        $rows = @(
+            [pscustomobject]@{ Run = '2026-12-01 03:00'; Step = 'winget apps'; Status = 'OK'; Minutes = '4'; Note = '3 updated' }
+            [pscustomobject]@{ Run = '2026-12-02 03:00'; Step = 'winget apps'; Status = 'FAILED (exit code 1)'; Minutes = '2'; Note = '' }
+            [pscustomobject]@{ Run = '2026-12-02 03:00'; Step = 'WSL'; Status = 'OK'; Minutes = '1'; Note = 'up to date' }
+        )
+        $tips = Get-StepTips $rows
+        $tips['winget apps'] | Should -Be "Last run 2026-12-02 03:00: FAILED (exit code 1)`n1 of 2 runs OK; usually 4 min."
+        $tips['WSL'] | Should -Be "Last run 2026-12-02 03:00: OK - up to date`n1 of 1 runs OK; usually 1 min."
+    }
+    It 'shows how much space the driver backups take' {
+        $logs = Join-Path $TestTemp 'driver-state'
+        Get-DriverBackupsText $logs | Should -BeNullOrEmpty
+        Save-DriverBackupsState $logs @([pscustomobject]@{ Name = '2026-12-02_030000'; Bytes = 3GB }, [pscustomobject]@{ Name = '2026-11-01_030000'; Bytes = 2GB })
+        Get-DriverBackupsText $logs | Should -Be 'Driver backups: 2, 5.0 GB (the newest from 2026-12-02).'
     }
     It 'reads the space restore points use from vssadmin' {
         $out = @('Shadow Copy Storage association', '   Used Shadow Copy Storage space: 1.23 GB (0%)',

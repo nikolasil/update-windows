@@ -47,7 +47,7 @@ Describe 'Run history and reports' {
     }
     It 'the report shows what changed and suggestions, escaped' {
         $html | Should -Match 'What changed \(1\)'
-        $html | Should -Match 'Firefox &lt;x&gt;</td><td>133\.0</td><td>134\.0'
+        $html | Should -Match 'Firefox &lt;x&gt;</td><td>133\.0</td><td>134\.0</td><td></td>'
         $html | Should -Match 'Fake &lt;tool&gt;'
     }
     It 'the report has a bar of links to its sections' {
@@ -116,7 +116,13 @@ Describe 'Run history and reports' {
         $page | Should -Match '(?s)id="last">Last run: .*<span class="fail">1 failed</span>.*<span class="fail">Exit</span>: FAILED \(exit code 3\)'
         $page | Should -Match '(?s)id="space">.*id="runs">.*id="every">'
         $page | Should -Match 'id="m-2026-01"><th colspan="5">January 2026</th>'
-        $page | Should -Match '(?s)id="steps">Steps</h2>.*<td>Exit</td><td class="num">4</td><td class="num">3</td><td class="num">0</td><td class="num fail">1</td>'
+        $page | Should -Match '(?s)id="steps">Steps</h2>.*<td><a href="#step-\d+">Exit</a></td><td class="num">4</td><td class="num">3</td><td class="num">0</td><td class="num fail">1</td>'
+    }
+    It "History.html has a chart of each step's minutes, its dots coloured by result" {
+        $page = Get-Content -LiteralPath (Write-HistoryPage) -Raw
+        $id = [regex]::Match($page, '<td><a href="#(step-\d+)">Exit</a>').Groups[1].Value
+        $page | Should -Match "(?s)<details id=`"$id`"><summary>Exit <span class=`"sub`">4 runs</span></summary><svg .*class=`"dot c0 fail`"><title>[^<]*FAILED \(exit code 3\)"
+        $page | Should -Match "location\.hash"
     }
     It 'History.html links each run to its report' {
         $dir = Join-Path (Join-Path $Run.LogRoot 'Report') '2026-01'
@@ -159,6 +165,7 @@ Describe 'What changed (app lists)' {
         Set-Both 'store-apps.txt' 'Microsoft.WindowsCalculator 11.2401.0.0' 'Microsoft.WindowsCalculator 11.2401.0.0'
         Set-Both 'npm-global.json' '{"dependencies":{"typescript":{"version":"5.3.0"}}}' '{"dependencies":{"typescript":{"version":"5.4.0"}}}'
         Set-Both 'chocolatey.config' '<packages><package id="git" version="2.43.0" /></packages>' '<packages><package id="git" version="2.44.0" /></packages>'
+        Set-Both 'winget.json' '{"Sources":[{"Packages":[{"PackageIdentifier":"Mozilla.Firefox","Version":"133.0"}]}]}' '{"Sources":[{"Packages":[{"PackageIdentifier":"Mozilla.Firefox","Version":"134.0"}]}]}'
         Set-Content -LiteralPath (Join-Path $after 'only-after.txt') -Value 'x'
         $changes = @(Compare-AppLists $before $after)
         $byName = @{}; foreach ($c in $changes) { $byName[$c.Name] = $c }
@@ -179,7 +186,25 @@ Describe 'What changed (app lists)' {
     It 'leaves out what did not change and files it does not know' {
         $byName.Keys | Should -Not -Contain 'pip'
         $byName.Keys | Should -Not -Contain 'Microsoft.WindowsCalculator'
-        $changes | Should -HaveCount 8
+        $changes | Should -HaveCount 9
+    }
+    It 'reads the winget list' {
+        $byName['Mozilla.Firefox'].List | Should -Be 'winget'
+        $byName['Mozilla.Firefox'].Before | Should -Be '133.0'
+    }
+    It 'gives the command that goes back to the old version: <List>' -ForEach @(
+        @{ Name = 'Mozilla.Firefox'; List = 'winget'; Command = 'winget install --id Mozilla.Firefox --version 133.0 --exact --force' }
+        @{ Name = 'requests'; List = 'pip'; Command = 'py -3.12 -m pip install "requests==2.31.0"' }
+        @{ Name = 'ms-python.python'; List = 'VS Code'; Command = 'code --install-extension ms-python.python@2024.1.0 --force' }
+        @{ Name = 'PSWindowsUpdate'; List = 'PowerShell'; Command = 'Install-Module PSWindowsUpdate -RequiredVersion 2.2.1.4 -Force' }
+        @{ Name = 'typescript'; List = 'npm'; Command = 'npm install -g typescript@5.3.0' }
+        @{ Name = 'git'; List = 'Chocolatey'; Command = 'choco install git --version 2.43.0 --allow-downgrade -y' }
+    ) {
+        Get-UndoCommand $byName[$Name] | Should -Be $Command
+    }
+    It 'has no command to go back for programs, or for new ones' {
+        Get-UndoCommand $byName['Firefox'] | Should -BeNullOrEmpty
+        Get-UndoCommand $byName['New App'] | Should -BeNullOrEmpty
     }
     It 'saves real app lists from this PC' {
         $dir = Join-Path $TestTemp 'apps\real'

@@ -4,12 +4,16 @@ Keeps this PC up to date: Windows Update, Defender, winget, the Microsoft Store,
 Node.js/npm, VS Code extensions, pip (every Python), PowerShell modules, .NET tools, GitHub CLI
 extensions, Flutter, Docker cleanup and disk cleanup.
 
-Before changing anything it makes a restore point, saves lists of what is installed, and backs up
-the drivers. Afterwards it shows what changed, checks security settings (new administrators,
-unsigned drivers, tamper protection, the Guest account, SMBv1), what starts with Windows, drive
-and battery health, crashes, startup time, activation, Windows' support end date and whether
-Chrome, Edge and Firefox are current, which folders grew, and (monthly) repairs Windows' own
-system files.
+First it checks GitHub for a newer version of itself and pulls it (`SelfUpdate`: `'pull'`,
+`'tell'` or `'never'`; it only pulls when no files here were changed, and the new version is used
+from the next run). Before changing anything it makes a restore point, saves lists of what is
+installed, and backs up the drivers. Afterwards it shows what changed, checks security settings
+(new administrators, unsigned drivers, tamper protection, the Guest account, SMBv1), what starts
+with Windows, drive and battery health, whether the graphics driver or the BIOS is old (with where
+to get a newer one), crashes, startup time, activation, Windows' support end date and whether
+Chrome, Edge and Firefox are current, which folders grew, which apps you haven't opened in
+`UnusedAppDays` (90) days and how much space they take, and (monthly) repairs Windows' own system
+files.
 
 ## Running it
 
@@ -18,13 +22,17 @@ shows a summary and a Windows notification (click it to open the run's report), 
 `update-logs\`.
 
 Or double-click **`menu.cmd`** for a window with everything, on three tabs like the settings
-window: **Update** (everything, check what would update, clean up now with the space the cleanup
-items take up, only the steps you tick), **Reports** (the last report, the history, the restore
-points with the space they use, clearing all runs and the history, the steps) and **Setup**
-(settings, the scheduled runs, the desktop shortcut, the tray icon). Clearing asks first and moves
-everything to the Recycle Bin, except the driver backups and the `state` folder the checks compare
-with. Its top line says how the last run went (green, yellow or red) and whether runs
-are scheduled, and stays current. Runs open in a window of their own; the menu stays open. In the
+window: **Update** (everything, check what would update, stop the run going on, clean up now with
+the space the cleanup items take up, only the steps you tick, or all but those), **Reports** (the
+last report, the history, the restore points with the space they use and a button to make one
+now, clearing all runs and the history, the steps) and **Setup** (settings, the scheduled runs,
+the desktop shortcut, the tray icon). Clearing asks first and moves everything to the Recycle Bin,
+except the driver backups and the `state` folder the checks compare with. Its top line says how
+the last run went (green, yellow or red), or while a run is going on which step it's on and for
+how long; below it, whether runs are scheduled and how much space the driver backups take. It
+stays current. Point at a step in the list for when it last ran, how it went and how long it
+usually takes. **Stop the run** stops the step running now (as if it timed out) and skips the
+rest; the report says what was done. Runs open in a window of their own; the menu stays open. In the
 settings window too, steps are picked from a list: tick the ones to never run (Disabled steps), and
 choose a step from a drop-down to give it its own time limit (Step timeouts).
 
@@ -37,7 +45,8 @@ choose a step from a drop-down to give it its own time limit (Step timeouts).
 | `tray.cmd` | A dot by the clock: green, yellow or red for the last run, blue while one runs. |
 
 The tray icon's right-click menu opens the last report (or double-click it), the history, starts
-a run or a check, and opens the menu or the settings. In the menu's Setup tab, "Add a desktop
+a run or a check, stops the run going on, and opens the menu or the settings. While a run is going
+on, its tooltip says which step it's on. In the menu's Setup tab, "Add a desktop
 shortcut" puts **Update Windows** on the desktop (it opens the menu), and "Show the tray icon"
 starts the tray icon now and whenever you sign in. Each button says "Remove" or "Stop" once it's
 on, to undo it.
@@ -61,7 +70,9 @@ Double-click `settings.cmd`: a window with every setting on tabs (Schedule, Rest
 before the run, ...), each with its explanation. **Save** writes the settings you changed to
 `settings.local.psd1` (this PC only, not committed); `settings.psd1` keeps the defaults, and
 "default" next to a setting goes back to its value there; **Restore all defaults** does that for
-every setting (Save keeps it, Cancel doesn't). When the schedule changed, it offers to
+every setting (Save keeps it, Cancel doesn't). **Export...** saves the settings that differ from
+the defaults to a file, and **Import...** loads such a file (from this or another PC) into the
+window, for Save to keep. When the schedule changed, it offers to
 apply it (Windows asks for admin rights). On the Cleanup tab, **Clean up now** runs the Disk
 cleanup step right away with those settings, in a window of its own (it offers to save your
 changes first).
@@ -122,7 +133,8 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
   - warnings, and which steps got worse or better **since the last run**;
   - each step's result, how long it took against how long it usually takes, its note and its log;
   - **what changed**: every app and package that was updated, added or removed, with old and new
-    versions;
+    versions, and for winget, npm, pip, VS Code, Chocolatey and PowerShell modules the command that
+    puts the old version back;
   - **each step's output**: its last lines, with the warnings and errors picked out; steps that
     warned or failed are open (click a step's name to jump there);
   - this run's **measurements** (drive wear and temperature, battery, startup time, crashes) against
@@ -137,7 +149,8 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
   failed in 3 of their last 5 runs); then charts of the free space on each drive, how long runs
   take, apps updated and crashes per week, startup time, and each drive's wear and temperature;
   then **each step's record** (how often it worked, its last 10 results as coloured squares, its
-  usual minutes and its last problem); then every run in one table, by month, with how many apps it
+  usual minutes and its last problem; click a step for a chart of its minutes over time, its dots
+  coloured by result); then every run in one table, by month, with how many apps it
   updated, to spot steps that are getting slower. Click a run to open its report; hover a dot or
   square for its value.
 - `update-logs\disk-space.csv`: the free space on each local fixed drive at each run. The run
@@ -158,8 +171,9 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 - `update-logs\App lists\<month>\<date>_<time>\before|after\`: winget, Chocolatey, npm, pip, VS
   Code, PowerShell module, Store app and installed-program lists. `winget import -i winget.json`
   reinstalls the apps.
-- `update-logs\Driver backups\<date>\`: the drivers from before Windows Update. To put them back:
-  `pnputil /add-driver "update-logs\Driver backups\<date>\*.inf" /subdirs /install`.
+- `update-logs\Driver backups\<date>\`: the drivers from before Windows Update, at most
+  `DriverBackupsToKeep` (2) of them and `DriverBackupsMaxGB` (10) in all, the oldest going first. To
+  put them back: `pnputil /add-driver "update-logs\Driver backups\<date>\*.inf" /subdirs /install`.
 - Windows Event Log: Application log, source `UpdateWindows` (1000 OK, 1001 warnings, 1002 a step
   failed, 1003 cancelled), for Event Viewer or any monitoring tool.
 - Push notifications (`PushNotifyUrl`): ntfy, Discord, Slack or Telegram; by default only when a

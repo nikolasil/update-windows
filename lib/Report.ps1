@@ -30,6 +30,11 @@ function Read-AppList([string]$Path) {
         '^chocolatey\.config$' {
             ([xml](Get-Content -LiteralPath $Path -Raw)).packages.package | Where-Object { $_ } | ForEach-Object { $list[$_.id] = $_.version }
         }
+        '^winget\.json$' {
+            foreach ($src in @((Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json).Sources)) {
+                foreach ($pkg in @($src.Packages)) { if ($pkg.PackageIdentifier) { $list[$pkg.PackageIdentifier] = $pkg.Version } }
+            }
+        }
         default { return $null }
     }
     $list
@@ -45,7 +50,24 @@ function Get-AppListLabel([string]$FileName) {
         '^pip-(.+)\.txt$'     { "pip (Python $($Matches[1]))" }
         '^npm-global'         { 'npm' }
         '^chocolatey'         { 'Chocolatey' }
+        '^winget'             { 'winget' }
         default               { $FileName }
+    }
+}
+
+# The command that puts back the version an app had before the run (a row of Compare-AppLists),
+# or $null when there was none before or the list can't be installed at a version.
+function Get-UndoCommand($Change) {
+    $n = "$($Change.Name)"; $v = "$($Change.Before)"
+    if (-not $v -or $v -eq 'Unknown') { return $null }
+    switch -Regex ("$($Change.List)") {
+        '^winget$'                { "winget install --id $n --version $v --exact --force" }
+        '^npm$'                   { "npm install -g $n@$v" }
+        '^pip \(Python (.+)\)$'   { "py -$($Matches[1]) -m pip install `"$n==$v`"" }
+        '^VS Code extensions$'    { "code --install-extension $n@$v --force" }
+        '^Chocolatey$'            { "choco install $n --version $v --allow-downgrade -y" }
+        '^PowerShell modules$'    { "Install-Module $n -RequiredVersion $v -Force" }
+        default                   { $null }
     }
 }
 
@@ -151,6 +173,7 @@ $ReportStyle = @'
   svg .c1.series { stroke: #bc4c00; } svg .c1.dot { fill: #bc4c00; } svg .c2.series { stroke: #1a7f37; } svg .c2.dot { fill: #1a7f37; }
   svg .c3.series { stroke: #8250df; } svg .c3.dot { fill: #8250df; } svg .c4.series { stroke: #bf3989; } svg .c4.dot { fill: #bf3989; }
   svg .c5.series { stroke: #59636e; } svg .c5.dot { fill: #59636e; }
+  svg .dot.ok { fill: #1a7f37; } svg .dot.warn { fill: #d4a017; } svg .dot.fail { fill: #d1242f; }
   @media (prefers-color-scheme: dark) {
     svg .grid { stroke: #30363d; } svg .axis { fill: #9198a1; } svg .series { stroke: #4493f8; } svg .dot { fill: #4493f8; }
     svg .limit { stroke: #f85149; }
@@ -166,6 +189,14 @@ $ReportStyle = @'
     table.facts th { background: none; }
   }
 </style>
+'@
+
+# Opens a closed <details> section when a link jumps to it.
+$OpenDetailsScript = @'
+<script>
+function openTarget() { var e = document.getElementById(location.hash.slice(1)); if (e && e.tagName === 'DETAILS') { e.open = true; e.scrollIntoView(); } }
+window.addEventListener('hashchange', openTarget); openTarget();
+</script>
 '@
 
 # Facts about this PC for the report: the Windows version and when the PC last started.
@@ -304,11 +335,14 @@ function Write-RunReport([hashtable]$Info) {
         $b += "<h2 id=`"changes`">What changed ($($changes.Count))</h2>"
         if (-not $changes.Count) { $b += '<p>No installed app or package changed version.</p>' }
         else {
-            $b += '<table><thead><tr><th>Where</th><th>Name</th><th>Before</th><th>After</th></tr></thead><tbody>'
+            $b += '<p class="sub">If an update broke something, the last column puts back the version from before (run it in a terminal; for winget, npm, pip and the rest).</p>'
+            $b += '<table><thead><tr><th>Where</th><th>Name</th><th>Before</th><th>After</th><th>To go back</th></tr></thead><tbody>'
             foreach ($c in $changes) {
+                $undo = Get-UndoCommand $c
                 $b += "<tr><td>$(ConvertTo-HtmlText $c.List)</td><td>$(ConvertTo-HtmlText $c.Name)</td>" +
                       "<td>$(if ($c.Before) { ConvertTo-HtmlText $c.Before } else { '<em>new</em>' })</td>" +
-                      "<td>$(if ($c.After) { ConvertTo-HtmlText $c.After } else { '<em>removed</em>' })</td></tr>"
+                      "<td>$(if ($c.After) { ConvertTo-HtmlText $c.After } else { '<em>removed</em>' })</td>" +
+                      "<td>$(if ($undo) { "<code>$(ConvertTo-HtmlText $undo)</code>" })</td></tr>"
             }
             $b += '</tbody></table>'
         }
@@ -426,7 +460,7 @@ function Write-RunReport([hashtable]$Info) {
     $h += "<p class=`"sub`">$($Run.Results.Count) steps, $total min on $(ConvertTo-HtmlText $env:COMPUTERNAME). " +
           $(if ($failed.Count) { "<span class=`"fail`">$($failed.Count) failed.</span>" } else { '<span class="ok">Nothing failed.</span>' }) + '</p>'
     $h += $b
-    $h += "<p class=`"sub`">$($links -join ' &middot; ')</p></body></html>"
+    $h += "<p class=`"sub`">$($links -join ' &middot; ')</p>$OpenDetailsScript</body></html>"
     Set-Content -LiteralPath $path -Value $h -Encoding UTF8
     $path
 }
@@ -587,9 +621,11 @@ function Write-HistoryPage {
     if ($stats.Count) {
         $nav['steps'] = 'Steps'
         $b += '<h2 id="steps">Steps</h2>'
-        $b += '<p class="sub">How often each step worked, its last 10 results (newest on the right; hover for each), and its last problem.</p>'
+        $b += '<p class="sub">How often each step worked, its last 10 results (newest on the right; hover for each), and its last problem. Click a step for a chart of its minutes over time.</p>'
         $b += '<div style="overflow-x:auto"><table><thead><tr><th>Step</th><th>Runs</th><th>OK</th><th>Warnings</th><th>Failed</th>' +
               '<th>Last 10</th><th>Usually min</th><th>Last min</th><th>Last problem</th></tr></thead><tbody>'
+        $stepIds = @{}; $i = 0
+        foreach ($st in $stats) { $stepIds[$st.Step] = "step-$((++$i))" }
         foreach ($st in $stats) {
             $dots = ($st.Recent | ForEach-Object { "<span class=`"dot $(Get-StatusClass $_.Status)`" title=`"$(ConvertTo-HtmlText "$($_.Run): $($_.Status)")`"></span>" }) -join ''
             $problem = ''
@@ -598,12 +634,22 @@ function Write-HistoryPage {
                 if ($reports[$st.LastProblem.Run]) { $when = "<a href=`"$($reports[$st.LastProblem.Run])`">$when</a>" }
                 $problem = "$when <span class=`"$(Get-StatusClass $st.LastProblem.Status)`" title=`"$(ConvertTo-HtmlText $st.LastProblem.Note)`">$(ConvertTo-HtmlText $st.LastProblem.Status)</span>"
             }
-            $b += "<tr><td>$(ConvertTo-HtmlText $st.Step)</td><td class=`"num`">$($st.Runs)</td><td class=`"num`">$($st.OK)</td>" +
+            $b += "<tr><td><a href=`"#$($stepIds[$st.Step])`">$(ConvertTo-HtmlText $st.Step)</a></td><td class=`"num`">$($st.Runs)</td><td class=`"num`">$($st.OK)</td>" +
                   "<td class=`"num$(if ($st.Warnings) { ' warn' })`">$($st.Warnings)</td><td class=`"num$(if ($st.Failed) { ' fail' })`">$($st.Failed)</td>" +
                   "<td style=`"white-space:nowrap`">$dots</td><td class=`"num`">$(if ($null -ne $usual[$st.Step]) { [math]::Round($usual[$st.Step], 1) })</td>" +
                   "<td class=`"num`">$($st.Last.Minutes)</td><td>$problem</td></tr>"
         }
         $b += '</tbody></table></div>'
+        # Each step's minutes over its runs, the dots coloured by how it went; hover a dot for its result.
+        $b += '<h3>Each step over time</h3>'
+        foreach ($st in $stats) {
+            $mine = @($rows | Where-Object { $_.Step -eq $st.Step } | Sort-Object Run)
+            $pts = @($mine | ForEach-Object {
+                [pscustomobject]@{ Date = [datetime]$_.Run; Value = [double]$_.Minutes; Class = Get-StatusClass $_.Status
+                                   Label = "$($_.Run), $($_.Status)$(if ($_.Note) { " - $($_.Note)" })" } })
+            $b += "<details id=`"$($stepIds[$st.Step])`"><summary>$(ConvertTo-HtmlText $st.Step) <span class=`"sub`">$($mine.Count) runs</span></summary>" +
+                  "$(ConvertTo-SvgChart $pts 'min')</details>"
+        }
     }
 
     # Every run, newest first, in months; the month links jump to each. Apps: how many apps and
@@ -653,7 +699,7 @@ function Write-HistoryPage {
     $h += '<h1>Update history</h1>'
     $h += "<p class=`"sub`">$($runs.Count) runs.</p>"
     $h += $b
-    $h += '</body></html>'
+    $h += "$OpenDetailsScript</body></html>"
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
     Set-Content -LiteralPath $path -Value $h -Encoding UTF8
     $path

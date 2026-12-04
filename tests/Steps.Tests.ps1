@@ -447,11 +447,112 @@ Describe 'Driver backup' {
         New-Item -ItemType Directory -Force (Join-Path $dir '2020-03-01_000000') | Out-Null   # interrupted: no drivers.txt
         Start-Sleep -Milliseconds 1100   # backup folder names go down to the second
         $global:driverVersion = '2.0'
-        (Invoke-StepBody $step $vars).Note | Should -BeLike '2 drivers backed up*2 old backup(s) removed'
+        (Invoke-StepBody $step $vars).Note | Should -BeLike '2 drivers backed up; 2 backup(s), *, 2 old one(s) removed'
         $left = @(Get-ChildItem $dir -Directory | ForEach-Object Name)
         $left | Should -HaveCount 2
         $left | Should -Not -Contain '2020-01-01_000000'
         $left | Should -Not -Contain '2020-03-01_000000'
+        (Get-DriverBackupsText $backupRoot) | Should -BeLike 'Driver backups: 2, *'
+    }
+    It 'keeps the backups within DriverBackupsMaxGB, always keeping the newest' {
+        $b = @(4, 3, 2, 1) | ForEach-Object { [pscustomobject]@{ Name = "b$_"; Bytes = 1GB } }
+        @(Select-OldDriverBackups $b 10 2.5 | ForEach-Object Name) | Should -Be @('b2', 'b1')
+        @(Select-OldDriverBackups $b 3 0 | ForEach-Object Name) | Should -Be @('b1')
+        @(Select-OldDriverBackups $b[0] 1 0.1 | ForEach-Object Name) | Should -BeNullOrEmpty
+        @(Select-OldDriverBackups $b 10 0) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Self-update' {
+    It '<Case>: <Action>' -ForEach @(
+        @{ Case = 'nothing new'; Behind = 0; Ahead = 0; Changed = $false; Setting = 'pull'; Action = 'none' }
+        @{ Case = 'newer on GitHub'; Behind = 2; Ahead = 0; Changed = $false; Setting = 'pull'; Action = 'pull' }
+        @{ Case = 'newer, files changed here'; Behind = 2; Ahead = 0; Changed = $true; Setting = 'pull'; Action = 'tell' }
+        @{ Case = 'newer, commits here'; Behind = 2; Ahead = 1; Changed = $false; Setting = 'pull'; Action = 'tell' }
+        @{ Case = 'newer, only tell'; Behind = 1; Ahead = 0; Changed = $false; Setting = 'tell'; Action = 'tell' }
+    ) {
+        (Get-SelfUpdatePlan $Behind $Ahead $Changed $Setting).Action | Should -Be $Action
+    }
+    It 'says when the folder is not a git copy' {
+        $vars = @{ Settings = (New-TestSettings @{ SelfUpdate = 'pull' }); Root = (Join-Path $TestTemp 'not-git') }
+        (Invoke-StepBody (Get-TestStep 'Self-update') $vars).Note | Should -BeLike 'not a git copy*'
+    }
+    It 'is left out with SelfUpdate = never' {
+        $Run.Settings.SelfUpdate = 'never'
+        try { Get-StepSkipReason (Get-TestStep 'Self-update') | Should -Not -BeNullOrEmpty } finally { $Run.Settings.SelfUpdate = 'pull' }
+    }
+}
+
+Describe 'Unused apps' {
+    It 'reads when programs last ran from Prefetch' {
+        $dir = Join-Path $TestTemp 'prefetch'
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        foreach ($f in @(@('APP.EXE-0A1B2C3D.pf', '2026-10-01'), @('APP.EXE-11112222.pf', '2026-11-01'), @('OLD.EXE-AAAABBBB.pf', '2026-01-01'), @('Layout.ini', '2026-12-01'))) {
+            $p = Join-Path $dir $f[0]; Set-Content $p 'x'; (Get-Item $p).LastWriteTime = [datetime]$f[1]
+        }
+        $r = Get-ProgramLastRunTimes $dir
+        $r.Times['APP.EXE'] | Should -Be ([datetime]'2026-11-01')
+        $r.Times['OLD.EXE'] | Should -Be ([datetime]'2026-01-01')
+        $r.Since | Should -Be ([datetime]'2026-01-01')
+    }
+    It 'lists the apps not used in a while, biggest first' {
+        $now = [datetime]'2026-12-03'
+        $times = @{ 'USED.EXE' = [datetime]'2026-11-30'; 'OLD.EXE' = [datetime]'2026-05-01'; 'BIG.EXE' = [datetime]'2026-04-01' }
+        $apps = @(
+            [pscustomobject]@{ Name = 'Used'; Exes = @('used.exe', 'old.exe'); Bytes = 1MB; Installed = $null }
+            [pscustomobject]@{ Name = 'Old'; Exes = @('old.exe'); Bytes = 1MB; Installed = $null }
+            [pscustomobject]@{ Name = 'Big'; Exes = @('big.exe'); Bytes = 9MB; Installed = $null }
+            [pscustomobject]@{ Name = 'Never'; Exes = @('never.exe'); Bytes = 2MB; Installed = $null }
+            [pscustomobject]@{ Name = 'New'; Exes = @('new.exe'); Bytes = 5MB; Installed = [datetime]'2026-11-20' }
+            [pscustomobject]@{ Name = 'No programs'; Exes = @(); Bytes = 5MB; Installed = $null }
+        )
+        $r = @(Select-UnusedApps $apps $times ([datetime]'2026-01-01') 90 $now)
+        @($r | ForEach-Object Name) | Should -Be @('Big', 'Never', 'Old')
+        $r[1].LastUsed | Should -BeNullOrEmpty
+        # Prefetch records that only go back a month can't tell "never used" apart from "not seen yet".
+        @(Select-UnusedApps $apps $times ([datetime]'2026-11-01') 90 $now | ForEach-Object Name) | Should -Be @('Big', 'Old')
+    }
+}
+
+Describe 'Graphics driver and BIOS' {
+    BeforeAll { $step = Get-TestStep 'Graphics driver and BIOS' }
+    It 'warns when they are old, with where to get newer ones' {
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_VideoController' } {
+            [pscustomobject]@{ Name = 'NVIDIA GeForce RTX 3070'; DriverVersion = '31.0.15.1'; DriverDate = (Get-Date).AddDays(-500) }
+            [pscustomobject]@{ Name = 'Microsoft Basic Display Adapter'; DriverVersion = '10.0'; DriverDate = (Get-Date).AddDays(-3000) }
+        }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_BIOS' } { [pscustomobject]@{ SMBIOSBIOSVersion = 'F5'; Manufacturer = 'AMI'; ReleaseDate = (Get-Date).AddDays(-1000) } }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_ComputerSystem' } { [pscustomobject]@{ Manufacturer = 'To Be Filled By O.E.M.'; Model = 'To Be Filled By O.E.M.' } }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_BaseBoard' } { [pscustomobject]@{ Manufacturer = 'ASRock' } }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ GraphicsDriverMaxAgeDays = 365; BiosMaxAgeDays = 730 }) }
+        @($r.Output -like 'WARNING: The NVIDIA GeForce RTX 3070 driver is 1 year 4 months old.*nvidia.com*') | Should -HaveCount 1
+        @($r.Output -like 'WARNING: The BIOS is 2 years 9 months old.*asrock.com*') | Should -HaveCount 1
+        @($r.Output -like '*Basic Display*') | Should -BeNullOrEmpty
+        $r.Note | Should -Be 'NVIDIA GeForce RTX 3070 driver 1 year 4 months old, BIOS 2 years 9 months old'
+    }
+    It 'says nothing when they are recent' {
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_VideoController' } { [pscustomobject]@{ Name = 'AMD Radeon RX 6600'; DriverVersion = '32.0'; DriverDate = [datetime]'2026-11-16' } }
+        Mock Get-CimInstance -ParameterFilter { $ClassName -eq 'Win32_BIOS' } { [pscustomobject]@{ SMBIOSBIOSVersion = 'F5'; Manufacturer = 'AMI'; ReleaseDate = (Get-Date).AddDays(-10) } }
+        Mock Get-CimInstance { [pscustomobject]@{ Manufacturer = 'Dell Inc.'; Model = 'XPS' } }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ GraphicsDriverMaxAgeDays = 365; BiosMaxAgeDays = 730 }) }
+        @($r.Output -like 'WARNING:*') | Should -BeNullOrEmpty
+        $r.Note | Should -BeLike 'graphics driver from 2026-11-16, BIOS from *'
+    }
+    It 'knows where makers put their downloads' {
+        Get-GraphicsDriverPage 'AMD Radeon RX 6600' | Should -BeLike '*amd.com*'
+        Get-GraphicsDriverPage 'Intel(R) UHD Graphics 620' | Should -BeLike '*intel.com*'
+        Get-GraphicsDriverPage 'Some Card' | Should -BeNullOrEmpty
+        Get-BiosSupportPage 'Gigabyte Technology Co., Ltd.' '' | Should -BeLike '*gigabyte.com*'
+        Get-BiosSupportPage 'System manufacturer' 'ASUSTeK COMPUTER INC.' | Should -BeLike '*asus.com*'
+        Get-BiosSupportPage 'HP' '' | Should -BeLike '*hp.com*'
+        Get-BiosSupportPage 'Nobody' 'Nobody' | Should -BeNullOrEmpty
+    }
+    It 'says ages in years, months or days' {
+        Format-Age 1 | Should -Be '1 day'
+        Format-Age 20 | Should -Be '20 days'
+        Format-Age 65 | Should -Be '2 months'
+        Format-Age 365 | Should -Be '1 year'
+        Format-Age 1000 | Should -Be '2 years 9 months'
     }
 }
 

@@ -52,6 +52,8 @@
     # Back up the installed drivers before Windows Update (only when they changed since the last
     # backup), keeping this many backups in update-logs\Driver backups\. 0 = no backups.
     DriverBackupsToKeep      = 2
+    # And at most this many GB of them: the oldest go first, the newest is always kept. 0 = no limit.
+    DriverBackupsMaxGB       = 10
 
     # winget package IDs to leave on their current version, e.g. @('Microsoft.VisualStudio.2022.Community').
     # They are pinned only while the run upgrades; any pins of your own are left as they are.
@@ -62,6 +64,11 @@
 
     # Move Node.js to the newest LTS major version when it is on an older one.
     UpgradeNodeToLts         = $true
+
+    # This script itself, when it's a git clone: 'pull' gets a newer version from GitHub at each run
+    # (only when you changed none of its files; the new version is used from the next run), 'tell'
+    # only says there is one, 'never' doesn't check.
+    SelfUpdate               = 'pull'
 
     # ----- Cleanup -----
 
@@ -94,6 +101,15 @@
     # Warn when, at the rate of the last 30 days, a drive will be below MinFreeSpaceGB within this
     # many days. 0 = don't check. History.html charts each drive's free space over time.
     DiskForecastDays         = 30
+    # List the apps not used in this many days, biggest first (from the times Windows last started
+    # their programs). 0 = don't check.
+    UnusedAppDays            = 90
+    # Warn when the graphics driver is older than this many days, with where to get a new one.
+    # 0 = don't check.
+    GraphicsDriverMaxAgeDays = 365
+    # Warn when the BIOS is older than this many days, with where to look for a newer one.
+    # 0 = don't check.
+    BiosMaxAgeDays           = 730
 
     # ----- Time limits -----
 

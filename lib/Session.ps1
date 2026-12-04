@@ -59,6 +59,11 @@ function Get-DefaultSettings {
         WindowsUpdateSkipDrivers = $false
         WindowsUpdateSkipKBs     = @()
         DriverBackupsToKeep      = 2
+        DriverBackupsMaxGB       = 10
+        SelfUpdate               = 'pull'
+        UnusedAppDays            = 90
+        GraphicsDriverMaxAgeDays = 365
+        BiosMaxAgeDays           = 730
         UpgradeAllPipPackages    = $true
         UpgradeNodeToLts         = $true
         SystemFileCheckEveryDays = 30

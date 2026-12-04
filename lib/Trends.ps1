@@ -190,7 +190,7 @@ function ConvertTo-SvgChart($Points, [string]$Unit, [double]$Line = -1, [string]
         }
         foreach ($p in $mine) {
             $when = if ($p.Label) { $p.Label } else { $p.Date.ToString('yyyy-MM-dd HH:mm') }
-            $s += "<circle cx=`"$((& $xOf $p.Date).ToString($inv))`" cy=`"$((& $yOf $p.Value).ToString($inv))`" r=`"3`" class=`"dot $c`"><title>$what${when}: $($p.Value) $Unit</title></circle>"
+            $s += "<circle cx=`"$((& $xOf $p.Date).ToString($inv))`" cy=`"$((& $yOf $p.Value).ToString($inv))`" r=`"3`" class=`"dot $c$(if ($p.Class) { " $($p.Class)" })`"><title>$what$(ConvertTo-HtmlText $when): $($p.Value) $Unit</title></circle>"
         }
         if ($legend) {
             $x = $left + 160 * $i

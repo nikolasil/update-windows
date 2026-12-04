@@ -556,3 +556,149 @@ function Get-LatestBrowserVersion([string]$Name, [string]$Installed) {
 function ConvertTo-Version([string]$Text) {
     if ($Text -match '^\d+(\.\d+){1,3}') { [version]$Matches[0] } elseif ($Text -match '^\d+$') { [version]"$Text.0" }
 }
+
+# ----- Self-update (steps\005-self-update.ps1) -----
+
+# What to do about newer versions of this script on GitHub: @{ Action = 'none', 'pull' or 'tell';
+# Note }. $Behind: commits on GitHub this copy doesn't have; $Ahead: the other way round; $Changed:
+# files here were edited; $Setting: SelfUpdate.
+function Get-SelfUpdatePlan([int]$Behind, [int]$Ahead, [bool]$Changed, [string]$Setting) {
+    if ($Behind -le 0) { return @{ Action = 'none'; Note = 'up to date' } }
+    $what = "$Behind newer commit(s) on GitHub"
+    if ($Setting -ne 'pull') { return @{ Action = 'tell'; Note = "$what - run 'git pull' in the script's folder to get them" } }
+    if ($Changed) { return @{ Action = 'tell'; Note = "$what, not pulled: files in the script's folder were changed" } }
+    if ($Ahead -gt 0) { return @{ Action = 'tell'; Note = "$what, not pulled: this copy has $Ahead commit(s) GitHub doesn't" } }
+    @{ Action = 'pull'; Note = "updated with $what; used from the next run" }
+}
+
+# ----- Driver backups (steps\025-driver-backup.ps1) -----
+
+# The backups in $Root, newest first: Name, Path, Bytes.
+function Get-DriverBackups([string]$Root) {
+    @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object {
+        $bytes = (Get-ChildItem -LiteralPath $_.FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+        [pscustomobject]@{ Name = $_.Name; Path = $_.FullName; Bytes = [double]$bytes }
+    })
+}
+
+# The backups to remove ($Backups newest first): beyond the newest $Keep, and once they add up to
+# more than $MaxGB (0 = no limit). The newest is always kept.
+function Select-OldDriverBackups($Backups, [int]$Keep, [double]$MaxGB) {
+    $sum = 0; $i = 0
+    foreach ($b in @($Backups)) {
+        $sum += $b.Bytes
+        if ($i -gt 0 -and ($i -ge $Keep -or ($MaxGB -gt 0 -and $sum -gt $MaxGB * 1GB))) { $b }
+        $i++
+    }
+}
+
+# Saves how many backups there are and their size to state\driver-backups.json, for the menu.
+function Save-DriverBackupsState([string]$LogRoot, $Backups) {
+    $b = @($Backups)
+    $dir = Join-Path $LogRoot 'state'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    [pscustomobject]@{ Count = $b.Count; Bytes = [double]($b | Measure-Object Bytes -Sum).Sum; Newest = $(if ($b.Count) { $b[0].Name }) } |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'driver-backups.json') -Encoding UTF8
+}
+
+# "Driver backups: 3, 9.3 GB (the newest from 2026-11-30)." from that file; $null when there are none.
+function Get-DriverBackupsText([string]$LogRoot) {
+    try { $s = Get-Content -LiteralPath (Join-Path $LogRoot 'state\driver-backups.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return $null }
+    if (-not $s.Count) { return $null }
+    "Driver backups: $($s.Count), $(Format-Size $s.Bytes) (the newest from $("$($s.Newest)".Substring(0, [math]::Min(10, "$($s.Newest)".Length))))."
+}
+
+# ----- Unused apps (steps\845-unused-apps.ps1) -----
+
+# When Windows last started each program, from its Prefetch files: @{ Times = exe name (upper case)
+# -> time; Since = the oldest file's time, as far back as it can tell }. Needs admin rights; empty
+# when Prefetch is off.
+function Get-ProgramLastRunTimes([string]$Folder = (Join-Path $env:SystemRoot 'Prefetch')) {
+    $times = @{}; $since = $null
+    foreach ($f in @(Get-ChildItem -LiteralPath $Folder -Filter '*.pf' -File -ErrorAction SilentlyContinue)) {
+        if ($f.Name -notmatch '^(.+\.EXE)-[0-9A-F]{8}\.pf$') { continue }
+        $exe = $Matches[1].ToUpperInvariant()
+        if (-not $times.ContainsKey($exe) -or $f.LastWriteTime -gt $times[$exe]) { $times[$exe] = $f.LastWriteTime }
+        if (-not $since -or $f.LastWriteTime -lt $since) { $since = $f.LastWriteTime }
+    }
+    @{ Times = $times; Since = $since }
+}
+
+# Installed programs with their folder: Name, Folder, Bytes (Windows' estimate; 0 if none), Installed
+# ([datetime] or $null).
+function Get-InstalledProgramFolders {
+    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    $skip = @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:SystemDrive + '\') | ForEach-Object { "$_".TrimEnd('\') }
+    Get-ItemProperty $keys -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -and -not $_.SystemComponent -and $_.InstallLocation } |
+        Sort-Object DisplayName -Unique | ForEach-Object {
+            $folder = "$($_.InstallLocation)".Trim('"', ' ').TrimEnd('\')
+            if ($folder -in $skip -or -not (Test-Path -LiteralPath $folder -PathType Container)) { return }
+            $installed = $null
+            if ("$($_.InstallDate)" -match '^(\d{4})(\d{2})(\d{2})$') { try { $installed = Get-Date -Year $Matches[1] -Month $Matches[2] -Day $Matches[3] } catch { } }
+            [pscustomobject]@{ Name = $_.DisplayName; Folder = $folder; Bytes = [double]$_.EstimatedSize * 1KB; Installed = $installed }
+        }
+}
+
+# The apps ($Apps: Name, Exes (file names), Bytes, Installed) none of whose programs ran in the last
+# $Days days, biggest first: Name, LastUsed ($null: not since $Since), Bytes. Apps installed within
+# $Days, with no programs, or that can't be told apart from "not seen yet" are left out.
+function Select-UnusedApps($Apps, [hashtable]$Times, $Since, [int]$Days, [datetime]$Now = (Get-Date)) {
+    $cutoff = $Now.AddDays(-$Days)
+    @(foreach ($a in @($Apps)) {
+        $exes = @($a.Exes)
+        if (-not $exes.Count) { continue }
+        if ($a.Installed -and $a.Installed -gt $cutoff) { continue }
+        $last = $exes | ForEach-Object { $Times["$_".ToUpperInvariant()] } | Where-Object { $_ } | Sort-Object | Select-Object -Last 1
+        if ($last -and $last -gt $cutoff) { continue }
+        if (-not $last -and (-not $Since -or $Since -gt $cutoff)) { continue }
+        [pscustomobject]@{ Name = $a.Name; LastUsed = $last; Bytes = [double]$a.Bytes }
+    }) | Sort-Object Bytes -Descending
+}
+
+# ----- Graphics driver and BIOS (steps\815-drivers-firmware.ps1) -----
+
+# Where to download a graphics driver, from the adapter's name; $null if the maker isn't known.
+function Get-GraphicsDriverPage([string]$Adapter) {
+    switch -Regex ($Adapter) {
+        'NVIDIA'          { 'https://www.nvidia.com/en-us/drivers/' }
+        'AMD|Radeon'      { 'https://www.amd.com/en/support/download/drivers.html' }
+        'Intel'           { 'https://www.intel.com/content/www/us/en/support/detect.html' }
+        'Qualcomm|Adreno' { 'https://www.qualcomm.com/support' }
+        default           { $null }
+    }
+}
+
+# Where to look for a newer BIOS: the PC maker's support page, or for a self-built PC the
+# motherboard maker's; $null if neither is known.
+function Get-BiosSupportPage([string]$Maker, [string]$BoardMaker) {
+    foreach ($m in @($Maker, $BoardMaker)) {
+        $page = switch -Regex ($m) {
+            'Dell'                 { 'https://www.dell.com/support/home' }
+            '^HP|Hewlett'          { 'https://support.hp.com/drivers' }
+            'Lenovo'               { 'https://pcsupport.lenovo.com' }
+            'ASUS'                 { 'https://www.asus.com/support/download-center/' }
+            'Acer'                 { 'https://www.acer.com/support' }
+            'Micro-Star|MSI'       { 'https://www.msi.com/support/download' }
+            'Microsoft'            { 'https://support.microsoft.com/surface/download-drivers-and-firmware-for-surface' }
+            'Gigabyte'             { 'https://www.gigabyte.com/Support' }
+            'ASRock'               { 'https://www.asrock.com/support/' }
+            'Samsung'              { 'https://www.samsung.com/support/' }
+            'Razer'                { 'https://mysupport.razer.com' }
+            'Framework'            { 'https://knowledgebase.frame.work' }
+            default                { $null }
+        }
+        if ($page) { return $page }
+    }
+    $null
+}
+
+# "1 year 3 months" / "8 months" / "20 days" for an age in days.
+function Format-Age([int]$Days) {
+    $years = [math]::Floor($Days / 365); $months = [math]::Floor(($Days % 365) / 30)
+    if ($years) { "$years year$(if ($years -gt 1) { 's' })$(if ($months) { " $months month$(if ($months -gt 1) { 's' })" })" }
+    elseif ($months) { "$months month$(if ($months -gt 1) { 's' })" }
+    else { "$Days day$(if ($Days -ne 1) { 's' })" }
+}

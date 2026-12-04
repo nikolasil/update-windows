@@ -51,8 +51,9 @@ Describe 'Step files' {
         $names = @($AllSteps | ForEach-Object Name)
         @($names | Select-Object -Unique).Count | Should -Be $names.Count
     }
-    It 'start with the restore point and end with disk cleanup' {
-        $AllSteps[0].Name | Should -Be 'Restore point'
+    It 'start with the self-update and the restore point, and end with disk cleanup' {
+        $AllSteps[0].Name | Should -Be 'Self-update'
+        $AllSteps[1].Name | Should -Be 'Restore point'
         $AllSteps[-1].Name | Should -Be 'Disk cleanup'
     }
     It 'back up drivers before Windows Update' {
@@ -125,6 +126,29 @@ Describe 'Running steps' {
     It 'how long each step took is recorded' { $Run.Minutes.Keys | Should -Contain 'Ok' }
     It 'step output is written to its log' { Get-Content (Get-LogFile 'Ok') | Should -Contain 'hello' }
     It 'step output is kept for the report' { $Run.Output['Ok'] | Should -Be @('hello') }
+}
+
+Describe 'Stopping a run' {
+    It 'a stop request stops the step running now' {
+        Request-RunStop $Run.LogRoot
+        try {
+            Test-StopRequested | Should -BeTrue
+            Invoke-Step @{ Name = 'Stopped'; Run = { ping -n 60 127.0.0.1 | Out-Null } } 6>&1 | Out-Null
+        } finally { Clear-RunProgress }
+        $Run.Results['Stopped'] | Should -Be 'FAILED (stopped by you)'
+        Get-Process ping -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Test-StopRequested | Should -BeFalse
+    }
+    It 'records which step is running, for the menu and the tray' {
+        Set-RunProgress 'winget apps' 5 26
+        $p = Get-RunProgress $Run.LogRoot
+        $p.Step | Should -Be 'winget apps'
+        $p.Number | Should -Be 5
+        Format-RunProgress $p | Should -Be 'step 5 of 26, winget apps (just started)'
+        Format-RunProgress $p ((Get-Date).AddMinutes(3)) | Should -BeLike 'step 5 of 26, winget apps (* min so far)'
+        Clear-RunProgress
+        Get-RunProgress $Run.LogRoot | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Retrying after a network error' {

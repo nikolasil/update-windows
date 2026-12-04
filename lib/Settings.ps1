@@ -7,6 +7,7 @@ $SettingChoices = @{
     PushNotifyWhen    = @('problems', 'always', 'never')
     MorningSummary    = @('changes', 'always', 'never')
     WeeklyDigest      = @('never', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+    SelfUpdate        = @('pull', 'tell', 'never')
 }
 
 # Settings with a narrower range than "0 or more".
@@ -133,14 +134,13 @@ function ConvertTo-SettingText($Value) {
 }
 
 # Writes settings.local.psd1 with the settings in $Values that differ from $Base (settings.psd1 and
-# the defaults); the rest keep following settings.psd1. Returns the names written.
-function Save-LocalSettings([string]$Path, [System.Collections.IDictionary]$Values, [hashtable]$Base) {
+# the defaults); the rest keep following settings.psd1. Returns the names written. $Comment: the
+# lines at the top (the settings window's Export writes its own).
+function Save-LocalSettings([string]$Path, [System.Collections.IDictionary]$Values, [hashtable]$Base,
+                            [string[]]$Comment = @('# Settings for this PC only: they override settings.psd1 and are not committed to git.',
+                                                   '# Written by the settings window (settings.cmd); editing it by hand works too.')) {
     $changed = @($Values.Keys | Where-Object { (ConvertTo-SettingText $Values[$_]) -ne (ConvertTo-SettingText $Base[$_]) })
-    $lines = @(
-        '# Settings for this PC only: they override settings.psd1 and are not committed to git.'
-        '# Written by the settings window (settings.cmd); editing it by hand works too.'
-        '@{'
-    )
+    $lines = @($Comment) + '@{'
     foreach ($k in $changed) { $lines += "    $k = $(ConvertTo-SettingText $Values[$k])" }
     $lines += '}'
     Set-Content -LiteralPath $Path -Value $lines -Encoding UTF8

@@ -182,22 +182,28 @@ function Invoke-Step([hashtable]$Step) {
             }
         }
 
-        $timedOut = $false
+        # Until the step ends, its time is up, or you ask to stop the run (the menu's or tray's "Stop the run").
+        $timedOut = $false; $stopped = $false; $checked = Get-Date
         while (-not $exec.Handle.IsCompleted) {
             . $drain
             if (((Get-Date) - $tryStart).TotalMinutes -ge $timeout) { $timedOut = $true; break }
+            if (((Get-Date) - $checked).TotalSeconds -ge 1) {
+                $checked = Get-Date
+                if (Test-StopRequested) { $stopped = $true; break }
+            }
             Start-Sleep -Milliseconds 200
         }
 
         $cleanUp = $true
-        if ($timedOut) {
-            Write-Host "Step took longer than $timeout min - stopping it." -ForegroundColor Red
+        if ($timedOut -or $stopped) {
+            if ($stopped) { Write-Host 'You asked to stop the run - stopping this step.' -ForegroundColor Yellow }
+            else { Write-Host "Step took longer than $timeout min - stopping it." -ForegroundColor Red }
             $stop = $exec.PowerShell.BeginStop($null, $null)
             Stop-ChildProcesses
             # If the step won't stop (e.g. stuck inside Windows), leave it behind and move on.
             $cleanUp = $stop.AsyncWaitHandle.WaitOne(30000)
             . $drain
-            $status = "FAILED (timed out after $timeout min)"
+            $status = if ($stopped) { 'FAILED (stopped by you)' } else { "FAILED (timed out after $timeout min)" }
         } else {
             try {
                 [void]$exec.PowerShell.EndInvoke($exec.Handle)
@@ -215,7 +221,7 @@ function Invoke-Step([hashtable]$Step) {
         }
         if ($cleanUp) { $exec.PowerShell.Dispose(); $exec.Runspace.Dispose() }
 
-        $retry = $attempt -eq 1 -and -not $timedOut -and $status -like 'FAILED*' -and
+        $retry = $attempt -eq 1 -and -not $timedOut -and -not $stopped -and $status -like 'FAILED*' -and
                  $Run.Settings.RetryOnNetworkError -and (Test-NetworkFailure $lines)
         if (-not $retry) { break }
         $delay = [int]$Run.Settings.NetworkRetryDelaySeconds

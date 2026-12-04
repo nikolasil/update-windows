@@ -142,6 +142,7 @@ $info = $null
 try {
     if ($Run.Only.Count) { Write-Host "Only running steps matching: $($Run.Only -join ', ')" }
     if ($Run.Skip.Count) { Write-Host "Skipping steps matching: $($Run.Skip -join ', ')" }
+    Clear-RunProgress   # a request to stop left from before doesn't count
 
     Remove-OldLogs $Settings.LogRetentionMonths
 
@@ -182,10 +183,21 @@ try {
         catch { Write-Host "Couldn't save the app lists: $_" -ForegroundColor Yellow; $appDir = $null }
     }
 
+    # Each step that should run, with its progress for the menu and the tray (step 5 of 26). The
+    # count is a first guess: whether a step runs is decided just before it (an earlier step may
+    # install the tool it needs). After "Stop the run", the rest don't run.
+    $total = @($steps | Where-Object { -not (Get-StepSkipReason $_) }).Count
+    $number = 0
     foreach ($step in $steps) {
         $why = Get-StepSkipReason $step
-        if ($why) { $Run.Skipped[$step.Name] = $why } else { Invoke-Step $step }
+        if (-not $why -and (Test-StopRequested)) { $why = 'stopped by you' }
+        if ($why) { $Run.Skipped[$step.Name] = $why; continue }
+        $number++
+        Set-RunProgress $step.Name $number ([math]::Max($number, $total))
+        Invoke-Step $step
     }
+    if (Test-StopRequested) { Write-Host ''; Write-Host 'Stopped by you: the steps after that were not run.' -ForegroundColor Yellow }
+    Clear-RunProgress
 
     # Look for newly installed things that could get a step of their own.
     $suggestions = @(); $newSuggestions = @()
@@ -260,6 +272,7 @@ try {
     Write-Host "Reports saved in $($Run.LogRoot)"
     if ($info.ReportPath) { Write-Host "This run's report: $($info.ReportPath)" }
 } finally {
+    Clear-RunProgress
     Stop-RunTranscript
     Stop-KeepAwake
     Restore-ConsoleInput

@@ -18,8 +18,13 @@ function Test-RunInProgress([string]$LockName = 'Global\UpdateWindowsScript') {
 }
 
 # What the icon shows: @{ Color = 'green' | 'yellow' | 'red' | 'blue' | 'gray'; Text (the tooltip) }.
-function Get-TrayStatus($History, [bool]$Running) {
-    if ($Running) { return @{ Color = 'blue'; Text = 'Update Windows: a run is going on...' } }
+# $Progress: the run's progress (Get-RunProgress), for the tooltip while it goes on.
+function Get-TrayStatus($History, [bool]$Running, $Progress = $null) {
+    if ($Running) {
+        if (-not $Progress) { return @{ Color = 'blue'; Text = 'Update Windows: a run is going on...' } }
+        $text = "Update Windows: running`nStep $($Progress.Number) of $($Progress.Total)`n$($Progress.Step)"
+        return @{ Color = 'blue'; Text = $(if ($text.Length -gt 63) { $text.Substring(0, 63) } else { $text }) }
+    }
     $rows = @($History)
     if (-not $rows.Count) { return @{ Color = 'gray'; Text = 'Update Windows: no runs yet' } }
     $last = ($rows | Sort-Object Run | Select-Object -Last 1).Run
@@ -76,6 +81,10 @@ function Show-TrayIcon([string]$Root) {
     [void]$menu.Items.Add('-')
     [void](& $add 'Update now' { Start-Process (Join-Path $Root 'update.cmd') })
     [void](& $add 'Check what would update' { Start-Process (Join-Path $Root 'update.cmd') -ArgumentList '-Check' })
+    $stopItem = & $add 'Stop the run' {
+        $q = 'Stop the run? The step running now is stopped, and the steps after it are not run.'
+        if ([Windows.Forms.MessageBox]::Show($q, 'Update Windows', 'YesNo', 'Warning') -eq 'Yes') { Request-RunStop $Run.LogRoot }
+    }
     [void](& $add 'Menu' { Start-Process (Join-Path $Root 'menu.cmd') })
     [void](& $add 'Settings' { Start-Process (Join-Path $Root 'settings.cmd') })
     [void]$menu.Items.Add('-')
@@ -87,7 +96,9 @@ function Show-TrayIcon([string]$Root) {
     # (A hashtable, because the timer's handler can't assign this function's variables.)
     $shown = @{ Color = $null }
     $refresh = {
-        $status = Get-TrayStatus (Get-RunHistory) (Test-RunInProgress)
+        $running = Test-RunInProgress
+        $status = Get-TrayStatus (Get-RunHistory) $running $(if ($running) { Get-RunProgress $Run.LogRoot })
+        $stopItem.Enabled = $running
         if ($status.Color -ne $shown.Color) {
             $old = $tray.Icon
             $tray.Icon = New-StatusIcon $status.Color

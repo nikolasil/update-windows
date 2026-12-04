@@ -219,7 +219,10 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
         $grid.Controls.Add($cell, 0, $row)
     }
 
-    $bar =New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Bottom'; FlowDirection = 'RightToLeft'; Height = 44; Padding = '8,6,8,6' }
+    # The bottom bar: the defaults, import and export on the left; Cancel, Save and a note on the right.
+    $bottom = New-Object Windows.Forms.Panel -Property @{ Dock = 'Bottom'; Height = 44 }
+    $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Fill'; FlowDirection = 'RightToLeft'; Padding = '0,6,8,6' }
+    $left = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Left'; FlowDirection = 'LeftToRight'; AutoSize = $true; WrapContents = $false; Padding = '8,6,0,6' }
     $cancel = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Width = 90; DialogResult = 'Cancel' }
     $save = New-Object Windows.Forms.Button -Property @{ Text = 'Save'; Width = 90 }
     $note = New-Object Windows.Forms.Label -Property @{ Text = 'Saved to settings.local.psd1 (this PC only).'; AutoSize = $true; Padding = '0,7,12,0'; ForeColor = [Drawing.Color]::DimGray }
@@ -228,16 +231,31 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
     $all = $editors; $baseValues = $Base
     $restoreDefaults = {
         foreach ($n in @($all.Keys)) { & $all[$n].Set $baseValues[$n] }
-        $note.Text = 'All back to the defaults: Save keeps that, Cancel doesn''t.'
+        $note.Text = 'Defaults set: Save keeps them.'
         $note.ForeColor = [Drawing.Color]::FromArgb(154, 103, 0)
     }.GetNewClosure()
     $defaults.add_Click($restoreDefaults)
-    $bar.Controls.AddRange(@($cancel, $save, $note, $defaults))
-    $form.Controls.Add($tabs); $form.Controls.Add($bar)
+    # Export: the settings in the window that differ from settings.psd1, to a file; Import: a file
+    # like that into the window (Save keeps it). Show-SettingsWindow handles the clicks.
+    $import = New-Object Windows.Forms.Button -Property @{ Text = 'Import...'; Width = 80 }
+    $export = New-Object Windows.Forms.Button -Property @{ Text = 'Export...'; Width = 80 }
+    $tip.SetToolTip($import, 'Load settings from a file exported on this or another PC. Save keeps them.')
+    $tip.SetToolTip($export, 'Save the settings in this window that differ from the defaults to a file, to use on another PC.')
+    $bar.Controls.AddRange(@($cancel, $save, $note))
+    $left.Controls.AddRange(@($defaults, $import, $export))
+    $bottom.Controls.Add($bar); $bottom.Controls.Add($left)
+    $form.Controls.Add($tabs); $form.Controls.Add($bottom)
     $form.AcceptButton = $save; $form.CancelButton = $cancel
 
     @{ Form = $form; Editors = $editors; SaveButton = $save; CleanupButton = $cleanup; CleanupTotal = $cleanupTotal
-       DefaultsButton = $defaults; RestoreDefaults = $restoreDefaults; Note = $note }
+       DefaultsButton = $defaults; RestoreDefaults = $restoreDefaults; Note = $note; ImportButton = $import; ExportButton = $export }
+}
+
+# Reads an exported settings file over settings.psd1 ($MainPath): @{ Values; Problems } (Problems:
+# what in the file was ignored and why).
+function Import-SettingsFile([string]$Path, [string]$MainPath) {
+    $values = Read-Settings $MainPath $Path
+    @{ Values = $values; Problems = @($script:SettingProblems) }
 }
 
 # The settings whose values in the window ($Values) differ from $Saved.
@@ -281,6 +299,39 @@ function Show-SettingsWindow([string]$Root) {
         catch { [void][Windows.Forms.MessageBox]::Show($form, "Couldn't save settings.local.psd1: $_", 'Settings', 'OK', 'Error'); return }
         $form.Tag = $r.Values
         $form.DialogResult = 'OK'
+    })
+
+    $fileFilter = 'Settings (*.psd1)|*.psd1|All files (*.*)|*.*'
+    $ui.ExportButton.add_Click({
+        $r = Get-SettingsFormValues $editors
+        if ($r.Problems.Count) {
+            $list = ($r.Problems.Keys | ForEach-Object { "- $(Get-SettingLabel $_): $($r.Problems[$_])" }) -join "`n"
+            [void][Windows.Forms.MessageBox]::Show($form, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning')
+            return
+        }
+        $dialog = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = $fileFilter; FileName = "update-windows-settings-$env:COMPUTERNAME.psd1" }
+        try {
+            if ($dialog.ShowDialog($form) -ne 'OK') { return }
+            $names = @(Save-LocalSettings $dialog.FileName $r.Values $base @(
+                "# Update Windows settings exported from $env:COMPUTERNAME on $(Get-Date -Format 'yyyy-MM-dd')."
+                '# Import them in the settings window (Import...), or copy this file to settings.local.psd1.'))
+            [void][Windows.Forms.MessageBox]::Show($form, "Exported $($names.Count) setting(s) that differ from the defaults to:`n$($dialog.FileName)", 'Settings', 'OK', 'Information')
+        } catch { [void][Windows.Forms.MessageBox]::Show($form, "Couldn't export the settings: $_", 'Settings', 'OK', 'Error') }
+        finally { $dialog.Dispose() }
+    })
+    $ui.ImportButton.add_Click({
+        $dialog = New-Object Windows.Forms.OpenFileDialog -Property @{ Filter = $fileFilter }
+        try {
+            if ($dialog.ShowDialog($form) -ne 'OK') { return }
+            $r = Import-SettingsFile $dialog.FileName $mainPath
+            foreach ($n in @($editors.Keys)) { & $editors[$n].Set $r.Values[$n] }
+            $ui.Note.Text = 'Imported: Save keeps it.'
+            $ui.Note.ForeColor = [Drawing.Color]::FromArgb(154, 103, 0)
+            if ($r.Problems.Count) {
+                [void][Windows.Forms.MessageBox]::Show($form, "Imported, except:`n`n$(($r.Problems | ForEach-Object { "- $_" }) -join "`n")", 'Settings', 'OK', 'Warning')
+            }
+        } catch { [void][Windows.Forms.MessageBox]::Show($form, "Couldn't import the settings: $_", 'Settings', 'OK', 'Error') }
+        finally { $dialog.Dispose() }
     })
 
     # "Clean up now": a run of the Disk cleanup step only. It reads the saved settings, so offer to

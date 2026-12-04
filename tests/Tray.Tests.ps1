@@ -23,6 +23,12 @@ Describe 'Tray status' {
         $s.Color | Should -Be 'green'
         $s.Text | Should -Be "Update Windows`nLast run 2026-12-02 03:00`nall OK"
     }
+    It 'shows which step a run is on' {
+        $s = Get-TrayStatus @() $true ([pscustomobject]@{ Step = 'winget apps'; Number = 5; Total = 26 })
+        $s.Color | Should -Be 'blue'
+        $s.Text | Should -Be "Update Windows: running`nStep 5 of 26`nwinget apps"
+        (Get-TrayStatus @() $true ([pscustomobject]@{ Step = 'x' * 80; Number = 5; Total = 26 })).Text.Length | Should -BeLessOrEqual 63
+    }
     It 'keeps the tooltip within 63 characters' {
         (Get-TrayStatus @(New-Rows (@('FAILED (x)') * 3)) $false).Text.Length | Should -BeLessOrEqual 63
     }

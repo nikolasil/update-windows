@@ -26,6 +26,44 @@ function Remove-OldLogs([int]$KeepMonths) {
     }
 }
 
+# ----- A run's progress (for the menu and the tray), and stopping a run -----
+
+function Get-ProgressPath([string]$LogRoot = $Run.LogRoot) { Join-Path $LogRoot 'state\progress.json' }
+function Get-StopRequestPath([string]$LogRoot = $Run.LogRoot) { Join-Path $LogRoot 'state\stop-requested' }
+
+# Records the step that's running: its name, its number and how many steps the run has.
+function Set-RunProgress([string]$Step, [int]$Number, [int]$Total) {
+    $path = Get-ProgressPath
+    New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+    [ordered]@{ Run = $Run.Started.ToString('s'); Step = $Step; Number = $Number; Total = $Total; StepStarted = (Get-Date).ToString('s') } |
+        ConvertTo-Json | Set-Content -LiteralPath $path -Encoding UTF8
+}
+
+# At the start and the end of a run: no progress, and no request to stop left over.
+function Clear-RunProgress { Remove-Item -LiteralPath (Get-ProgressPath), (Get-StopRequestPath) -Force -ErrorAction SilentlyContinue }
+
+# The progress of the run going on (Step, Number, Total, StepStarted), or $null.
+function Get-RunProgress([string]$LogRoot) {
+    $path = Get-ProgressPath $LogRoot
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    try { Get-Content -LiteralPath $path -Raw | ConvertFrom-Json } catch { $null }
+}
+
+# "step 5 of 26, winget apps (2 min so far)"
+function Format-RunProgress($Progress, [datetime]$Now = (Get-Date)) {
+    $mins = [math]::Floor(($Now - [datetime]$Progress.StepStarted).TotalMinutes)
+    "step $($Progress.Number) of $($Progress.Total), $($Progress.Step) ($(if ($mins -lt 1) { 'just started' } else { "$mins min so far" }))"
+}
+
+# Asks the run going on to stop (the menu's and the tray's "Stop the run"): the step running now is
+# stopped and the rest don't run.
+function Request-RunStop([string]$LogRoot) {
+    $path = Get-StopRequestPath $LogRoot
+    New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+    Set-Content -LiteralPath $path -Value (Get-Date).ToString('s')
+}
+function Test-StopRequested { Test-Path -LiteralPath (Get-StopRequestPath) }
+
 # ----- Clearing all runs (the menu's "Clear all runs and history") -----
 
 # Kept: the driver backups, what the checks compare with next time (state\: security, startup apps,
