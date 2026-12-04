@@ -15,13 +15,25 @@ jobs:
       - uses: actions/checkout@v4
 
       # The script targets Windows PowerShell 5.1, so everything runs in it too.
+      # A download from the PowerShell Gallery sometimes arrives cut off, so each install is retried.
       - name: Install Pester and PSScriptAnalyzer
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Stop'
           [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
-          Install-Module Pester -MinimumVersion 5.5 -Scope CurrentUser -Force -SkipPublisherCheck
-          Install-Module PSScriptAnalyzer -Scope CurrentUser -Force
+          function Invoke-WithRetry([string]$What, [scriptblock]$Action) {
+              for ($try = 1; ; $try++) {
+                  try { & $Action; return }
+                  catch {
+                      if ($try -ge 3) { throw }
+                      Write-Host "::warning::$What failed (try $try of 3): $_"
+                      Start-Sleep -Seconds (10 * $try)
+                  }
+              }
+          }
+          Invoke-WithRetry 'NuGet provider' { Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null }
+          Invoke-WithRetry 'Pester' { Install-Module Pester -MinimumVersion 5.5 -Scope CurrentUser -Force -SkipPublisherCheck }
+          Invoke-WithRetry 'PSScriptAnalyzer' { Install-Module PSScriptAnalyzer -Scope CurrentUser -Force }
 
       - name: Tests
         shell: powershell

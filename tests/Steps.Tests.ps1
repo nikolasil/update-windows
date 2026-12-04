@@ -17,7 +17,7 @@ BeforeAll {
 
     $global:FakeCalls = [System.Collections.Generic.List[string]]::new()
     $global:Fakes = @{}
-    $script:standIns = @('winget', 'choco', 'npm', 'node', 'dotnet', 'docker', 'flutter', 'gh', 'fakepython')
+    $script:standIns = @('winget', 'choco', 'npm', 'node', 'dotnet', 'docker', 'flutter', 'gh', 'wsl', 'code', 'fakepython')
     foreach ($t in $script:standIns) {
         Set-Item "function:global:$t" -Value ([scriptblock]::Create(
             # Arrays are flattened into separate arguments, as PowerShell does for real programs.
@@ -165,6 +165,46 @@ Describe 'npm global packages' {
         $r = Invoke-StepBody $step @{ Results = @{ 'Node.js' = 'OK' } }
         $r.Note | Should -Be 'packages updated'
         Get-FakeCalls npm | Should -Contain 'npm update -g'
+    }
+}
+
+Describe 'WSL' {
+    BeforeAll { $step = Get-TestStep 'WSL' }
+    It 'notes the new version after an update' {
+        $global:wslVersion = '2.6.1.0'
+        Set-Fake wsl {
+            $global:LASTEXITCODE = 0
+            switch ($args -join ' ') {
+                '--version' { "WSL version: $global:wslVersion"; 'Kernel version: 6.6.87.2-1' }
+                '--update'  { 'Installing: Windows Subsystem for Linux'; $global:wslVersion = '3.0.5.0' }
+            }
+        }
+        (Invoke-StepBody $step).Note | Should -Be '2.6.1.0 -> 3.0.5.0'
+    }
+    It 'notes the version when already current' {
+        Set-Fake wsl {
+            $global:LASTEXITCODE = 0
+            if ($args[0] -eq '--version') { 'WSL version: 3.0.5.0' } else { 'The most recent version of Windows Subsystem for Linux is already installed.' }
+        }
+        (Invoke-StepBody $step).Note | Should -Be 'already current (3.0.5.0)'
+    }
+    AfterAll { Remove-Variable wslVersion -Scope Global -ErrorAction SilentlyContinue }
+}
+
+Describe 'VS Code extensions' {
+    BeforeAll { $step = Get-TestStep 'VS Code extensions' }
+    It 'lists the updated extensions' {
+        Set-Fake code {
+            $global:LASTEXITCODE = 0
+            'Updating extensions: docker.docker, ms-python.python'
+            "Extension 'docker.docker' v0.19.2 was successfully updated."
+            "Extension 'ms-python.python' v2026.12.0 was successfully updated."
+        }
+        (Invoke-StepBody $step).Note | Should -Be '2 updated: docker.docker 0.19.2, ms-python.python 2026.12.0'
+    }
+    It 'says when nothing needed updating' {
+        Set-Fake code { $global:LASTEXITCODE = 0; 'No extension to update' }
+        (Invoke-StepBody $step).Note | Should -Be 'all up to date'
     }
 }
 
