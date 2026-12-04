@@ -68,6 +68,16 @@ and doesn't start on battery. If the PC was off, it runs as soon as possible aft
 `enable-schedule.cmd` again after changing those settings; `-List` shows the next run.
 `disable-schedule.cmd` (or `update.cmd -Unschedule`) stops the scheduled runs.
 
+A scheduled run doesn't start while you're using the PC (`WaitWhileInUse`): the keyboard or mouse
+used in the last 10 minutes, a full-screen app, game or presentation, or an app using the
+microphone or camera (a call). It checks every minute and starts anyway after
+`WaitWhileInUseMinutes` (2 hours).
+
+When nobody was at the PC as a scheduled run finished, its results are shown again in a small
+window the next time you use the PC (`MorningSummary`): `'changes'` (the default: only when
+something was updated or there was a problem), `'always'` or `'never'`. A hidden
+`update.ps1 -MorningSummary` waits for you, for up to a day.
+
 When updates need a restart, `RestartWhenNeeded` decides: `'ask'` (the default; scheduled runs
 only say so), `'never'`, or `'auto'` (restart after `RestartDelayMinutes`; `shutdown /a` cancels).
 
@@ -91,8 +101,12 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 - `update-logs\Report\<month>\<date>_<time>.html`: this run's results, how long each step took
   against how long it usually takes, warnings, **what changed** (every app and package that was
   updated, added or removed, with old and new versions), suggestions, and links to each step's log.
-- `update-logs\History.html` (`update.cmd -History`): every run in one table, to spot failures that
-  keep coming back and steps that are getting slower.
+- `update-logs\History.html` (`update.cmd -History`): charts of the free space on `C:` and of how
+  long runs take, then every run in one table, to spot failures that keep coming back and steps
+  that are getting slower.
+- `update-logs	rends.csv`: the free space on `C:` at each run. The run warns when it dropped by
+  `DiskDropWarnGB` (5) or more since the last run, or when, at the rate of the last 30 days, `C:`
+  will be below `MinFreeSpaceGB` within `DiskForecastDays` (30).
 - `update-logs\App lists\<month>\<date>_<time>\before|after\`: winget, Chocolatey, npm, pip, VS
   Code, PowerShell module, Store app and installed-program lists. `winget import -i winget.json`
   reinstalls the apps.
@@ -121,6 +135,8 @@ tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on
 | `lib\Logging.ps1` | Log files and the end-of-run summary. |
 | `lib\Report.ps1` | Run history, app list comparison, the HTML report and `History.html`. |
 | `lib\Alerts.ps1` | Event Log entries and push notifications. |
+| `lib\Trends.ps1` | `trends.csv` (free space over time), its warnings and the `History.html` charts. |
+| `lib\Presence.ps1` | Whether someone is using the PC, waiting for that, and the morning summary. |
 | `lib\Session.ps1` | Admin rights, settings, lock, keep-awake, pre-run checks, scheduling, restarts, notifications. |
 | `lib\KnownTools.ps1` | Tools the script can suggest steps for when they show up on the PC. |
 | `lib\Discovery.ps1` | Finds those tools, drafts step files, tracks which were already reported. |

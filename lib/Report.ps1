@@ -130,7 +130,12 @@ $ReportStyle = @'
   .box { border-left: 4px solid #9a6700; background: #fff8c5; padding: .5rem 1rem; margin: 1rem 0; }
   .box.red { border-color: #d1242f; background: #ffebe9; }
   a { color: #0969da; }
+  svg .grid { stroke: #d1d9e0; } svg .axis { fill: #59636e; font-size: 11px; }
+  svg .series { fill: none; stroke: #0969da; stroke-width: 2; } svg .dot { fill: #0969da; }
+  svg .limit { stroke: #d1242f; stroke-dasharray: 5 4; }
   @media (prefers-color-scheme: dark) {
+    svg .grid { stroke: #30363d; } svg .axis { fill: #9198a1; } svg .series { stroke: #4493f8; } svg .dot { fill: #4493f8; }
+    svg .limit { stroke: #f85149; }
     body { color: #e6edf3; background: #0d1117; } th { background: #161b22; } th, td { border-color: #30363d; }
     .sub { color: #9198a1; } .ok { color: #3fb950; } .warn { color: #d29922; } .fail { color: #f85149; }
     .cell-ok { background: #12261e; } .cell-warn { background: #272115; } .cell-fail { background: #2d1214; }
@@ -140,7 +145,7 @@ $ReportStyle = @'
 '@
 
 # Writes the HTML report of this run and returns its path.
-# $Info: Warnings (from the checks before the run), Suggestions, Restart, Slow, Usual.
+# $Info: Warnings (settings, checks before the run, free space trend), Suggestions, Restart, Slow, Usual.
 function Write-RunReport([hashtable]$Info) {
     $dir = Join-Path (Join-Path $Run.LogRoot 'Report') $Run.Month
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -209,7 +214,20 @@ function Write-HistoryPage {
 
     $h = @("<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>Update history</title>$ReportStyle</head><body>")
     $h += '<h1>Update history</h1>'
-    $h += "<p class=`"sub`">$($runs.Count) runs. Each cell is the step's minutes, coloured by its result; hover for its note. " +
+    $h += "<p class=`"sub`">$($runs.Count) runs.</p>"
+
+    # Trends: free space on C: (trends.csv) and how long runs take (history.csv). Hover a dot for its value.
+    $min = $Run.Settings.MinFreeSpaceGB
+    $free = @(Get-TrendRows | Where-Object { "$($_.FreeGB)" -match '^\d+(\.\d+)?$' } | ForEach-Object { [pscustomobject]@{ Date = [datetime]$_.Run; Value = [double]$_.FreeGB } })
+    $h += "<h2>Free space on $env:SystemDrive (GB)</h2>"
+    $h += ConvertTo-SvgChart $free 'GB' $min "runs are cancelled below $min GB"
+    $length = @($runs | ForEach-Object {
+        [pscustomobject]@{ Date = [datetime]$_.Name; Value = [math]::Round((($_.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1) } })
+    $h += '<h2>Run length (minutes)</h2>'
+    $h += ConvertTo-SvgChart $length 'min'
+
+    $h += '<h2>Every run</h2>'
+    $h += "<p class=`"sub`">Each cell is the step's minutes, coloured by its result; hover for its note. " +
           'Bold: more than twice as long as the step usually takes.</p>'
     $h += '<div style="overflow-x:auto"><table><thead><tr><th>Run</th><th>Total min</th>'
     foreach ($s in $steps) { $h += "<th>$(ConvertTo-HtmlText $s)</th>" }

@@ -47,6 +47,11 @@ function Get-DefaultSettings {
         CancelIfRestartPending   = $false
         StepTimeoutMinutes       = 60
         StepTimeouts             = @{}
+        DiskDropWarnGB           = 5
+        DiskForecastDays         = 30
+        WaitWhileInUse           = $true
+        WaitWhileInUseMinutes    = 120
+        MorningSummary           = 'changes'
         RetryOnNetworkError      = $true
         NetworkRetryDelaySeconds = 60
         DisabledSteps            = @()

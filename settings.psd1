@@ -11,6 +11,14 @@
     ScheduleTime             = '03:00'
     # Wake the PC from sleep for the scheduled run.
     ScheduleWakePC           = $true
+    # Don't start a scheduled run while the PC is in use (keyboard or mouse used in the last 10
+    # minutes, a full-screen app, game or presentation, or the microphone in use): wait, and start
+    # anyway after WaitWhileInUseMinutes.
+    WaitWhileInUse           = $true
+    WaitWhileInUseMinutes    = 120
+    # When you weren't at the PC as a scheduled run finished, show its results the next time you
+    # use it: 'changes' (something was updated, or there was a problem), 'always' or 'never'.
+    MorningSummary           = 'changes'
 
     # ----- Restarting -----
 
@@ -77,6 +85,11 @@
     MaxDaysWithoutRestart    = 14
     # List the biggest folders when C: has less than this many GB free. 0 = never.
     LargeFolderReportBelowGB = 30
+    # Warn when C: has this many GB less free space than at the last run. 0 = don't check.
+    DiskDropWarnGB           = 5
+    # Warn when, at the rate of the last 30 days, C: will be below MinFreeSpaceGB within this many
+    # days. 0 = don't check. History.html charts the free space over time.
+    DiskForecastDays         = 30
 
     # ----- Time limits -----
 

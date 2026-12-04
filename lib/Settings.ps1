@@ -5,6 +5,7 @@
 $SettingChoices = @{
     RestartWhenNeeded = @('never', 'ask', 'auto')
     PushNotifyWhen    = @('problems', 'always', 'never')
+    MorningSummary    = @('changes', 'always', 'never')
 }
 
 # Settings with a narrower range than "0 or more".

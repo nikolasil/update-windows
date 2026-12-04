@@ -97,7 +97,7 @@ function Write-RunSummary([bool]$Notify, [hashtable]$Info) {
     foreach ($w in @($Info.Warnings)) {
         Write-Host ""
         Write-Host $w -ForegroundColor Yellow
-        Write-Log $log "WARNING (before the run): $w"
+        Write-Log $log "WARNING: $w"
     }
 
     if ($Info.Restart) {

@@ -1,0 +1,112 @@
+# Free space history and its warnings, and the History.html charts (lib\Trends.ps1).
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestSetup.ps1')
+    $Now = [datetime]'2026-06-30 03:00'
+    # Rows like trends.csv holds: one per day, $Days days before $Now, the last from yesterday.
+    function New-Rows([double[]]$FreeGB) {
+        $n = $FreeGB.Count
+        for ($i = 0; $i -lt $n; $i++) {
+            [pscustomobject]@{ Run = $Now.AddDays($i - $n).ToString('yyyy-MM-dd HH:mm'); FreeGB = "$($FreeGB[$i])"; SizeGB = '500' }
+        }
+    }
+    function Get-TestSettings { $s = Get-DefaultSettings; $s.MinFreeSpaceGB = 10; $s.DiskDropWarnGB = 5; $s.DiskForecastDays = 30; $s }
+}
+AfterAll { Remove-TestFolder }
+
+Describe 'Free space warnings' {
+    It 'says nothing on the first run' {
+        @(Get-DiskTrendWarnings @() 50 (Get-TestSettings) $Now).Count | Should -Be 0
+    }
+    It 'says nothing when free space is steady' {
+        @(Get-DiskTrendWarnings (New-Rows 50, 50.2, 49.9, 50, 50.1, 50, 49.8) 50 (Get-TestSettings) $Now).Count | Should -Be 0
+    }
+    It 'warns about a drop since the last run' {
+        $w = @(Get-DiskTrendWarnings (New-Rows 80, 80) 72 (Get-TestSettings) $Now)
+        $w.Count | Should -Be 1
+        $w[0] | Should -BeLike '*8 GB less free space than at the last run*80 -> 72 GB*'
+    }
+    It 'does not warn about a drop smaller than DiskDropWarnGB, or when it is 0' {
+        @(Get-DiskTrendWarnings (New-Rows 80, 80) 76 (Get-TestSettings) $Now).Count | Should -Be 0
+        $s = Get-TestSettings; $s.DiskDropWarnGB = 0
+        @(Get-DiskTrendWarnings (New-Rows 80, 80) 60 $s $Now).Count | Should -Be 0
+    }
+    It 'warns when the drive is heading for MinFreeSpaceGB within DiskForecastDays' {
+        # 1 GB a day, 20 GB free: below 10 GB in about 10 days.
+        $w = @(Get-DiskTrendWarnings (New-Rows 30, 29, 28, 27, 26, 25, 24, 23, 22, 21) 20 (Get-TestSettings) $Now)
+        $w.Count | Should -Be 1
+        $w[0] | Should -BeLike '*filling up by about 1 GB a day*in about 10 days*'
+    }
+    It 'does not forecast when it would take longer than DiskForecastDays' {
+        # 1 GB a day, 60 GB free: 50 days.
+        @(Get-DiskTrendWarnings (New-Rows 70, 69, 68, 67, 66, 65, 64, 63, 62, 61) 60 (Get-TestSettings) $Now).Count | Should -Be 0
+    }
+    It 'does not forecast from too few runs or too short a time' {
+        @(Get-DiskTrendWarnings (New-Rows 25, 22) 20 (Get-TestSettings) $Now).Count | Should -Be 0
+        @(Get-DiskTrendWarnings (New-Rows 23, 22, 21) 20 (Get-TestSettings) $Now).Count | Should -Be 0
+    }
+    It 'ignores rows older than 30 days for the forecast' {
+        $old = New-Rows 90, 80, 70, 60, 50, 40 | ForEach-Object { $_.Run = ([datetime]$_.Run).AddDays(-60).ToString('yyyy-MM-dd HH:mm'); $_ }
+        @(Get-DiskTrendWarnings (@($old) + @(New-Rows 30, 30, 30, 30, 30, 30)) 30 (Get-TestSettings) $Now).Count | Should -Be 0
+    }
+    It 'skips rows without a number' {
+        $rows = @(New-Rows 50, 50) + [pscustomobject]@{ Run = $Now.AddHours(-1).ToString('yyyy-MM-dd HH:mm'); FreeGB = ''; SizeGB = '' }
+        @(Get-DiskTrendWarnings $rows 49 (Get-TestSettings) $Now).Count | Should -Be 0
+    }
+}
+
+Describe 'trends.csv' {
+    BeforeEach { Remove-Item -LiteralPath (Get-TrendsPath) -Force -ErrorAction SilentlyContinue }
+    It 'keeps one row per run' {
+        Add-TrendRow ([ordered]@{ FreeGB = 50.5; SizeGB = 500 })
+        Add-TrendRow ([ordered]@{ FreeGB = 49.5; SizeGB = 500 })
+        $rows = @(Get-TrendRows)
+        $rows.Count | Should -Be 2
+        $rows[1].FreeGB | Should -Be '49.5'
+        $rows[1].Run | Should -Be $Run.Started.ToString('yyyy-MM-dd HH:mm')
+    }
+    It 'writes numbers with a dot whatever the language of Windows' {
+        $culture = [Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [Threading.Thread]::CurrentThread.CurrentCulture = 'el-GR'
+            Add-TrendRow ([ordered]@{ FreeGB = 50.5; SizeGB = 500 })
+        } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $culture }
+        (Get-TrendRows)[0].FreeGB | Should -Be '50.5'
+    }
+    It 'drops rows older than two years' {
+        $old = [pscustomobject]@{ Run = (Get-Date).AddYears(-3).ToString('yyyy-MM-dd HH:mm'); FreeGB = '1'; SizeGB = '500' }
+        New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
+        $old | Export-Csv -LiteralPath (Get-TrendsPath) -NoTypeInformation -Encoding UTF8
+        Add-TrendRow ([ordered]@{ FreeGB = 50; SizeGB = 500 })
+        @(Get-TrendRows).Count | Should -Be 1
+    }
+    It 'Get-DiskSpace measures the system drive' {
+        $d = Get-DiskSpace
+        $d.SizeGB | Should -BeGreaterThan 0
+        $d.FreeGB | Should -BeLessOrEqual $d.SizeGB
+    }
+}
+
+Describe 'Charts' {
+    It 'waits for two points' {
+        ConvertTo-SvgChart @([pscustomobject]@{ Date = $Now; Value = 5 }) 'GB' | Should -BeLike '*appears after a few runs*'
+    }
+    It 'draws a line through the points, with tooltips and the limit line' {
+        $pts = 1..3 | ForEach-Object { [pscustomobject]@{ Date = $Now.AddDays($_); Value = 10 * $_ } }
+        $svg = ConvertTo-SvgChart $pts 'GB' 10 'runs are cancelled below 10 GB'
+        $svg | Should -BeLike '<svg*</svg>'
+        $svg | Should -BeLike '*<polyline points="*'
+        ([regex]::Matches($svg, '<circle')).Count | Should -Be 3
+        $svg | Should -BeLike '*<title>2026-07-03 03:00: 30 GB</title>*'
+        $svg | Should -BeLike '*class="limit"*runs are cancelled below 10 GB*'
+    }
+    It 'writes numbers with a dot whatever the language of Windows' {
+        $culture = [Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [Threading.Thread]::CurrentThread.CurrentCulture = 'el-GR'
+            $pts = 1..2 | ForEach-Object { [pscustomobject]@{ Date = $Now.AddHours($_ * 7); Value = 3.3 * $_ } }
+            $points = [regex]::Match((ConvertTo-SvgChart $pts 'GB'), 'points="([^"]+)"').Groups[1].Value
+            $points | Should -Match '^[\d.]+,[\d.]+ [\d.]+,[\d.]+$'
+        } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $culture }
+    }
+}

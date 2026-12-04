@@ -25,7 +25,8 @@ param(
     [Alias('Settings')][switch]$EditSettings,   # $Settings is the settings themselves
     [switch]$Schedule,
     [switch]$Unschedule,
-    [switch]$Unattended
+    [switch]$Unattended,
+    [switch]$MorningSummary   # used by scheduled runs: show the last run's results once someone is back
 )
 
 . (Join-Path $PSScriptRoot 'lib\StepHelpers.ps1')
@@ -38,6 +39,8 @@ param(
 . (Join-Path $PSScriptRoot 'lib\Discovery.ps1')
 . (Join-Path $PSScriptRoot 'lib\Report.ps1')
 . (Join-Path $PSScriptRoot 'lib\Alerts.ps1')
+. (Join-Path $PSScriptRoot 'lib\Trends.ps1')
+. (Join-Path $PSScriptRoot 'lib\Presence.ps1')
 
 if ($History) {
     $page = Join-Path $PSScriptRoot 'update-logs\History.html'
@@ -47,7 +50,7 @@ if ($History) {
 
 # Relaunch as administrator once, so installers don't each ask for admin rights. Listing the steps
 # and changing settings don't need it (the settings window asks only to apply a new schedule).
-if (-not $List -and -not $EditSettings -and -not (Test-IsAdmin)) {
+if (-not $List -and -not $EditSettings -and -not $MorningSummary -and -not (Test-IsAdmin)) {
     Restart-Elevated $PSCommandPath $PSBoundParameters
     exit
 }
@@ -68,6 +71,11 @@ $Run = @{
 }
 $Settings = $Run.Settings   # for the steps' When conditions
 $LogRoot  = $Run.LogRoot
+
+if ($MorningSummary) {
+    Show-MorningSummaryWhenBack
+    exit
+}
 
 if ($EditSettings) {
     Show-SettingsWindow $PSScriptRoot
@@ -128,10 +136,16 @@ try {
 
     Remove-OldLogs $Settings.LogRetentionMonths
 
+    # Scheduled runs don't start while someone is using the PC (up to WaitWhileInUseMinutes).
+    if ($Run.Unattended -and $Settings.WaitWhileInUse -and -not $Check) { [void](Wait-WhilePCInUse $Settings) }
+
     $preflight = Test-Preflight $Settings -CheckOnly:$Check
     if ($preflight.Problems.Count) {
         Write-CancelledRun $preflight.Problems $Settings.Notifications
-        if (-not $Check) { Send-CancelAlerts $preflight.Problems }
+        if (-not $Check) {
+            Send-CancelAlerts $preflight.Problems
+            Request-MorningSummary (New-MorningSummary @{} $preflight.Problems) $null $PSCommandPath
+        }
         if ($preflight.LowSpace) { Write-Host ""; [void](Show-BiggestFolders "$env:SystemDrive\") }
         Wait-ForUser 'Nothing was updated. Press Enter to close'
         exit 1
@@ -184,6 +198,12 @@ try {
         Usual          = @{}
         ReportPath     = $null
     }
+    # Free space on C: over time: warn about a sudden drop, or when it's heading for MinFreeSpaceGB.
+    try {
+        $disk = Get-DiskSpace
+        $info.Warnings += @(Get-DiskTrendWarnings @(Get-TrendRows) $disk.FreeGB $Settings)
+        Add-TrendRow ([ordered]@{ FreeGB = $disk.FreeGB; SizeGB = $disk.SizeGB })
+    } catch { Write-Host "Couldn't record the free space: $_" -ForegroundColor Yellow }
     if ($appDir) {
         Write-Host ""
         Write-Host 'Saving lists of installed apps again, to see what changed...'
@@ -205,6 +225,7 @@ try {
 
     Write-RunSummary $Settings.Notifications $info
     Send-RunAlerts $info
+    Request-MorningSummary (New-MorningSummary $info) $info.ReportPath $PSCommandPath
     Write-Host ""
     Write-Host "Reports saved in $($Run.LogRoot)"
     if ($info.ReportPath) { Write-Host "This run's report: $($info.ReportPath)" }
