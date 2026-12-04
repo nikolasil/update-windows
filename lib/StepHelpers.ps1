@@ -292,3 +292,61 @@ function Test-VersionInRange([string]$Version, [string]$Range) {
 function Measure-Match($Lines, [string]$Pattern) {
     @($Lines | Where-Object { $_ -match $Pattern }).Count
 }
+
+# ----- Browsers (steps\850-browsers.ps1) -----
+
+# Installed Chrome, Edge and Firefox: @{ Name; Version; Path } each, from the program files' own
+# version numbers.
+function Get-InstalledBrowsers {
+    $places = [ordered]@{
+        'Chrome'  = @('chrome.exe', 'Google\Chrome\Application\chrome.exe')
+        'Edge'    = @('msedge.exe', 'Microsoft\Edge\Application\msedge.exe')
+        'Firefox' = @('firefox.exe', 'Mozilla Firefox\firefox.exe')
+    }
+    foreach ($name in $places.Keys) {
+        $exe, $sub = $places[$name]
+        $candidates = @(
+            foreach ($hive in 'HKLM:', 'HKCU:') {
+                (Get-ItemProperty "$hive\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\$exe" -ErrorAction SilentlyContinue).'(default)'
+            }
+            foreach ($root in $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) { if ($root) { Join-Path $root $sub } }
+        )
+        $path = $candidates | Where-Object { $_ } | ForEach-Object { $_.Trim('"') } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if (-not $path) { continue }
+        $version = (Get-Item -LiteralPath $path).VersionInfo.ProductVersion
+        if ($version) { @{ Name = $name; Version = $version.Trim(); Path = $path } }
+    }
+}
+
+# The version most people currently get for a browser, or $null if it can't be looked up.
+# Chrome: the stable release served to the largest share of users (a new version starts with a
+# small share, so the newest number would flag most PCs as behind for days). Edge: the current
+# stable Windows x64 release. Firefox: the latest release, or the latest ESR for an ESR install
+# (same major version as $Installed).
+function Get-LatestBrowserVersion([string]$Name, [string]$Installed) {
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        switch ($Name) {
+            'Chrome' {
+                $r = Invoke-RestMethod 'https://versionhistory.googleapis.com/v1/chrome/platforms/win64/channels/stable/versions/all/releases?filter=endtime=none' -TimeoutSec 20
+                return ($r.releases | Sort-Object { [double]$_.fraction }, { [version]$_.version } | Select-Object -Last 1).version
+            }
+            'Edge' {
+                $r = Invoke-RestMethod 'https://edgeupdates.microsoft.com/api/products' -TimeoutSec 20
+                return (($r | Where-Object Product -eq 'Stable').Releases | Where-Object { $_.Platform -eq 'Windows' -and $_.Architecture -eq 'x64' } |
+                        Sort-Object { [version]$_.ProductVersion } | Select-Object -Last 1).ProductVersion
+            }
+            'Firefox' {
+                $r = Invoke-RestMethod 'https://product-details.mozilla.org/1.0/firefox_versions.json' -TimeoutSec 20
+                $esr = "$($r.FIREFOX_ESR)" -replace 'esr$', ''
+                if ($Installed -and $esr -and ([version]$esr).Major -eq (ConvertTo-Version $Installed).Major) { return $esr }
+                return $r.LATEST_FIREFOX_VERSION
+            }
+        }
+    } catch { return $null }
+}
+
+# "161.0.1" or "158.0.8127.91" as a [version]; $null for anything else.
+function ConvertTo-Version([string]$Text) {
+    if ($Text -match '^\d+(\.\d+){1,3}') { [version]$Matches[0] } elseif ($Text -match '^\d+$') { [version]"$Text.0" }
+}

@@ -85,6 +85,10 @@
     StepTimeoutMinutes       = 60
     # Your own limits for particular steps, e.g. @{ 'winget apps' = 90 }.
     StepTimeouts             = @{}
+    # A step that fails with what looks like a network problem (no connection, a timeout, a server
+    # that didn't answer) is tried once more after NetworkRetryDelaySeconds.
+    RetryOnNetworkError      = $true
+    NetworkRetryDelaySeconds = 60
 
     # ----- Reports and alerts -----
 

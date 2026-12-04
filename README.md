@@ -6,7 +6,8 @@ extensions, Flutter, Docker cleanup and disk cleanup.
 
 Before changing anything it makes a restore point, saves lists of what is installed, and backs up
 the drivers. Afterwards it shows what changed, checks security settings, drive and battery health,
-crashes, activation and Windows' support end date, and (monthly) repairs Windows' own system files.
+crashes, activation, Windows' support end date and whether Chrome, Edge and Firefox are current,
+and (monthly) repairs Windows' own system files.
 
 ## Running it
 
@@ -77,6 +78,13 @@ the biggest folders), a laptop's battery is low (or it isn't plugged in, if `Req
 the connection is metered (unless `AllowMeteredConnection`). It warns, and carries on, when a
 restart is pending (or cancels, if `CancelIfRestartPending`), the Windows Update service is
 disabled, or another installation is running. `-Check` only needs the internet.
+
+### During the run
+
+Each step has a time limit (`StepTimeoutMinutes`, or `StepTimeouts` per step). A step that fails
+with what looks like a network problem (no connection, a timeout, a server that didn't answer) is
+tried once more after `NetworkRetryDelaySeconds`; its note then says "(worked on the second try)".
+`RetryOnNetworkError = $false` turns that off.
 
 ### Reports and alerts
 

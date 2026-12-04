@@ -47,6 +47,8 @@ function Get-DefaultSettings {
         CancelIfRestartPending   = $false
         StepTimeoutMinutes       = 60
         StepTimeouts             = @{}
+        RetryOnNetworkError      = $true
+        NetworkRetryDelaySeconds = 60
         DisabledSteps            = @()
         WingetExclude            = @()
         WindowsUpdateSkipDrivers = $false

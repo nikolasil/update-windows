@@ -113,6 +113,70 @@ Describe 'Running steps' {
     It 'step output is written to its log' { Get-Content (Get-LogFile 'Ok') | Should -Contain 'hello' }
 }
 
+Describe 'Retrying after a network error' {
+    BeforeAll {
+        $Run.Settings.NetworkRetryDelaySeconds = 0
+        $quiet = { param($s) Invoke-Step $s 6>&1 | Out-Null }
+        # Fails with $Message on the first try (counted in a file - steps run in their own runspace),
+        # then succeeds.
+        function New-FlakyStep([string]$Name, [string]$Message) {
+            $counter = Join-Path $TestTemp "$Name.count"
+            Remove-Item $counter -ErrorAction SilentlyContinue
+            @{
+                Name      = $Name
+                Variables = @{ Counter = $counter; Message = $Message }
+                Run       = {
+                    $n = 1 + [int](Get-Content $Counter -ErrorAction SilentlyContinue)
+                    Set-Content $Counter $n
+                    if ($n -eq 1) { Write-Host $Message; throw 'failed' }
+                    Set-StepNote 'updated'
+                }
+            }
+        }
+        function Get-Tries([string]$Name) { [int](Get-Content (Join-Path $TestTemp "$Name.count")) }
+    }
+    AfterAll { $Run.Settings.RetryOnNetworkError = $true; $Run.Settings.NetworkRetryDelaySeconds = 60 }
+
+    It 'tries once more after a network error, and says so' {
+        & $quiet (New-FlakyStep 'Net' 'Failed to connect: The operation timed out (0x80072EE2)')
+        Get-Tries 'Net' | Should -Be 2
+        $Run.Results['Net'] | Should -Be 'OK'
+        $Run.Notes['Net'] | Should -Be 'updated (worked on the second try)'
+        Get-Content (Get-LogFile 'Net') | Where-Object { $_ -like '*network problem*' } | Should -Not -BeNullOrEmpty
+    }
+    It "doesn't retry other failures" {
+        & $quiet (New-FlakyStep 'Other' 'Package not found')
+        Get-Tries 'Other' | Should -Be 1
+        $Run.Results['Other'] | Should -Be 'FAILED (failed)'
+    }
+    It 'gives up after the second try' {
+        $counter = Join-Path $TestTemp 'Always.count'
+        & $quiet @{ Name = 'Always'; Variables = @{ Counter = $counter }
+                    Run = { Set-Content $Counter (1 + [int](Get-Content $Counter -ErrorAction SilentlyContinue)); throw 'getaddrinfo ENOTFOUND registry.npmjs.org' } }
+        Get-Tries 'Always' | Should -Be 2
+        $Run.Results['Always'] | Should -BeLike 'FAILED (getaddrinfo*'
+    }
+    It "doesn't retry when RetryOnNetworkError is off" {
+        $Run.Settings.RetryOnNetworkError = $false
+        & $quiet (New-FlakyStep 'Off' 'ETIMEDOUT')
+        Get-Tries 'Off' | Should -Be 1
+        $Run.Settings.RetryOnNetworkError = $true
+    }
+    It 'recognises <Show>' -ForEach @(
+        @{ Show = 'winget';         Line = 'InternetOpenUrl() failed. 0x80072efd : unknown error' }
+        @{ Show = 'Windows Update'; Line = 'Exception from HRESULT: 0x8024402C' }
+        @{ Show = 'pip';            Line = "WARNING: Retrying (Retry(total=0)) after connection broken by 'NewConnectionError'" }
+        @{ Show = 'npm';            Line = 'npm error code ECONNRESET' }
+        @{ Show = 'a gateway error'; Line = 'The remote server returned an error: (503) Server Unavailable.' }
+        @{ Show = 'DNS';            Line = 'The remote name could not be resolved: ''aka.ms''' }
+    ) { Test-NetworkFailure @($Line) | Should -BeTrue }
+    It 'ignores <Show>' -ForEach @(
+        @{ Show = 'a missing package'; Line = 'No package found matching input criteria.' }
+        @{ Show = 'an exit code';      Line = 'exit code 1' }
+        @{ Show = 'a version number';  Line = 'Version 1.5030.2' }
+    ) { Test-NetworkFailure @($Line) | Should -BeFalse }
+}
+
 Describe 'Check mode' {
     It 'a step without Check has nothing to run' {
         ConvertTo-CheckStep @{ Name = 'x'; Run = { 'run' } } | Should -BeNullOrEmpty

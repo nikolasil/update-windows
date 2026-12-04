@@ -123,6 +123,18 @@ function Test-IgnoredWarning([string]$Line) {
     $Line -match '(?i)DeprecationWarning|--trace-deprecation'
 }
 
+# Output that suggests a step failed because of the network (no connection, a timeout, a server
+# that didn't answer) rather than because of the step itself - worth one more try.
+function Test-NetworkFailure([string[]]$Lines) {
+    $pattern = '(?i)timed? ?out|could ?n.t (resolve|connect)|connection (was )?(reset|refused|closed|aborted)|' +
+               'name (or service )?not (known|resolved)|no such host|network (is )?unreachable|temporary failure|' +
+               'unable to connect|remote name could not be resolved|internet connection|' +
+               'ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|getaddrinfo|' +
+               'Max retries exceeded|NewConnectionError|ReadTimeoutError|SSL(Error| connection)|' +
+               '\b(502|503|504)\b|0x80072(EE2|EE7|EFD|EFE|F8F|F78)|0x8024402[0-9A-F]|0x80244022|0x8A15000F|InternetOpenUrl'
+    @(@($Lines) -match $pattern).Count -gt 0
+}
+
 # Runs one step: shows its output, writes it to the step's log for today, stops it after its
 # time limit, and records the result in $Run.Results (its note in $Run.Notes, its minutes in $Run.Minutes).
 function Invoke-Step([hashtable]$Step) {
@@ -134,53 +146,69 @@ function Invoke-Step([hashtable]$Step) {
     Write-Host "=== $name ===" -ForegroundColor Cyan
     Write-Log $log "===== Run started $($start.ToString('yyyy-MM-dd HH:mm:ss')) ====="
 
-    $out  = New-Object 'System.Management.Automation.PSDataCollection[psobject]'
-    $exec = Start-StepRunspace $Step $out
+    # A step that fails with what looks like a network error (Test-NetworkFailure) gets one more
+    # try after NetworkRetryDelaySeconds, unless RetryOnNetworkError is off.
+    for ($attempt = 1; ; $attempt++) {
+        $out  = New-Object 'System.Management.Automation.PSDataCollection[psobject]'
+        $exec = Start-StepRunspace $Step $out
+        $tryStart = Get-Date
 
-    # Handles new output lines; dot-sourced below so it can update these variables.
-    $seen = 0; $warned = $false; $note = $null
-    $drain = {
-        while ($seen -lt $out.Count) {
-            $line = [string]$out[$seen]; $seen++
-            if ($line -match '^##note: (.*)$') { $note = $Matches[1]; continue }   # from Set-StepNote
-            Write-Host $line
-            # Keep spinner/progress-bar lines out of the report.
-            if ($line -notmatch '^\s*[-\\|/]?\s*$' -and $line -notmatch "[$([char]0x2588)$([char]0x2592)]") { Write-Log $log $line }
-            if ($line -match '(?i)(^|[\s:])warn(ing)?\b' -and -not (Test-IgnoredWarning $line)) { $warned = $true }
+        # Handles new output lines; dot-sourced below so it can update these variables.
+        $seen = 0; $warned = $false; $note = $null; $lines = New-Object 'System.Collections.Generic.List[string]'
+        $drain = {
+            while ($seen -lt $out.Count) {
+                $line = [string]$out[$seen]; $seen++
+                if ($line -match '^##note: (.*)$') { $note = $Matches[1]; continue }   # from Set-StepNote
+                Write-Host $line
+                $lines.Add($line)
+                # Keep spinner/progress-bar lines out of the report.
+                if ($line -notmatch '^\s*[-\\|/]?\s*$' -and $line -notmatch "[$([char]0x2588)$([char]0x2592)]") { Write-Log $log $line }
+                if ($line -match '(?i)(^|[\s:])warn(ing)?\b' -and -not (Test-IgnoredWarning $line)) { $warned = $true }
+            }
         }
-    }
 
-    $timedOut = $false
-    while (-not $exec.Handle.IsCompleted) {
-        . $drain
-        if (((Get-Date) - $start).TotalMinutes -ge $timeout) { $timedOut = $true; break }
-        Start-Sleep -Milliseconds 200
-    }
-
-    $cleanUp = $true
-    if ($timedOut) {
-        Write-Host "Step took longer than $timeout min - stopping it." -ForegroundColor Red
-        $stop = $exec.PowerShell.BeginStop($null, $null)
-        Stop-ChildProcesses
-        # If the step won't stop (e.g. stuck inside Windows), leave it behind and move on.
-        $cleanUp = $stop.AsyncWaitHandle.WaitOne(30000)
-        . $drain
-        $status = "FAILED (timed out after $timeout min)"
-    } else {
-        try {
-            [void]$exec.PowerShell.EndInvoke($exec.Handle)
+        $timedOut = $false
+        while (-not $exec.Handle.IsCompleted) {
             . $drain
-            $code = $exec.Runspace.SessionStateProxy.GetVariable('LASTEXITCODE')
-            if ($code -and $code -ne 0) { throw "exit code $code" }
-            $status = if ($warned) { 'OK (warnings)' } else { 'OK' }
-        } catch {
-            . $drain
-            $err = $_.Exception
-            while ($err -is [System.Management.Automation.MethodInvocationException] -and $err.InnerException) { $err = $err.InnerException }
-            $status = "FAILED ($($err.Message))"
+            if (((Get-Date) - $tryStart).TotalMinutes -ge $timeout) { $timedOut = $true; break }
+            Start-Sleep -Milliseconds 200
         }
+
+        $cleanUp = $true
+        if ($timedOut) {
+            Write-Host "Step took longer than $timeout min - stopping it." -ForegroundColor Red
+            $stop = $exec.PowerShell.BeginStop($null, $null)
+            Stop-ChildProcesses
+            # If the step won't stop (e.g. stuck inside Windows), leave it behind and move on.
+            $cleanUp = $stop.AsyncWaitHandle.WaitOne(30000)
+            . $drain
+            $status = "FAILED (timed out after $timeout min)"
+        } else {
+            try {
+                [void]$exec.PowerShell.EndInvoke($exec.Handle)
+                . $drain
+                $code = $exec.Runspace.SessionStateProxy.GetVariable('LASTEXITCODE')
+                if ($code -and $code -ne 0) { throw "exit code $code" }
+                $status = if ($warned) { 'OK (warnings)' } else { 'OK' }
+            } catch {
+                . $drain
+                $err = $_.Exception
+                while ($err -is [System.Management.Automation.MethodInvocationException] -and $err.InnerException) { $err = $err.InnerException }
+                $status = "FAILED ($($err.Message))"
+                $lines.Add($err.Message)
+            }
+        }
+        if ($cleanUp) { $exec.PowerShell.Dispose(); $exec.Runspace.Dispose() }
+
+        $retry = $attempt -eq 1 -and -not $timedOut -and $status -like 'FAILED*' -and
+                 $Run.Settings.RetryOnNetworkError -and (Test-NetworkFailure $lines)
+        if (-not $retry) { break }
+        $delay = [int]$Run.Settings.NetworkRetryDelaySeconds
+        Write-Host "That looks like a network problem - trying again in $delay seconds." -ForegroundColor Yellow
+        Write-Log $log "----- $status; looks like a network problem, trying again in $delay s -----"
+        Start-Sleep -Seconds $delay
     }
-    if ($cleanUp) { $exec.PowerShell.Dispose(); $exec.Runspace.Dispose() }
+    if ($attempt -gt 1 -and $status -like 'OK*') { $note = "$(if ($note) { "$note " })(worked on the second try)".Trim() }
 
     $Run.Results[$name] = $status
     $mins = [math]::Round(((Get-Date) - $start).TotalMinutes, 1)

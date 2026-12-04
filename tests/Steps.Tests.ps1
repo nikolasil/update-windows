@@ -208,6 +208,53 @@ Describe 'VS Code extensions' {
     }
 }
 
+Describe 'Browsers' {
+    BeforeAll { $step = Get-TestStep 'Browsers' }
+    It 'warns about a browser a whole version behind, and notes a newer patch' {
+        Mock Get-InstalledBrowsers { @{ Name = 'Chrome'; Version = '158.0.8127.91' }, @{ Name = 'Edge'; Version = '157.0.4300.10' }, @{ Name = 'Firefox'; Version = '161.0.1' } }
+        Mock Get-LatestBrowserVersion { @{ Chrome = '158.0.8127.108'; Edge = '158.0.4370.61'; Firefox = '161.0.1' }[$Name] }
+        $r = Invoke-StepBody $step
+        $r.Note | Should -Be 'Chrome 158.0.8127.108 available, Edge 157.0.4300.10 behind 158.0.4370.61, Firefox up to date'
+        @($r.Output -like 'WARNING:*') | Should -HaveCount 1
+        $r.Output -like 'WARNING: Edge*' | Should -Not -BeNullOrEmpty
+    }
+    It "says so when it can't look up a version" {
+        Mock Get-InstalledBrowsers { @{ Name = 'Chrome'; Version = '158.0.8127.91' } }
+        Mock Get-LatestBrowserVersion { $null }
+        (Invoke-StepBody $step).Note | Should -Be 'Chrome 158.0.8127.91 (couldn''t check)'
+    }
+    It 'is fine without any of the browsers' {
+        Mock Get-InstalledBrowsers { }
+        (Invoke-StepBody $step).Note | Should -Be 'none of Chrome, Edge or Firefox installed'
+    }
+
+    Context 'looking up the current version' {
+        It "Chrome: the release most users get, not the newest one being tried out" {
+            Mock Invoke-RestMethod { @{ releases = @(
+                @{ version = '159.0.8154.58'; fraction = 0.005 }, @{ version = '158.0.8127.108'; fraction = 1 }, @{ version = '157.0.8103.81'; fraction = 0 }) } }
+            Get-LatestBrowserVersion 'Chrome' | Should -Be '158.0.8127.108'
+        }
+        It 'Edge: the newest stable Windows x64 release' {
+            Mock Invoke-RestMethod { @(
+                @{ Product = 'Beta'; Releases = @(@{ Platform = 'Windows'; Architecture = 'x64'; ProductVersion = '159.0.1.1' }) }
+                @{ Product = 'Stable'; Releases = @(
+                    @{ Platform = 'MacOS'; Architecture = 'universal'; ProductVersion = '158.0.9999.1' }
+                    @{ Platform = 'Windows'; Architecture = 'x64'; ProductVersion = '158.0.4370.61' }
+                    @{ Platform = 'Windows'; Architecture = 'x64'; ProductVersion = '158.0.4370.9' }) }) }
+            Get-LatestBrowserVersion 'Edge' | Should -Be '158.0.4370.61'
+        }
+        It 'Firefox: the latest release, or the latest ESR for an ESR install' {
+            Mock Invoke-RestMethod { @{ LATEST_FIREFOX_VERSION = '161.0.1'; FIREFOX_ESR = '140.5.0esr' } }
+            Get-LatestBrowserVersion 'Firefox' '160.0' | Should -Be '161.0.1'
+            Get-LatestBrowserVersion 'Firefox' '140.3.1' | Should -Be '140.5.0'
+        }
+        It 'gives $null when the lookup fails' {
+            Mock Invoke-RestMethod { throw 'The remote name could not be resolved' }
+            Get-LatestBrowserVersion 'Chrome' | Should -BeNullOrEmpty
+        }
+    }
+}
+
 Describe 'Node.js' {
     It 'checks whether a newer LTS line is out' {
         Set-Fake node { 'v20.5.0' }

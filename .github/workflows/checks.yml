@@ -12,7 +12,7 @@ jobs:
   checks:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The script targets Windows PowerShell 5.1, so everything runs in it too.
       # A download from the PowerShell Gallery sometimes arrives cut off, so each install is retried.
@@ -49,7 +49,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results
           path: tests/test-results.xml
