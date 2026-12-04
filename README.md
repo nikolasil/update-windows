@@ -20,8 +20,8 @@ shows a summary and a Windows notification (click it to open the run's report), 
 .\update.cmd -Only winget,pip         # run only steps whose names contain these words
 .\update.cmd -Skip docker,"Disk cleanup"
 .\update.cmd -History                 # open the history of past runs
-.\update.cmd -Schedule                # run every week by itself
-.\update.cmd -Unschedule              # stop the weekly runs
+.\update.cmd -Schedule                # run by itself on a schedule (same as enable-schedule.cmd)
+.\update.cmd -Unschedule              # stop the scheduled runs (same as disable-schedule.cmd)
 .\update.cmd -Unattended              # never wait for Enter
 ```
 
@@ -32,13 +32,15 @@ go in `settings.local.psd1` next to it, which overrides `settings.psd1` and isn'
 @{ PushNotifyUrl = 'https://ntfy.sh/<a long random topic name>' }
 ```
 
-### Weekly runs
+### Scheduled runs
 
-`update.cmd -Schedule` adds a Task Scheduler task (`Update Windows (update-windows)`) that runs
-`update.ps1 -Unattended` as administrator on `ScheduleDays` at `ScheduleTime` (Sunday 03:00 by
-default). It runs while you're signed in, so its window and notification show up. It wakes the PC
-from sleep and doesn't start on battery. If the PC was off, it runs as soon as possible afterwards.
-Run `-Schedule` again after changing those settings; `-List` shows the next run.
+Double-click `enable-schedule.cmd` (or run `update.cmd -Schedule`) to add a Task Scheduler task
+(`Update Windows (update-windows)`) that runs `update.ps1 -Unattended` as administrator on
+`ScheduleDays` at `ScheduleTime` (Sunday 03:00 by default; list all seven days for every day). It
+runs while you're signed in, so its window and notification show up. It wakes the PC from sleep
+and doesn't start on battery. If the PC was off, it runs as soon as possible afterwards. Run
+`enable-schedule.cmd` again after changing those settings; `-List` shows the next run.
+`disable-schedule.cmd` (or `update.cmd -Unschedule`) stops the scheduled runs.
 
 When updates need a restart, `RestartWhenNeeded` decides: `'ask'` (the default; scheduled runs
 only say so), `'never'`, or `'auto'` (restart after `RestartDelayMinutes`; `shutdown /a` cancels).
@@ -73,6 +75,7 @@ disabled, or another installation is running. `-Check` only needs the internet.
 | Path | What it is |
 |---|---|
 | `update.cmd` | Double-click launcher; passes options through to `update.ps1`. |
+| `enable-schedule.cmd`, `disable-schedule.cmd` | Double-click to switch the scheduled runs on or off. |
 | `update.ps1` | Entry point: admin check, settings, lock, checks, app lists, the steps, summary. |
 | `settings.psd1` | Your settings. Defaults are in `Get-DefaultSettings` in `lib\Session.ps1`. |
 | `steps\` | One file per step, run in file-name order: updates up to `799`, health checks `800`-`899`, disk cleanup `900`. |

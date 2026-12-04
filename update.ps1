@@ -63,9 +63,11 @@ $LogRoot  = $Run.LogRoot
 
 if ($Schedule) {
     Register-UpdateTask $PSCommandPath $Settings
-    Write-Host "Updates will run every $($Settings.ScheduleDays -join ', ') at $($Settings.ScheduleTime) (while you're signed in)." -ForegroundColor Green
+    $days = if (@($Settings.ScheduleDays | Select-Object -Unique).Count -ge 7) { 'day' } else { $Settings.ScheduleDays -join ', ' }
+    Write-Host "Updates will run every $days at $($Settings.ScheduleTime) (while you're signed in)." -ForegroundColor Green
     Write-Host (Get-UpdateTaskStatus)
-    Write-Host 'Change ScheduleDays / ScheduleTime in settings.psd1, then run "update.cmd -Schedule" again.'
+    Write-Host 'To change it: edit ScheduleDays / ScheduleTime in settings.psd1, then run enable-schedule.cmd again.'
+    Write-Host 'To stop it: disable-schedule.cmd'
     Wait-ForUser 'Press Enter to close'
     exit
 }

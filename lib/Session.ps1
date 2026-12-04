@@ -123,7 +123,7 @@ function Unregister-UpdateTask {
 # One line about the scheduled task, for -List and -Schedule.
 function Get-UpdateTaskStatus {
     $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-    if (-not $task) { return 'Not scheduled. Run "update.cmd -Schedule" to run it every week.' }
+    if (-not $task) { return 'Not scheduled. Double-click enable-schedule.cmd to run it on a schedule.' }
     $info = $task | Get-ScheduledTaskInfo
     $line = "Scheduled: $($task.State)"
     if ($info.NextRunTime) { $line += ", next run $($info.NextRunTime.ToString('ddd yyyy-MM-dd HH:mm'))" }

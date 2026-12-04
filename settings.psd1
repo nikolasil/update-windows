@@ -2,7 +2,7 @@
 # For private values (PushNotifyUrl), create settings.local.psd1 next to this file with just those
 # lines inside @{ }. It overrides this file and is not committed to git.
 @{
-    # ----- Schedule (run "update.cmd -Schedule" after changing these) -----
+    # ----- Schedule (run enable-schedule.cmd after changing these) -----
 
     # Days and time for the weekly unattended run. It runs while you're signed in; if the PC was
     # off at that time, it runs as soon as possible afterwards. It doesn't start on battery.
