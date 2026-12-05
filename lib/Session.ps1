@@ -412,6 +412,89 @@ function Register-LinkHandler([string]$ScriptPath) {
     Set-ItemProperty -LiteralPath "$key\shell\open\command" -Name '(default)' -Value $command
 }
 
+# ----- Removing it from this PC (uninstall.cmd) -----
+
+# Whether the Event Log has the source runs write to ("UpdateWindows"; see lib\Alerts.ps1).
+function Test-EventSource([string]$Source) {
+    try { [Diagnostics.EventLog]::SourceExists($Source) } catch { $false }
+}
+
+# The running copies of this script that stay open: the tray icon and the morning summary's waiter.
+function Get-ScriptProcesses([string]$ScriptPath) {
+    @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
+        $_.ProcessId -ne $PID -and "$($_.CommandLine)".IndexOf($ScriptPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and "$($_.CommandLine)" -match ' -(Tray|MorningSummary)\b'
+    })
+}
+
+# What this script has set up on the PC, outside its folder: @{ Kind; Label; Target } for each that's
+# there. Kinds: Task, Process, Shortcut, Link, EventSource.
+function Get-UninstallItems([string]$Root) {
+    $script = Join-Path $Root 'update.ps1'
+    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+        [pscustomobject]@{ Kind = 'Task'; Label = "The scheduled runs (Task Scheduler: $TaskName)"; Target = $TaskName }
+    }
+    foreach ($p in Get-ScriptProcesses $script) {
+        $what = if ("$($p.CommandLine)" -match ' -Tray\b') { 'The tray icon' } else { 'The morning summary, waiting for someone to be back' }
+        [pscustomobject]@{ Kind = 'Process'; Label = "$what (running now)"; Target = $p.ProcessId }
+    }
+    $shortcuts = Get-ShortcutPaths
+    if (Test-Path -LiteralPath $shortcuts.Desktop) { [pscustomobject]@{ Kind = 'Shortcut'; Label = "The 'Update Windows' shortcut on the desktop"; Target = $shortcuts.Desktop } }
+    if (Test-Path -LiteralPath $shortcuts.Tray) { [pscustomobject]@{ Kind = 'Shortcut'; Label = 'The tray icon at sign-in (a shortcut in the Startup folder)'; Target = $shortcuts.Tray } }
+    # Only when it opens this copy, not another one somewhere else.
+    $command = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\update-windows\shell\open\command' -ErrorAction SilentlyContinue).'(default)'
+    if ("$command".IndexOf($script, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        [pscustomobject]@{ Kind = 'Link'; Label = "The reports' Go back links (update-windows: links)"; Target = 'HKCU:\Software\Classes\update-windows' }
+    }
+    if (Test-EventSource $EventSource) {
+        [pscustomobject]@{ Kind = 'EventSource'; Label = "The Event Log source '$EventSource' (its past entries stay in the log)"; Target = $EventSource }
+    }
+}
+
+# Removes one item from Get-UninstallItems. Returns $null when done, or why it couldn't.
+function Remove-UninstallItem($Item) {
+    try {
+        switch ($Item.Kind) {
+            'Task' { [void](Unregister-UpdateTask) }
+            'Process' { Stop-Process -Id $Item.Target -Force -ErrorAction Stop }
+            'Shortcut' { Remove-Item -LiteralPath $Item.Target -Force -ErrorAction Stop }
+            'Link' { Remove-Item -LiteralPath $Item.Target -Recurse -Force -ErrorAction Stop }
+            'EventSource' { Remove-EventLog -Source $Item.Target -ErrorAction Stop }
+        }
+        $null
+    } catch { "$_" }
+}
+
+# update.cmd -Uninstall (uninstall.cmd): lists what's set up, removes it when you say so, then
+# offers to move the logs folder to the Recycle Bin. The script's own folder is left for you to delete.
+function Invoke-Uninstall([string]$Root, [string]$LogRoot) {
+    if (Test-RunInProgress) { Write-Host 'An update run is going on. Let it finish first.' -ForegroundColor Yellow; return }
+    $items = @(Get-UninstallItems $Root)
+    if ($items.Count) {
+        Write-Host 'Update Windows has set up these on this PC:'
+        foreach ($i in $items) { Write-Host "  - $($i.Label)" }
+        Write-Host ''
+        if ((Read-Host 'Remove them? (y/N)') -notmatch '^y') { Write-Host 'Nothing was removed.'; return }
+        foreach ($i in $items) {
+            $problem = Remove-UninstallItem $i
+            if ($problem) { Write-Host "  Couldn't remove: $($i.Label) - $problem" -ForegroundColor Yellow }
+            else { Write-Host "  Removed: $($i.Label)" -ForegroundColor Green }
+        }
+    } else {
+        Write-Host 'Nothing is set up outside this folder (no schedule, shortcuts, tray icon, links or Event Log source).'
+    }
+    if (Test-Path -LiteralPath $LogRoot) {
+        Write-Host ''
+        $size = Format-Size (Get-RunDataSize @(Get-Item -LiteralPath $LogRoot))
+        if ((Read-Host "Also move the logs folder ($LogRoot, ${size}: reports, history, app lists and driver backups) to the Recycle Bin? (y/N)") -match '^y') {
+            if (Clear-RunData @(Get-Item -LiteralPath $LogRoot)) { Write-Host "  Some of it is in use and stayed: $LogRoot" -ForegroundColor Yellow }
+            else { Write-Host '  Moved to the Recycle Bin.' -ForegroundColor Green }
+        }
+    }
+    Write-Host ''
+    Write-Host "To finish, delete this folder: $Root" -ForegroundColor Cyan
+    if (Test-Path -LiteralPath (Join-Path $Root 'settings.local.psd1')) { Write-Host 'Your own settings are in settings.local.psd1 there; keep a copy if you may want them again.' }
+}
+
 # ----- Doctor (update.cmd -Doctor) -----
 
 # Quick checks of what runs depend on, each @{ Status = 'ok' | 'warn' | 'fail'; Check; Detail (what

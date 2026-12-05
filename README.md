@@ -22,6 +22,7 @@ on the PC, checks the PC's health and security, cleans up, and writes a report o
 | `settings.cmd` | Change the settings in a window. |
 | `enable-schedule.cmd` / `disable-schedule.cmd` | Switch the scheduled runs on or off (Sunday 03:00 by default). |
 | `tray.cmd` | A dot by the clock: green, yellow or red for the last run, blue while one runs. |
+| `uninstall.cmd` | Removes what it set up on this PC: the scheduled runs, the shortcuts, the tray icon, the reports' Go back links and the Event Log source. Lists them and asks first; then offers to move `update-logs\` to the Recycle Bin. Delete the folder afterwards. Also in the menu (Setup). |
 
 Logs, reports and history go to `update-logs\`.
 
@@ -270,6 +271,7 @@ say so, with the line of its output that most likely says why.
 .\update.cmd -Window Biggest          # one of the menu's windows by itself
 .\update.cmd -Schedule                # run on a schedule (enable-schedule.cmd)
 .\update.cmd -Unschedule              # stop the scheduled runs (disable-schedule.cmd)
+.\update.cmd -Uninstall               # remove what it set up on this PC (uninstall.cmd)
 .\update.cmd -Unattended              # never wait for Enter
 .\update.cmd -Doctor                  # check winget, the internet, the schedule, settings and space
 ```
@@ -278,7 +280,7 @@ say so, with the line of its output that most likely says why.
 
 | Path | What it is |
 |---|---|
-| `update.cmd`, `menu.cmd`, `settings.cmd`, `tray.cmd`, `enable-schedule.cmd`, `disable-schedule.cmd` | Double-click launchers. |
+| `update.cmd`, `menu.cmd`, `settings.cmd`, `tray.cmd`, `enable-schedule.cmd`, `disable-schedule.cmd`, `uninstall.cmd` | Double-click launchers. |
 | `update.ps1` | Entry point: admin check, settings, lock, checks, app lists, the steps, summary. |
 | `settings.psd1` | The settings, with a comment on each. Defaults are in `Get-DefaultSettings` in `lib\Session.ps1`. |
 | `steps\` | One file per step, run in file-name order: updates up to `799`, checks `800`-`899`, cleanup `900`. |

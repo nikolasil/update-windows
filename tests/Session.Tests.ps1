@@ -305,3 +305,84 @@ Describe 'Doctor' {
         "$out" | Should -BeLike '*OK *winget*v1*FIX *Internet*down*1 thing(s) to look at.*'
     }
 }
+
+Describe 'Removing it from this PC' {
+    BeforeAll {
+        $root = Join-Path $TestTemp 'uw-root'
+        $script = Join-Path $root 'update.ps1'
+        $desktop = Join-Path $TestTemp 'Update Windows.lnk'
+        $startup = Join-Path $TestTemp 'Update Windows tray.lnk'
+    }
+    BeforeEach {
+        Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = $TaskName } }
+        Mock Get-CimInstance {
+            [pscustomobject]@{ ProcessId = 11; CommandLine = "powershell.exe -File `"$script`" -Tray" }
+            [pscustomobject]@{ ProcessId = 12; CommandLine = "powershell.exe -File `"$script`" -Menu" }
+            [pscustomobject]@{ ProcessId = 13; CommandLine = 'powershell.exe -File "C:\other\update.ps1" -Tray' }
+            [pscustomobject]@{ ProcessId = $PID; CommandLine = "powershell.exe -File `"$script`" -MorningSummary" }
+        }
+        Mock Get-ShortcutPaths { @{ Desktop = $desktop; Tray = $startup } }
+        Mock Get-ItemProperty { [pscustomobject]@{ '(default)' = "powershell.exe -File `"$script`" -Link `"%1`"" } }
+        Mock Test-EventSource { $true }
+        Set-Content -LiteralPath $desktop -Value 'x'
+        Remove-Item -LiteralPath $startup -ErrorAction SilentlyContinue
+    }
+
+    It 'lists what this copy set up: the schedule, its tray icon, a shortcut, the links and the Event Log source' {
+        $items = @(Get-UninstallItems $root)
+        @($items | ForEach-Object Kind) | Should -Be @('Task', 'Process', 'Shortcut', 'Link', 'EventSource')
+        ($items | Where-Object Kind -eq 'Process').Target | Should -Be 11
+        ($items | Where-Object Kind -eq 'Shortcut').Target | Should -Be $desktop
+    }
+    It "leaves out another copy's links and what isn't there" {
+        Mock Get-ItemProperty { [pscustomobject]@{ '(default)' = 'powershell.exe -File "C:\other\update.ps1" -Link "%1"' } }
+        Mock Get-ScheduledTask { }
+        Mock Test-EventSource { $false }
+        Mock Get-CimInstance { }
+        @(Get-UninstallItems $root | ForEach-Object Kind) | Should -Be @('Shortcut')
+    }
+    It 'removes each kind, and says why when it could not' {
+        Mock Unregister-UpdateTask { $true }
+        Mock Stop-Process { throw 'Access is denied' }
+        Mock Remove-EventLog { }
+        Remove-UninstallItem ([pscustomobject]@{ Kind = 'Task'; Target = $TaskName }) | Should -BeNullOrEmpty
+        Remove-UninstallItem ([pscustomobject]@{ Kind = 'Shortcut'; Target = $desktop }) | Should -BeNullOrEmpty
+        $desktop | Should -Not -Exist
+        Remove-UninstallItem ([pscustomobject]@{ Kind = 'EventSource'; Target = 'UpdateWindows' }) | Should -BeNullOrEmpty
+        Remove-UninstallItem ([pscustomobject]@{ Kind = 'Process'; Target = 11 }) | Should -BeLike '*Access is denied*'
+        Should -Invoke Unregister-UpdateTask -Times 1 -Exactly
+        Should -Invoke Remove-EventLog -Times 1 -Exactly -ParameterFilter { $Source -eq 'UpdateWindows' }
+    }
+    Context 'uninstall.cmd' {
+        BeforeEach {
+            Mock Write-Host { }
+            Mock Test-RunInProgress { $false }
+            Mock Get-UninstallItems { [pscustomobject]@{ Kind = 'Task'; Label = 'The scheduled runs'; Target = 'x' } }
+            Mock Remove-UninstallItem { }
+            Mock Clear-RunData { 0 }
+            $logs = Join-Path $TestTemp 'uw-logs'
+            New-Item -ItemType Directory -Force -Path $logs | Out-Null
+        }
+        It 'removes nothing unless you say yes' {
+            Mock Read-Host { 'n' }
+            Invoke-Uninstall $root $logs
+            Should -Invoke Remove-UninstallItem -Times 0 -Exactly
+            Should -Invoke Clear-RunData -Times 0 -Exactly
+        }
+        It 'removes everything after a yes, and the logs only after a second yes' {
+            Mock Read-Host { if ($Prompt -like 'Remove them*') { 'y' } else { 'n' } }
+            Invoke-Uninstall $root $logs
+            Should -Invoke Remove-UninstallItem -Times 1 -Exactly
+            Should -Invoke Clear-RunData -Times 0 -Exactly
+            Mock Read-Host { 'y' }
+            Invoke-Uninstall $root $logs
+            Should -Invoke Clear-RunData -Times 1 -Exactly
+        }
+        It 'does nothing while a run is going on' {
+            Mock Test-RunInProgress { $true }
+            Mock Read-Host { 'y' }
+            Invoke-Uninstall $root $logs
+            Should -Invoke Get-UninstallItems -Times 0 -Exactly
+        }
+    }
+}

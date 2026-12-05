@@ -71,6 +71,8 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = "The tray icon no longer starts when you sign in (close the running one from its right-click menu)." } }
         else { @{ Key = 'tray'; Tab = 'Setup'; Label = 'Show the tray icon'; Action = 'Tray'
            Help = 'A dot by the clock - green, yellow or red for the last run - now and whenever you sign in.' } }
+        @{ Key = 'uninstall'; Tab = 'Setup'; Label = 'Remove Update Windows from this PC'; Args = @('-Uninstall')
+           Help = 'Lists what it set up (the schedule, shortcuts, tray icon, Go back links, Event Log source) and removes it when you say so; the logs only if you want. Then you delete the folder.' }
     )
 }
 

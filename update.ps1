@@ -11,6 +11,7 @@
 #   -Window Biggest       one of the menu's windows by itself (the tray icon's Open menu)
 #   -Schedule             run by itself on ScheduleDays at ScheduleTime (enable-schedule.cmd)
 #   -Unschedule           stop the scheduled runs (disable-schedule.cmd)
+#   -Uninstall            remove what the script set up on this PC (uninstall.cmd)
 #   -Unattended           never wait for Enter (used by the scheduled runs)
 #
 # The steps themselves live in steps\ (one file each, run in file-name order); see README.md.
@@ -26,6 +27,7 @@ param(
     [Alias('Settings')][switch]$EditSettings,   # $Settings is the settings themselves
     [switch]$Schedule,
     [switch]$Unschedule,
+    [switch]$Uninstall,
     [switch]$Unattended,
     [switch]$MorningSummary,  # used by scheduled runs: show the last run's results once someone is back
     [switch]$Tray,            # the status icon by the clock (tray.cmd)
@@ -138,6 +140,12 @@ if ($Schedule) {
 if ($Unschedule) {
     if (Unregister-UpdateTask) { Write-Host 'The scheduled runs are switched off.' -ForegroundColor Green } else { Write-Host 'There were no scheduled runs.' }
     Wait-ForUser 'Press Enter to close'
+    exit
+}
+
+if ($Uninstall) {
+    Invoke-Uninstall $PSScriptRoot $Run.LogRoot
+    Read-Host 'Press Enter to close' | Out-Null
     exit
 }
 
