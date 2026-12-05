@@ -540,6 +540,41 @@ Describe 'Flutter' {
         (Invoke-StepBody (Get-TestStep 'Flutter')).Note | Should -Be '3.1.0 -> 3.2.0'
         Remove-Variable flutterCalls -Scope Global
     }
+    Context 'with changes in its own folder' {
+        BeforeEach {
+            # The first upgrade refuses over the changes; one after they're put back works.
+            $global:flutterUpgrades = 0
+            Set-Fake flutter {
+                $global:LASTEXITCODE = 0
+                if ($args -contains '--machine') { '{"frameworkVersion":"3.50.1","flutterRoot":"C:\\flutter\\flutter"}' }
+                elseif ($args -contains 'upgrade') {
+                    $global:flutterUpgrades++
+                    if ($global:flutterUpgrades -eq 1) { 'Your flutter checkout has local changes that would be erased by upgrading.'; $global:LASTEXITCODE = 1 }
+                }
+            }
+        }
+        AfterEach { Remove-Variable flutterUpgrades -Scope Global -ErrorAction SilentlyContinue }
+        It 'puts back its pubspec.lock and upgrades again' {
+            $global:gitCalls = [Collections.Generic.List[string]]::new()
+            Mock git { $global:gitCalls.Add((@($args | ForEach-Object { $_ }) -join ' ')); if ($args -contains 'status') { ' M pubspec.lock'; ' M packages/flutter_tools/pubspec.lock' } }
+            $r = Invoke-StepBody (Get-TestStep 'Flutter')
+            $global:gitCalls | Should -Contain '-C C:\flutter\flutter checkout -- pubspec.lock packages/flutter_tools/pubspec.lock'
+            Remove-Variable gitCalls -Scope Global
+            $global:flutterUpgrades | Should -Be 2
+            $r.Note | Should -Be 'already current (3.50.1)'
+            $r.Output | Should -Contain "Putting back Flutter's own pubspec.lock, packages/flutter_tools/pubspec.lock (changed in C:\flutter\flutter), then upgrading again."
+        }
+        It 'leaves other changes alone, and says what they are' {
+            $global:gitCalls = [Collections.Generic.List[string]]::new()
+            Mock git { $global:gitCalls.Add((@($args | ForEach-Object { $_ }) -join ' ')); if ($args -contains 'status') { ' M pubspec.lock'; ' M packages/flutter/lib/src/widgets/text.dart' } }
+            $r = Invoke-StepBody (Get-TestStep 'Flutter')
+            @($global:gitCalls | Where-Object { $_ -like '*checkout*' }) | Should -HaveCount 0
+            Remove-Variable gitCalls -Scope Global
+            $global:flutterUpgrades | Should -Be 1
+            $r.Note | Should -Be 'not upgraded: files changed in C:\flutter\flutter (pubspec.lock, packages/flutter/lib/src/widgets/text.dart)'
+            $r.ExitCode | Should -Be 1
+        }
+    }
 }
 
 Describe 'Windows Update' {
