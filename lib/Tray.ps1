@@ -136,7 +136,7 @@ function Show-TrayIcon([string]$Root) {
     $tray.Visible = $true
     $timer = New-Object Windows.Forms.Timer
     $timer.Interval = 20000
-    $timer.add_Tick({ . $refresh })
+    $timer.add_Tick({ try { . $refresh } catch { Write-WindowError 'Tray icon' $_ } })
     $timer.Start()
     try { [Windows.Forms.Application]::Run() }
     finally { $timer.Dispose(); $tray.Dispose(); $single.ReleaseMutex() }

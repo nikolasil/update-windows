@@ -386,3 +386,17 @@ Describe 'Removing it from this PC' {
         }
     }
 }
+
+Describe 'Errors in the windows' {
+    It "writes a timer's error, with where it happened, to window-errors.log" {
+        try { $null[0] } catch { Write-WindowError 'Dashboard' $_ }
+        $text = Get-Content -LiteralPath (Join-Path $Run.LogRoot 'window-errors.log') -Raw
+        $text | Should -Match 'Dashboard: Cannot index into a null array'
+        $text | Should -Match 'Session\.Tests\.ps1'
+    }
+    It 'never fails itself' {
+        $saved = $Run.LogRoot
+        try { $Run.LogRoot = 'Z:\no\such\folder\*'; { Write-WindowError 'x' 'y' } | Should -Not -Throw }
+        finally { $Run.LogRoot = $saved }
+    }
+}

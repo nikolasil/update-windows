@@ -462,10 +462,10 @@ function Show-Menu([string]$Root) {
     }
     # A run may start or finish meanwhile, from here or elsewhere: keep the status current.
     $timer = New-Object Windows.Forms.Timer -Property @{ Interval = 5000 }
-    $timer.add_Tick({ Update-MenuForm $ui })
+    $timer.add_Tick({ try { Update-MenuForm $ui } catch { Write-WindowError 'Menu' $_ } })
     # The space the cleanup would free shows up as soon as it's measured.
     $soon = New-Object Windows.Forms.Timer -Property @{ Interval = 1000 }
-    $soon.add_Tick({ if ($ui.Cleanup.Job) { Update-MenuCleanup $ui $false } })
+    $soon.add_Tick({ try { if ($ui.Cleanup.Job) { Update-MenuCleanup $ui $false } } catch { $soon.Stop(); Write-WindowError 'Menu (cleanup size)' $_ } })
     Update-MenuForm $ui
     $timer.Start(); $soon.Start()
     Set-ConsoleVisible $false

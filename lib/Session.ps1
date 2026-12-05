@@ -22,6 +22,17 @@ function Restart-Elevated([string]$ScriptPath, [hashtable]$Options) {
     Start-Process powershell -Verb RunAs -ArgumentList (Get-RelaunchArguments $ScriptPath $Options)
 }
 
+# For the windows' and the tray icon's timers: an error there would show .NET's error box and stop
+# the window (or the tray icon) from working. They catch it and write it here instead:
+# update-logs\window-errors.log, with where it happened. Never fails itself.
+function Write-WindowError([string]$Where, $ErrorRecord) {
+    try {
+        $text = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Where`: $ErrorRecord`r`n$($ErrorRecord.ScriptStackTrace)`r`n$($ErrorRecord.InvocationInfo.PositionMessage)`r`n`r`n"
+        [void][IO.Directory]::CreateDirectory($Run.LogRoot)
+        [IO.File]::AppendAllText([IO.Path]::Combine($Run.LogRoot, 'window-errors.log'), $text, [Text.Encoding]::UTF8)
+    } catch { }
+}
+
 # "-Only a,b" can arrive as one string through update.cmd, so split on commas.
 function Split-StepPatterns([string[]]$Value) {
     @($Value | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })

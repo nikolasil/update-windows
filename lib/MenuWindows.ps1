@@ -730,7 +730,7 @@ function Show-Dashboard([string]$Root) {
     }
     # Up to date while it's open (a run may finish meanwhile).
     $timer = New-Object Windows.Forms.Timer -Property @{ Interval = 60000 }
-    $timer.add_Tick({ Set-DashboardView $ui (& $data) }.GetNewClosure())
+    $timer.add_Tick({ try { Set-DashboardView $ui (& $data) } catch { Write-WindowError 'Dashboard' $_ } }.GetNewClosure())
     $timer.Start()
     Set-WindowTheme $form
     try { [void]$form.ShowDialog() } finally { $timer.Dispose(); $form.Dispose() }

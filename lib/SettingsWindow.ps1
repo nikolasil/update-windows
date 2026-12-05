@@ -394,10 +394,12 @@ function Show-SettingsWindow([string]$Root) {
         $measure = @{ Job = Start-CleanupSizes $current }
         $poll = New-Object Windows.Forms.Timer -Property @{ Interval = 1000 }
         $poll.add_Tick({
-            $sizes = Receive-CleanupSizes $measure.Job
-            if ($null -eq $sizes) { return }
-            $poll.Stop()
-            $ui.CleanupTotal.Text = Format-CleanupTotal $sizes
+            try {
+                $sizes = Receive-CleanupSizes $measure.Job
+                if ($null -eq $sizes) { return }
+                $poll.Stop()
+                $ui.CleanupTotal.Text = Format-CleanupTotal $sizes
+            } catch { $poll.Stop(); Write-WindowError 'Settings (cleanup size)' $_ }
         })
         $poll.Start()
         $form.add_FormClosed({ $poll.Dispose() })
