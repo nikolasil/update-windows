@@ -124,6 +124,9 @@ function Add-ThemeType {
 [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hwnd, string app, string idList);
 [DllImport("uxtheme.dll", EntryPoint = "#135")] public static extern int SetPreferredAppMode(int mode);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int cmd);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
 [DllImport("uxtheme.dll", EntryPoint = "#133")] public static extern bool AllowDarkModeForWindow(IntPtr hwnd, bool allow);
 [StructLayout(LayoutKind.Sequential)] public struct GroupMetrics {
     public int Size, Mask, Left, Top, Right, Bottom, ColorLeft, ColorTop, ColorRight, ColorBottom, ColorHeader, ColorFooter;
@@ -176,8 +179,23 @@ $script:DarkWindows = $false
 # A colour picked for the light theme, as the windows show it (ConvertTo-ThemeColor).
 function Get-ThemeColor([Drawing.Color]$Color) { ConvertTo-ThemeColor $Color -Dark:$script:DarkWindows }
 
-# Makes a window dark when Windows uses the dark theme; does nothing otherwise.
+# A process started hidden (the tray icon starts windows with Start-Process -WindowStyle Hidden, for
+# their console) has Windows hide the first window it shows, whatever the window asks for: when it
+# runs as administrator already there's no relaunch to clear that, and the window never appeared.
+# Shows it, in front, when that happened.
+function Show-HiddenWindow([Windows.Forms.Form]$Form) {
+    try {
+        Add-ThemeType
+        if ([UpdateWindows.DarkTheme]::IsWindowVisible($Form.Handle)) { return }
+        [void][UpdateWindows.DarkTheme]::ShowWindow($Form.Handle, 1)   # SW_SHOWNORMAL
+        [void][UpdateWindows.DarkTheme]::SetForegroundWindow($Form.Handle)
+        $Form.Activate()
+    } catch { }
+}
+
+# Makes a window dark when Windows uses the dark theme (and makes sure it shows: Show-HiddenWindow).
 function Set-WindowTheme([Windows.Forms.Form]$Form, [switch]$Dark = (Test-DarkMode)) {
+    $Form.add_Shown({ param($form) Show-HiddenWindow $form })
     $script:DarkWindows = [bool]$Dark
     if (-not $Dark) { return }
     Set-ControlTheme $Form
