@@ -1,7 +1,9 @@
 # Lists what starts with Windows (Run keys, Startup folders, scheduled tasks at sign-in or boot) and
-# warns about anything new or changed since the last run - often an app that added itself, but
-# also how unwanted software keeps itself running. Changes nothing: switch items off in Task
-# Manager > Startup apps, or in the app's own settings.
+# points out anything new or changed since the last run, with who signed its program - often an app
+# that added itself, but also how unwanted software keeps itself running. Only what isn't validly
+# signed is a warning; an app that updated itself (only the version in its path changed) isn't
+# pointed out. Changes nothing: switch items off in Task Manager > Startup apps, or in the app's own
+# settings.
 @{
     Name = 'Startup apps'
     Parallel = $true
@@ -17,11 +19,30 @@
         $old = Get-StepState 'startup-apps'
         $note = "$($on.Count) start with Windows"
         if ($null -ne $old) {
+            # Something new or changed is a warning unless its program is validly signed; one whose
+            # path only changed version (an app that updated itself) isn't pointed out at all.
+            $show = { param($a) $a.Name -replace '-S-1-5-[\d-]+$', '' }   # a per-user task's name ends in your SID
+            $was = @{}; foreach ($o in @($old)) { if ($o) { $was[$o.Key] = "$($o.Command)" } }
+            $added = @(); $changed = @()
             $diff = Compare-StartupApps $old $apps
-            foreach ($a in $diff.Added) { Write-Warning "New at startup: $($a.Name) ($($a.Where)): $($a.Command)" }
-            foreach ($a in $diff.Changed) { Write-Warning "Changed at startup: $($a.Name) ($($a.Where)) now runs: $($a.Command)" }
-            if ($diff.Added.Count) { $note += ", $($diff.Added.Count) new: $(($diff.Added | ForEach-Object Name) -join ', ')" }
-            if ($diff.Changed.Count) { $note += ", $($diff.Changed.Count) changed" }
+            foreach ($a in @($diff.Added)) {
+                $sig = Get-CommandSigner $a.Command
+                $line = "New at startup: $(& $show $a) ($($a.Where)): $($a.Command) - $(Format-CommandSigner $sig)"
+                if ($sig.Status -eq 'Valid') { Write-Host $line } else { Write-Warning $line }
+                $added += "$(& $show $a)$(if ($sig.Status -eq 'Valid') { " ($($sig.Signer))" })"
+            }
+            foreach ($a in @($diff.Changed)) {
+                $sig = Get-CommandSigner $a.Command
+                if ($sig.Status -eq 'Valid' -and (Test-VersionOnlyChange $was[$a.Key] $a.Command)) {
+                    Write-Host "Updated itself: $(& $show $a) now runs $($a.Command) - $(Format-CommandSigner $sig)"
+                    continue
+                }
+                $line = "Changed at startup: $(& $show $a) ($($a.Where)) now runs: $($a.Command) (was: $($was[$a.Key])) - $(Format-CommandSigner $sig)"
+                if ($sig.Status -eq 'Valid') { Write-Host $line } else { Write-Warning $line }
+                $changed += & $show $a
+            }
+            if ($added.Count) { $note += ", $($added.Count) new: $($added -join ', ')" }
+            if ($changed.Count) { $note += ", changed: $($changed -join ', ')" }
         } else {
             # (Not "warning": a line with that word marks the step as having warnings.)
             Write-Host 'First check: from now on, anything new or changed is pointed out.'

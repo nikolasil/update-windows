@@ -119,6 +119,58 @@ function Get-ServiceList {
     }
 }
 
+# The program a command line runs (startup item, scheduled task, service): its full path, or $null
+# when it can't be found. Only the first command of a "a; b" list counts.
+function Get-CommandFile([string]$Command) {
+    $c = [Environment]::ExpandEnvironmentVariables((($Command -split '; ')[0]).Trim())
+    if (-not $c) { return $null }
+    $p = if ($c -match '^"([^"]+)"') { $Matches[1] }
+         elseif ($c -match '^(.+?\.(exe|com|bat|cmd|ps1|vbs|js|msc|dll))(\s|,|$)') { $Matches[1] }
+         else { ($c -split '\s+')[0] }
+    if (Test-Path -LiteralPath $p -PathType Leaf -ErrorAction SilentlyContinue) { return (Get-Item -LiteralPath $p).FullName }
+    if (-not [IO.Path]::IsPathRooted($p)) {
+        $found = Get-Command $p -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { return $found.Source }
+    }
+    $null
+}
+
+# Who signed the program a command line runs: @{ File; Signer; Status } - Status as from
+# Get-AuthenticodeSignature ('Valid', 'NotSigned', ...), 'NotFound' when the file isn't there, or
+# 'Host' when it's Windows' own program for running something else (rundll32, a script host, a
+# shell): its signature says nothing about what it runs.
+function Get-CommandSigner([string]$Command) {
+    $file = Get-CommandFile $Command
+    if (-not $file) { return @{ File = $null; Signer = $null; Status = 'NotFound' } }
+    $leaf = [IO.Path]::GetFileNameWithoutExtension($file).ToLowerInvariant()
+    if ($leaf -in 'rundll32', 'regsvr32', 'cmd', 'powershell', 'pwsh', 'wscript', 'cscript', 'mshta', 'conhost', 'explorer') {
+        return @{ File = $file; Signer = $null; Status = 'Host' }
+    }
+    try {
+        $sig = Get-AuthenticodeSignature -LiteralPath $file -ErrorAction Stop
+        $name = if ($sig.SignerCertificate) { ConvertTo-SignerName $sig.SignerCertificate.Subject }
+        @{ File = $file; Signer = $name; Status = "$($sig.Status)" }
+    } catch { @{ File = $file; Signer = $null; Status = 'unknown' } }
+}
+
+# Get-CommandSigner's answer in words, for a message.
+function Format-CommandSigner($Sig) {
+    switch ($Sig.Status) {
+        'Valid' { "signed by $($Sig.Signer)" }
+        'NotFound' { 'its file was not found' }
+        'Host' { "runs through $(Split-Path $Sig.File -Leaf), so who made it can't be told" }
+        'NotSigned' { 'not signed' }
+        default { "not validly signed ($($Sig.Status))" }
+    }
+}
+
+# Whether two command lines differ only in version numbers (as in ...\OneDrive\26.213.1101.0009\...,
+# which changes whenever the app updates itself).
+function Test-VersionOnlyChange([string]$Old, [string]$New) {
+    $strip = { param($s) $s -replace '\d+(\.\d+)+', '#' }
+    $Old -ne $New -and (& $strip $Old) -eq (& $strip $New)
+}
+
 # ----- Hosts file and DNS (steps\837-hosts-dns.ps1) -----
 
 # What decides where this PC's web traffic goes: Hosts (the hosts file's entries), Dns (adapter:

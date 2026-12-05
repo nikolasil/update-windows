@@ -1114,8 +1114,32 @@ Describe 'Startup apps' {
     It 'warns about anything new since the last run' {
         Mock Get-StartupApps { New-App 'Steam'; New-App 'OneDrive' $false; New-App 'Updater' }
         $r = Invoke-StepBody $step @{ LogRoot = $logs }
-        $r.Output | Should -Contain 'WARNING: New at startup: Updater (Run (you)): Updater.exe'
+        $r.Output | Should -Contain 'WARNING: New at startup: Updater (Run (you)): Updater.exe - its file was not found'
         $r.Note | Should -Be '2 start with Windows, 1 new: Updater'
+    }
+    It 'names a new, validly signed one with its signer, without a warning' {
+        Mock Get-StartupApps { New-App 'Steam'; New-App 'OneDrive' $false; New-App 'Updater'; New-App 'Amd' }
+        Mock Get-CommandSigner { @{ File = 'C:\Amd.exe'; Signer = 'AMD Inc.'; Status = 'Valid' } }
+        $r = Invoke-StepBody $step @{ LogRoot = $logs }
+        @($r.Output -like 'WARNING*').Count | Should -Be 0
+        $r.Output | Should -Contain 'New at startup: Amd (Run (you)): Amd.exe - signed by AMD Inc.'
+        $r.Note | Should -Be '3 start with Windows, 1 new: Amd (AMD Inc.)'
+    }
+    It "doesn't point out an app that updated itself, but warns about any other change" {
+        function global:New-OneDriveTask([string]$Cmd) { @{ Key = 'Task|\OneDrive-S-1-5-21-1-2-3-1001'; Name = 'OneDrive-S-1-5-21-1-2-3-1001'; Where = 'Scheduled task'; Command = $Cmd; Enabled = $true } }
+        Mock Get-CommandSigner { @{ File = 'x'; Signer = 'Microsoft Corporation'; Status = 'Valid' } }
+        Mock Get-StartupApps { New-OneDriveTask 'C:\OneDrive\26.1.0.1\OneDriveLauncher.exe'; New-App 'Steam' }
+        $null = Invoke-StepBody $step @{ LogRoot = $logs }
+        Mock Get-StartupApps { New-OneDriveTask 'C:\OneDrive\26.2.0.7\OneDriveLauncher.exe'; New-App 'Steam' }
+        $r = Invoke-StepBody $step @{ LogRoot = $logs }
+        $r.Output | Should -Contain 'Updated itself: OneDrive now runs C:\OneDrive\26.2.0.7\OneDriveLauncher.exe - signed by Microsoft Corporation'
+        $r.Note | Should -Be '2 start with Windows'
+
+        Mock Get-CommandSigner { @{ File = $null; Signer = $null; Status = 'NotFound' } }
+        Mock Get-StartupApps { New-OneDriveTask 'C:\Temp\evil.exe'; New-App 'Steam' }
+        $r = Invoke-StepBody $step @{ LogRoot = $logs }
+        $r.Output | Should -Contain 'WARNING: Changed at startup: OneDrive (Scheduled task) now runs: C:\Temp\evil.exe (was: C:\OneDrive\26.2.0.7\OneDriveLauncher.exe) - its file was not found'
+        $r.Note | Should -Be '2 start with Windows, changed: OneDrive'
     }
 }
 
@@ -1271,9 +1295,21 @@ Describe 'Scheduled tasks and services' {
             [pscustomobject]@{ Key = 'XSvc'; Name = 'X Helper'; Command = 'C:\x\x.exe'; StartMode = 'Auto' }
         }
         $r = Invoke-StepBody $step $vars
-        $r.Output | Should -Contain 'WARNING: New scheduled task: Updater: C:\Temp\u.exe'
-        $r.Output | Should -Contain 'WARNING: New service: X Helper (Auto): C:\x\x.exe'
+        $r.Output | Should -Contain 'WARNING: New scheduled task: Updater: C:\Temp\u.exe - its file was not found'
+        $r.Output | Should -Contain 'WARNING: New service: X Helper (Auto): C:\x\x.exe - its file was not found'
         $r.Note | Should -Be "2 task(s) outside Windows' own, 2 services; new task(s): Updater; new service(s): X Helper"
+    }
+    It 'names new, validly signed ones with their signer, without a warning' {
+        Mock Get-OtherScheduledTasks {
+            [pscustomobject]@{ Key = '\Steam'; Name = 'Steam'; Command = 'steam.exe'; Enabled = $true }
+            [pscustomobject]@{ Key = '\Updater'; Name = 'Updater'; Command = 'C:\Temp\u.exe'; Enabled = $true }
+            [pscustomobject]@{ Key = '\AMD Install'; Name = 'AMD Install'; Command = '"C:\AMD\i.exe" -Auto'; Enabled = $true }
+        }
+        Mock Get-CommandSigner { @{ File = 'C:\AMD\i.exe'; Signer = 'AMD Inc.'; Status = 'Valid' } }
+        $r = Invoke-StepBody $step $vars
+        @($r.Output -like 'WARNING*').Count | Should -Be 0
+        $r.Output | Should -Contain 'New scheduled task: AMD Install: "C:\AMD\i.exe" -Auto - signed by AMD Inc.'
+        $r.Note | Should -BeLike '*; new task(s): AMD Install (AMD Inc.)'
     }
 }
 

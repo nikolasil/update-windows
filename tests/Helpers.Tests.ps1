@@ -192,6 +192,26 @@ Describe 'Startup apps' {
         ($d.Added | ForEach-Object Name) | Should -Be @('Spotify')
         ($d.Changed | ForEach-Object Name) | Should -Be @('Discord')
     }
+    It 'finds the program a command line runs' {
+        $sys = Join-Path $env:SystemRoot 'System32'
+        Get-CommandFile "`"$sys\svchost.exe`" -k netsvcs" | Should -Be "$sys\svchost.exe"
+        Get-CommandFile '%SystemRoot%\System32\svchost.exe -k netsvcs -p' | Should -Be "$sys\svchost.exe"
+        Get-CommandFile 'rundll32.exe shell32.dll,Control_RunDLL' | Should -Be "$sys\rundll32.exe"
+        Get-CommandFile 'C:\No Such Folder\x.exe /a' | Should -BeNullOrEmpty
+        Get-CommandFile '' | Should -BeNullOrEmpty
+    }
+    It "tells who signed it, and when that can't be told" {
+        $s = Get-CommandSigner "$env:SystemRoot\System32\svchost.exe -k netsvcs"
+        $s.Status | Should -Be 'Valid'
+        Format-CommandSigner $s | Should -BeLike 'signed by Microsoft*'
+        (Get-CommandSigner 'rundll32.exe x.dll,Run').Status | Should -Be 'Host'
+        Format-CommandSigner (Get-CommandSigner 'C:\nope\x.exe') | Should -Be 'its file was not found'
+    }
+    It 'tells an app that only changed version from another change' {
+        Test-VersionOnlyChange 'C:\OneDrive\26.1.0.1\od.exe /a' 'C:\OneDrive\26.213.1101.0009\od.exe /a' | Should -BeTrue
+        Test-VersionOnlyChange 'C:\OneDrive\26.1.0.1\od.exe' 'C:\Temp\od.exe' | Should -BeFalse
+        Test-VersionOnlyChange 'a.exe' 'a.exe' | Should -BeFalse
+    }
     It 'reads the saved list back the same' {
         $LogRoot = Join-Path $TestTemp 'state-test'
         Save-StepState 'startup-apps' @(New-App 'Steam' 'steam.exe' | ForEach-Object { [pscustomobject]$_ })
