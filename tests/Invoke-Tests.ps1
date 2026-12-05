@@ -7,7 +7,9 @@ param(
     # Run only tests whose full name matches, e.g. "*winget*".
     [string]$Filter,
     # How many test files run at the same time.
-    [int]$AtOnce = [math]::Min(6, [math]::Max(1, [Environment]::ProcessorCount))
+    [int]$AtOnce = [math]::Min(6, [math]::Max(1, [Environment]::ProcessorCount)),
+    # A test file still running after this long is stopped and counted as failed (it hangs).
+    [int]$FileMinutes = 10
 )
 
 $pester = Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]'5.0' } | Sort-Object Version -Descending | Select-Object -First 1
@@ -70,12 +72,15 @@ $(if ($xml) { "`$c.TestResult.Enabled = `$true; `$c.TestResult.OutputPath = '$xm
         Start-Sleep -Milliseconds 300
         foreach ($name in @($running.Keys)) {
             $r = $running[$name]
-            if (-not $r.Process.HasExited) { continue }
+            $late = ((Get-Date) - $r.Started).TotalMinutes -ge $FileMinutes
+            if (-not $r.Process.HasExited -and -not $late) { continue }
+            if (-not $r.Process.HasExited) { $r.Process.Kill(); $r.Process.WaitForExit(); Remove-Item -LiteralPath $r.Counts -ErrorAction SilentlyContinue }
             $running.Remove($name)
             $c = if (Test-Path -LiteralPath $r.Counts) { Get-Content -LiteralPath $r.Counts -Raw | ConvertFrom-Json }
             if (-not $c) {
                 $err = (Get-Content -LiteralPath (Join-Path $work "$name.err") -ErrorAction SilentlyContinue) -join "`n"
-                $c = [pscustomobject]@{ Passed = 0; Failed = 1; Skipped = 0; Failures = @("${name}: the tests didn't finish. $err") }
+                $why = if ($late) { "still running after $FileMinutes min, so stopped (a test hangs)" } else { "the tests didn't finish. $err" }
+                $c = [pscustomobject]@{ Passed = 0; Failed = 1; Skipped = 0; Failures = @("${name}: $why") }
             }
             $secs = [math]::Round(((Get-Date) - $r.Started).TotalSeconds)
             $colour = if ($c.Failed) { 'Red' } else { 'Green' }

@@ -11,6 +11,8 @@ permissions:
 jobs:
   checks:
     runs-on: windows-latest
+    # A good run takes about 7 minutes; a test that hangs shouldn't hold a runner for 6 hours.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 

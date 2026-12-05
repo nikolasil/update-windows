@@ -37,6 +37,9 @@ function New-TestRun {
     }
 }
 $Run = New-TestRun
+# No quiet hours, so the tests pass at any time of day (with the default 22:00-07:00, tests that
+# wait for someone to be back hung all night). Tests of the quiet hours set them themselves.
+$Run.Settings.QuietHours = ''
 $Settings = $Run.Settings
 $LogRoot = $Run.LogRoot
 
