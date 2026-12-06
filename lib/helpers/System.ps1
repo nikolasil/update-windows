@@ -103,9 +103,11 @@ function Get-UpdateErrorHint([string]$Code) {
 
 # ----- Scheduled tasks and services (steps\836-tasks-services.ps1) -----
 
-# The scheduled tasks outside Windows' own folder (\Microsoft\): Key (path + name), Name, Command, Enabled.
+# The scheduled tasks outside Windows' own folders (\Microsoft\, and \SoftLanding\ where Windows
+# makes short-lived per-user notification tasks, with no program of their own): Key (path + name),
+# Name, Command, Enabled.
 function Get-OtherScheduledTasks {
-    foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\Microsoft\*' })) {
+    foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\Microsoft\*' -and $_.TaskPath -notlike '\SoftLanding\*' })) {
         $cmd = @($t.Actions | ForEach-Object { if ($_.Execute) { "$($_.Execute) $($_.Arguments)".Trim() } }) -join '; '
         [pscustomobject]@{ Key = "$($t.TaskPath)$($t.TaskName)"; Name = "$($t.TaskPath)$($t.TaskName)".TrimStart('\'); Command = $cmd; Enabled = "$($t.State)" -ne 'Disabled' }
     }

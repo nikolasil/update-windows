@@ -207,6 +207,14 @@ Describe 'Startup apps' {
         (Get-CommandSigner 'rundll32.exe x.dll,Run').Status | Should -Be 'Host'
         Format-CommandSigner (Get-CommandSigner 'C:\nope\x.exe') | Should -Be 'its file was not found'
     }
+    It "leaves out Windows' own tasks, including its per-user SoftLanding ones" {
+        Mock Get-ScheduledTask {
+            foreach ($p in @(@('\Microsoft\Windows\X\', 'Own'), @('\SoftLanding\S-1-5-21-1-2-3-1001\', 'ActionCenterDeferralTask-{1}'), @('\', 'Mine'))) {
+                [pscustomobject]@{ TaskPath = $p[0]; TaskName = $p[1]; State = 'Ready'; Actions = @([pscustomobject]@{ Execute = 'x.exe'; Arguments = '' }) }
+            }
+        }
+        @(Get-OtherScheduledTasks | ForEach-Object Name) | Should -Be @('Mine')
+    }
     It 'tells an app that only changed version from another change' {
         Test-VersionOnlyChange 'C:\OneDrive\26.1.0.1\od.exe /a' 'C:\OneDrive\26.213.1101.0009\od.exe /a' | Should -BeTrue
         Test-VersionOnlyChange 'C:\OneDrive\26.1.0.1\od.exe' 'C:\Temp\od.exe' | Should -BeFalse
