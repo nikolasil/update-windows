@@ -61,16 +61,16 @@ from that.
 - [ ] **pip: packages installed with `--user` get a second copy, and the old one still loads**
   (suspected). The step lists them and upgrades without `--user` (`steps\120-pip.ps1:37,43`).
   Upgrade those with `--user`.
-- [ ] **Removing old drivers leaves nothing to roll back to.** `lib\helpers\Drivers.ps1:51` removes
+- [x] **Removing old drivers leaves nothing to roll back to.** `lib\helpers\Drivers.ps1:51` removes
   every version but the newest, so after a bad graphics driver Device Manager's Roll Back Driver
   has nothing. Keep the newest two of each driver.
-- [ ] **Temp cleanup goes by the date a file was changed only** (`steps\900-disk-cleanup.ps1:21`).
+- [x] **Temp cleanup goes by the date a file was changed only** (`steps\900-disk-cleanup.ps1:21`).
   Files unzipped into `%TEMP%` keep the archive's old dates and can be deleted right after they
   were put there. Use the newer of the created and changed dates.
 - [ ] **Node.js ignores nvm, Volta and fnm.** `steps\090-nodejs.ps1` installs the LTS with winget
   whatever manages Node, so two Nodes fight over PATH. Skip it when `node` isn't from
   `Program Files\nodejs`, and say that global packages with native parts may need reinstalling.
-- [ ] **Files are rewritten in place.** `settings.local.psd1` (`lib\Settings.ps1:159`),
+- [x] **Files are rewritten in place.** `settings.local.psd1` (`lib\Settings.ps1:159`),
   `history.csv` (`lib\Report.ps1:24`) and the state files (`lib\helpers\Cleanup.ps1:267`) are
   overwritten directly; a power cut halfway leaves a broken file, and a broken
   `settings.local.psd1` means `KeepPackages` is lost and kept apps get updated. Write to a `.tmp`
@@ -108,10 +108,10 @@ from that.
   password changed, or the PC was off for weeks, nothing says so. Have the tray icon and the
   dashboard turn yellow when the last run is older than, say, twice the schedule's gap, with the
   reason from the task's last result.
-- [ ] **Chocolatey's "restart needed" turns the step red.** `steps\070-chocolatey.ps1` takes choco's
+- [x] **Chocolatey's "restart needed" turns the step red.** `steps\070-chocolatey.ps1` takes choco's
   exit code as it is; 3010, 1641 and 350 mean it worked and a restart is needed. Treat them as OK
   with a "restart needed" note.
-- [ ] **VS Code: kept extensions aren't put back when an update fails.**
+- [x] **VS Code: kept extensions aren't put back when an update fails.**
   `steps\110-vscode-extensions.ps1:14` returns before the code that restores them. Restore first,
   then return the exit code.
 - [ ] **PowerShell modules: pre-releases are skipped, and one failure stops the rest.**
@@ -199,9 +199,9 @@ from that.
   to 6 test files run at once). Check from start and end times that the steps overlapped.
 - [ ] **A test can leave a key in the real registry** (`tests\Settings.Tests.ps1:438-452`; the
   removal isn't in `finally`). Use Pester's `TestRegistry:\`.
-- [ ] **CI installs the newest Pester and PSScriptAnalyzer every time**, so a new release can fail
+- [x] **CI installs the newest Pester and PSScriptAnalyzer every time**, so a new release can fail
   CI with no change here. Pin their versions, cache them, pin the actions by commit SHA, and run
-  `push:` on `main` only (pull requests already run).
+  `push:` on `main` only (pull requests already run). Done, except caching the modules.
 - [ ] **Two analyzer rules are off for the whole project**: `PSUseDeclaredVarsMoreThanAssignments`
   (catches misspelled variables) and `PSAvoidUsingEmptyCatchBlock`. Turn them on and suppress them
   only where needed.
@@ -223,7 +223,7 @@ from that.
 - [ ] **A LICENSE**, if the repository is public.
 - [ ] **See what the tests miss.** Turn on Pester's code coverage in `tests\Invoke-Tests.ps1`
   and upload the report from CI, to see which functions no test touches.
-- [ ] **Keep the GitHub Actions current** with a `.github\dependabot.yml` for `github-actions`
+- [x] **Keep the GitHub Actions current** with a `.github\dependabot.yml` for `github-actions`
   (`actions/checkout`, `actions/upload-artifact`).
 - [ ] **Split `lib\MenuWindows.ps1`** (46 KB, every menu window in one file) into one file per
   window, as `lib\helpers\` and `lib\report\` already are.
@@ -232,7 +232,7 @@ from that.
   waiting as soon as nothing is left waiting for the Store.
 - [ ] **Install without git.** A one-line installer, or a release zip that updates itself from
   GitHub Releases.
-- [ ] A comment in `steps\900-disk-cleanup.ps1:33` says `Get-CleanupPaths` is in
+- [x] A comment in `steps\900-disk-cleanup.ps1:33` says `Get-CleanupPaths` is in
   `lib\StepHelpers.ps1`; it's in `lib\helpers\Cleanup.ps1` now.
 
 ## Features

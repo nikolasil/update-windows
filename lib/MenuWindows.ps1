@@ -473,7 +473,7 @@ function Show-OldDrivers {
         $picked = @($ui.List.CheckedItems | ForEach-Object Tag)
         if (-not $picked.Count) { Show-MenuMessage $form 'Tick the drivers to remove first.'; return }
         $size = Format-Size ($picked | Measure-Object Bytes -Sum).Sum
-        if ((Show-MenuQuestion $form "Remove $($picked.Count) old driver version(s) ($size) from Windows' driver store?`n`nThis can't be undone from here, but a newer version of each stays installed." 'YesNo' 'Warning') -ne 'Yes') { return }
+        if ((Show-MenuQuestion $form "Remove $($picked.Count) old driver version(s) ($size) from Windows' driver store?`n`nThis can't be undone from here, but the two newest versions of each stay installed (to roll back to)." 'YesNo' 'Warning') -ne 'Yes') { return }
         $form.UseWaitCursor = $true
         [void](New-SafetyRestorePoint 'removing old driver versions')
         $removed = @(); $kept = @()

@@ -182,6 +182,21 @@ Describe 'Chocolatey packages' {
         Set-Fake choco { 'Chocolatey upgraded 3/40 packages.'; $global:LASTEXITCODE = 0 }
         (Invoke-StepBody $step).Note | Should -Be '3 of 40 upgraded'
     }
+    It "doesn't fail when Chocolatey says a restart is needed" {
+        foreach ($global:chocoCode in 3010, 1641) {
+            Set-Fake choco { 'Chocolatey upgraded 3/40 packages.'; $global:LASTEXITCODE = $global:chocoCode }
+            $r = Invoke-StepBody $step
+            $r.ExitCode | Should -Be 0
+            $r.Note | Should -Be '3 of 40 upgraded, restart needed'
+        }
+        Set-Fake choco { $global:LASTEXITCODE = 350 }
+        $r = Invoke-StepBody $step
+        $r.ExitCode | Should -Be 0
+        $r.Note | Should -Be 'restart needed'
+        Set-Fake choco { $global:LASTEXITCODE = 1 }
+        (Invoke-StepBody $step).ExitCode | Should -Be 1
+        Remove-Variable chocoCode -Scope Global -ErrorAction SilentlyContinue
+    }
     It 'leaves out the packages in KeepPackages' {
         Set-Fake choco { $global:LASTEXITCODE = 0 }
         [void](Invoke-StepBody $step @{ Settings = (New-TestSettings @{ KeepPackages = @('git', 'nodejs') }) })
@@ -340,6 +355,20 @@ Describe 'VS Code extensions' {
         $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ KeepPackages = @('ms-python.python') }) }
         Get-FakeCalls code | Should -Contain 'code --install-extension ms-python.python@2026.10.0 --force'
         $r.Note | Should -Be '1 updated: docker.docker 0.19.2'
+        Remove-Variable codeUpdated -Scope Global
+    }
+    It 'puts kept extensions back even when the update failed, and still fails' {
+        $global:codeUpdated = $false
+        Set-Fake code {
+            $global:LASTEXITCODE = 0
+            switch ($args[0]) {
+                '--list-extensions' { if ($global:codeUpdated) { 'ms-python.python@2026.12.0' } else { 'ms-python.python@2026.10.0' } }
+                '--update-extensions' { $global:codeUpdated = $true; "Extension 'ms-python.python' v2026.12.0 was successfully updated."; $global:LASTEXITCODE = 1 }
+            }
+        }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ KeepPackages = @('ms-python.python') }) }
+        Get-FakeCalls code | Should -Contain 'code --install-extension ms-python.python@2026.10.0 --force'
+        $r.ExitCode | Should -Be 1
         Remove-Variable codeUpdated -Scope Global
     }
     It 'says when nothing needed updating' {

@@ -2,6 +2,7 @@ name: Checks
 
 on:
   push:
+    branches: [main]   # other branches run through their pull request
   pull_request:
   workflow_dispatch:
 
@@ -14,10 +15,12 @@ jobs:
     # A good run takes about 7 minutes; a test that hangs shouldn't hold a runner for 6 hours.
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The script targets Windows PowerShell 5.1, so everything runs in it too.
       # A download from the PowerShell Gallery sometimes arrives cut off, so each install is retried.
+      # Versions are pinned (the ones the tests are run with here): a new release can fail CI with no
+      # change in this repository. Move them up on purpose, after running the tests with the new one.
       - name: Install Pester and PSScriptAnalyzer
         shell: powershell
         run: |
@@ -34,8 +37,8 @@ jobs:
               }
           }
           Invoke-WithRetry 'NuGet provider' { Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null }
-          Invoke-WithRetry 'Pester' { Install-Module Pester -MinimumVersion 5.5 -Scope CurrentUser -Force -SkipPublisherCheck }
-          Invoke-WithRetry 'PSScriptAnalyzer' { Install-Module PSScriptAnalyzer -Scope CurrentUser -Force }
+          Invoke-WithRetry 'Pester' { Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -Force -SkipPublisherCheck }
+          Invoke-WithRetry 'PSScriptAnalyzer' { Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force }
 
       - name: Tests
         shell: powershell
@@ -51,7 +54,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-results
           path: tests/test-results*.xml

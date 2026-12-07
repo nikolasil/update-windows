@@ -220,6 +220,26 @@ Describe 'Startup apps' {
         Test-VersionOnlyChange 'C:\OneDrive\26.1.0.1\od.exe' 'C:\Temp\od.exe' | Should -BeFalse
         Test-VersionOnlyChange 'a.exe' 'a.exe' | Should -BeFalse
     }
+    It 'writes a file by way of a .tmp file, leaving the old one when that fails' {
+        $f = Join-Path $TestTemp 'safe.txt'
+        Write-FileSafely $f @('one', 'two')
+        Get-Content -LiteralPath $f | Should -Be @('one', 'two')
+        Write-FileSafely $f @('three')
+        Get-Content -LiteralPath $f | Should -Be @('three')
+        Test-Path -LiteralPath "$f.tmp" | Should -BeFalse
+        # A failure is reported, and no .tmp file is left behind.
+        $gone = Join-Path $TestTemp 'no such folder\x.txt'
+        { Write-FileSafely $gone @('x') } | Should -Throw
+        Test-Path -LiteralPath "$gone.tmp" | Should -BeFalse
+    }
+    It 'treats a saved state it cannot read as none' {
+        $LogRoot = Join-Path $TestTemp 'state-broken'
+        New-Item -ItemType Directory -Force -Path (Join-Path $LogRoot 'state') | Out-Null
+        Set-Content -LiteralPath (Join-Path $LogRoot 'state\x.json') -Value '{"a": [1, 2'
+        Get-StepState 'x' | Should -BeNullOrEmpty
+        Save-StepState 'x' @{ a = 1 }
+        (Get-StepState 'x').a | Should -Be 1
+    }
     It 'reads the saved list back the same' {
         $LogRoot = Join-Path $TestTemp 'state-test'
         Save-StepState 'startup-apps' @(New-App 'Steam' 'steam.exe' | ForEach-Object { [pscustomobject]$_ })
@@ -251,7 +271,11 @@ Describe 'What the cleanup cleans' {
         $temp = New-Item -ItemType Directory -Force -Path (Join-Path $dir 'temp')
         $old = Join-Path $temp 'old.tmp'; [IO.File]::WriteAllBytes($old, (New-Object byte[] 3000))
         (Get-Item -LiteralPath $old).LastWriteTime = (Get-Date).AddDays(-30)
+        (Get-Item -LiteralPath $old).CreationTime = (Get-Date).AddDays(-30)
         [IO.File]::WriteAllBytes((Join-Path $temp 'new.tmp'), (New-Object byte[] 1000))
+        # Unzipped just now from an old archive: changed long ago, created now.
+        $unzipped = Join-Path $temp 'unzipped.tmp'; [IO.File]::WriteAllBytes($unzipped, (New-Object byte[] 700))
+        (Get-Item -LiteralPath $unzipped).LastWriteTime = (Get-Date).AddDays(-30)
         $pip = New-Item -ItemType Directory -Force -Path (Join-Path $dir 'pip')
         [IO.File]::WriteAllBytes((Join-Path $pip 'wheel'), (New-Object byte[] 500))
         $npm = New-Item -ItemType Directory -Force -Path (Join-Path $dir 'npm')
@@ -265,8 +289,8 @@ Describe 'What the cleanup cleans' {
     }
     It 'measures everything, and what is old enough to go' {
         $s = Get-TestSizes @{ TempFileAgeDays = 7; RecycleBinAgeDays = 30; ClearPackageCaches = $true }
-        $s['Temp files'].Bytes | Should -Be 4000
-        $s['Temp files'].Freeable | Should -Be 3000
+        $s['Temp files'].Bytes | Should -Be 4700
+        $s['Temp files'].Freeable | Should -Be 3000   # not the file that was only just created
         $s['pip cache'].Freeable | Should -Be 500
         $s['npm cache'].Bytes | Should -Be 200
         $s['npm cache'].Freeable | Should -Be 0   # only checked, not emptied
@@ -301,17 +325,20 @@ Describe 'Drivers, duplicates, backups, games, reinstalling and logs' {
         $on[0] | Should -Be 2
         @($on[1..11] | Where-Object { $_ }) | Should -BeNullOrEmpty
     }
-    It 'finds the old versions of each driver, keeping the newest' {
+    It 'finds the old versions of each driver, keeping the newest two to roll back to' {
         $d = @(
             [pscustomobject]@{ Driver = 'oem1.inf'; OriginalFileName = 'C:\s\u1\amd.inf'; ProviderName = 'AMD'; ClassName = 'Display'; Version = '31.0.1'; Date = (Get-Date '2025-01-01'); Bytes = 1GB }
             [pscustomobject]@{ Driver = 'oem2.inf'; OriginalFileName = 'C:\s\u2\amd.inf'; ProviderName = 'AMD'; ClassName = 'Display'; Version = '32.0.10'; Date = (Get-Date '2026-01-01'); Bytes = 1GB }
             [pscustomobject]@{ Driver = 'oem3.inf'; OriginalFileName = 'C:\s\u3\amd.inf'; ProviderName = 'AMD'; ClassName = 'Display'; Version = '32.0.9'; Date = (Get-Date '2025-06-01'); Bytes = 2GB }
+            [pscustomobject]@{ Driver = 'oem5.inf'; OriginalFileName = 'C:\s\u5\amd.inf'; ProviderName = 'AMD'; ClassName = 'Display'; Version = '30.0.1'; Date = (Get-Date '2024-06-01'); Bytes = 3GB }
             [pscustomobject]@{ Driver = 'oem4.inf'; OriginalFileName = 'C:\s\u4\net.inf'; ProviderName = 'Intel'; ClassName = 'Net'; Version = '1.0'; Date = (Get-Date '2025-01-01'); Bytes = 1MB }
+            [pscustomobject]@{ Driver = 'oem6.inf'; OriginalFileName = 'C:\s\u6\net.inf'; ProviderName = 'Intel'; ClassName = 'Net'; Version = '1.1'; Date = (Get-Date '2025-06-01'); Bytes = 1MB }
         )
         $old = @(Select-OldDrivers $d | Sort-Object Published)
-        @($old | ForEach-Object Published) | Should -Be @('oem1.inf', 'oem3.inf')
-        $old[1].Bytes | Should -Be 2GB
+        @($old | ForEach-Object Published) | Should -Be @('oem1.inf', 'oem5.inf')
+        $old[1].Bytes | Should -Be 3GB
         $old[1].Name | Should -Be 'amd.inf'
+        @(Select-OldDrivers $d -Keep 1 | ForEach-Object Published | Sort-Object) | Should -Be @('oem1.inf', 'oem3.inf', 'oem4.inf', 'oem5.inf')
     }
     It 'leaves the graphics driver and its add-ons out of a driver backup' {
         $d = @(

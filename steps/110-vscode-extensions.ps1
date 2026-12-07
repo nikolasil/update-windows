@@ -11,7 +11,8 @@
             }
         }
         code --update-extensions | Tee-Object -Variable out
-        if ($LASTEXITCODE -ne 0) { return }
+        # Kept extensions are put back even when the update failed halfway; the exit code still counts.
+        $exit = $LASTEXITCODE
         if ($kept.Count) {
             $now = @{}
             foreach ($line in @(code --list-extensions --show-versions 2>$null)) { if ($line -match '^(.+)@(\S+)$') { $now[$Matches[1]] = $Matches[2] } }
@@ -23,6 +24,8 @@
                 }
             }
         }
+        $global:LASTEXITCODE = $exit
+        if ($exit -ne 0) { return }
         # "Extension 'docker.docker' v0.19.2 was successfully updated."
         $updated = @($out | ForEach-Object { if ("$_" -match "^Extension '([^']+)' v(\S+) was successfully updated") { "$($Matches[1]) $($Matches[2])" } })
         Set-StepNote $(if ($updated.Count) { "$($updated.Count) updated: $($updated -join ', ')" } else { 'all up to date' })

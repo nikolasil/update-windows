@@ -60,6 +60,20 @@ function Set-StepTrend([string]$Measure, [string]$Item, [double]$Value) {
     "##trend: $m|$i|$($Value.ToString([Globalization.CultureInfo]::InvariantCulture))"
 }
 
+# Writes a text file the safe way: to a .tmp file next to it first, then moved over the old one, so
+# a power cut leaves the old file or the new one, never half of either (a broken settings.local.psd1
+# loses KeepPackages, a broken history.csv the run history).
+function Write-FileSafely([string]$Path, [string[]]$Lines) {
+    $tmp = "$Path.tmp"
+    try {
+        Set-Content -LiteralPath $tmp -Value $Lines -Encoding UTF8 -ErrorAction Stop
+        Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop
+    } catch {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        throw
+    }
+}
+
 # Windows PowerShell 5.1 may default to old TLS versions that the PowerShell Gallery refuses.
 function Enable-Tls12 {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12

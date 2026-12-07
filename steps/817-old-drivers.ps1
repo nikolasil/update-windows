@@ -1,5 +1,6 @@
 # Lists the old versions of drivers that Windows keeps in its driver store after installing newer
 # ones (graphics drivers leave a gigabyte or more each time), and with RemoveOldDrivers removes them.
+# The two newest versions of each driver stay, so Device Manager's Roll Back Driver has one to go to.
 # Windows refuses to remove one a device still uses, so only the unused go. The menu's "Remove old
 # driver versions" removes the ones you tick.
 @{

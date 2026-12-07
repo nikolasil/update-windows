@@ -1,4 +1,5 @@
-# Upgrades all Chocolatey packages, except those in KeepPackages.
+# Upgrades all Chocolatey packages, except those in KeepPackages. The exit codes that mean "worked,
+# restart needed" (3010, 1641, 350) aren't failures.
 @{
     Name     = 'Chocolatey packages'
     Requires = 'choco'
@@ -6,9 +7,17 @@
         $keep = @(Get-KeptPackages)
         $except = @(if ($keep.Count) { "--except=`"$($keep -join ',')`"" })
         choco upgrade all -y --no-progress @except | Tee-Object -Variable out
+        $note = $null
         foreach ($line in $out) {
-            if ($line -match 'Chocolatey upgraded (\d+)/(\d+) packages') { Set-StepNote "$($Matches[1]) of $($Matches[2]) upgraded" }
+            if ($line -match 'Chocolatey upgraded (\d+)/(\d+) packages') { $note = "$($Matches[1]) of $($Matches[2]) upgraded" }
         }
+        # 3010 and 1641: it worked, a restart is needed; 350: a restart was already pending, so it did nothing.
+        if ($LASTEXITCODE -in 3010, 1641, 350) {
+            Write-Host "Chocolatey finished with code ${LASTEXITCODE}: a restart is needed."
+            $global:LASTEXITCODE = 0
+            $note = (@($note, 'restart needed') | Where-Object { $_ }) -join ', '
+        }
+        if ($note) { Set-StepNote $note }
     }
     Check    = {
         # -r: one "name|current|available|pinned" line per outdated package.

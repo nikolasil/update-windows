@@ -39,16 +39,17 @@ function Get-DriverBackupsText([string]$LogRoot) {
 
 # ----- Old driver versions (steps\817-old-drivers.ps1) -----
 
-# The third-party drivers in Windows' driver store (Get-WindowsDriver -Online objects) of which a
-# newer version of the same driver is there too: Published (oemNN.inf, for pnputil), Name (its
-# .inf), Provider, Class, Version, Date, Folder (in the store), Bytes. Oldest first per driver.
-function Select-OldDrivers($Drivers) {
+# The third-party drivers in Windows' driver store (Get-WindowsDriver -Online objects) of which
+# $Keep newer versions of the same driver are there too (the newest two stay: after a bad driver,
+# Device Manager's Roll Back Driver needs the one before): Published (oemNN.inf, for pnputil), Name
+# (its .inf), Provider, Class, Version, Date, Folder (in the store), Bytes. Oldest first per driver.
+function Select-OldDrivers($Drivers, [int]$Keep = 2) {
     $groups = @($Drivers | Where-Object { $_.OriginalFileName } |
         Group-Object { "$($_.ProviderName)|$($_.ClassName)|$(Split-Path $_.OriginalFileName -Leaf)" })
     foreach ($g in $groups) {
-        if ($g.Count -lt 2) { continue }
+        if ($g.Count -le $Keep) { continue }
         $sorted = @($g.Group | Sort-Object { ConvertTo-Version "$($_.Version)" }, { $_.Date })
-        foreach ($d in $sorted[0..($sorted.Count - 2)]) {
+        foreach ($d in $sorted[0..($sorted.Count - $Keep - 1)]) {
             $folder = Split-Path $d.OriginalFileName
             [pscustomobject]@{
                 Published = "$($d.Driver)"; Name = Split-Path $d.OriginalFileName -Leaf; Provider = "$($d.ProviderName)"; Class = "$($d.ClassName)"

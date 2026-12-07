@@ -184,7 +184,7 @@ function Save-WarningMemory {
     $now = @($Run.WarningsNow.GetEnumerator() | ForEach-Object { [pscustomobject]@{ Key = $_.Key; Step = $_.Value.Step; Since = $_.Value.Since } })
     $dir = Join-Path $Run.LogRoot 'state'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    ConvertTo-Json -InputObject @($keep + $now) -Depth 3 | Set-Content -LiteralPath (Join-Path $dir 'warnings-seen.json') -Encoding UTF8
+    Write-FileSafely (Join-Path $dir 'warnings-seen.json') @(ConvertTo-Json -InputObject @($keep + $now) -Depth 3)
 }
 
 # Output that suggests a step failed because of the network (no connection, a timeout, a server

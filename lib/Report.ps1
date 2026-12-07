@@ -21,7 +21,7 @@ function Add-RunHistory {
         [pscustomobject]@{ Run = $runId; Step = $name; Status = $Run.Results[$name]; Minutes = $Run.Minutes[$name]; Note = $Run.Notes[$name] }
     }
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
-    $rows | Export-Csv -LiteralPath $path -NoTypeInformation -Encoding UTF8
+    Write-FileSafely $path @($rows | ConvertTo-Csv -NoTypeInformation)
 }
 
 function Get-Median([double[]]$Values) {

@@ -12,13 +12,13 @@
         # What was removed, for the record kept in update-logs\Cleanup records (Save-CleanupRecord).
         $record = New-Object 'System.Collections.Generic.List[object]'
 
-        # Deletes files older than the cutoff under each path (a folder or a single file); returns bytes freed.
+        # Deletes files older than the cutoff (Test-OldFile) under each path (a folder or a single file); returns bytes freed.
         # Files in use can't be deleted and are skipped.
         function Remove-OldFiles([string[]]$Paths, [string]$Group) {
             $bytes = 0
             foreach ($p in $Paths) {
                 if (-not (Test-Path -LiteralPath $p)) { continue }
-                foreach ($f in @(Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cutoff })) {
+                foreach ($f in @(Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { Test-OldFile $_ $cutoff })) {
                     try {
                         Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
                         $bytes += $f.Length
@@ -29,8 +29,9 @@
             $bytes
         }
 
-        # Only files older than a few days; newer ones may belong to running programs or pending updates.
-        # (Get-CleanupPaths in lib\StepHelpers.ps1: the menu measures the same folders.)
+        # Only files older than a few days (by their changed and created dates both); newer ones may
+        # belong to running programs or pending updates.
+        # (Get-CleanupPaths in lib\helpers\Cleanup.ps1: the menu measures the same folders.)
         $groups = Get-CleanupPaths
         foreach ($g in $groups.GetEnumerator()) {
             $freed = Remove-OldFiles $g.Value $g.Key

@@ -156,6 +156,6 @@ function Save-LocalSettings([string]$Path, [System.Collections.IDictionary]$Valu
     $lines = @($Comment) + '@{'
     foreach ($k in $changed) { $lines += "    $k = $(ConvertTo-SettingText $Values[$k])" }
     $lines += '}'
-    Set-Content -LiteralPath $Path -Value $lines -Encoding UTF8
+    Write-FileSafely $Path $lines
     $changed
 }

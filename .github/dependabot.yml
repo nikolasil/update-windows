@@ -1,0 +1,8 @@
+# Keeps the GitHub Actions in .github\workflows\ current: a pull request when one has a new version
+# (they are pinned by commit, which Dependabot understands).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

@@ -63,11 +63,15 @@ function Get-PackageCachePaths {
     )
 }
 
+# Whether a file is older than $Cutoff by both its dates: files unzipped into a folder keep the
+# archive's old "changed" date but get a new "created" one, and must not go right after they were put there.
+function Test-OldFile($File, [datetime]$Cutoff) { $File.LastWriteTime -lt $Cutoff -and $File.CreationTime -lt $Cutoff }
+
 # How much space what it cleans takes up now: one row per kind with Name, Bytes, and Freeable (what
 # the next cleanup would remove with these $Settings). Old Windows components aren't counted:
 # measuring them takes minutes.
 function Get-CleanupSizes([hashtable]$Settings) {
-    # Bytes of all files under the paths, and of those last written before $Before (all if $null).
+    # Bytes of all files under the paths, and of those older than $Before (all if $null).
     $measure = {
         param([string[]]$Paths, $Before)
         $all = 0; $old = 0
@@ -75,7 +79,7 @@ function Get-CleanupSizes([hashtable]$Settings) {
             if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }
             foreach ($f in @(Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue)) {
                 $all += $f.Length
-                if ($null -eq $Before -or $f.LastWriteTime -lt $Before) { $old += $f.Length }
+                if ($null -eq $Before -or (Test-OldFile $f $Before)) { $old += $f.Length }
             }
         }
         , @($all, $old)
@@ -258,13 +262,14 @@ function Compare-FolderSizes($Old, $New, [double]$MinBytes) {
 # update-logs\state\<Key>.json): $null the first time.
 function Get-StepState([string]$Key) {
     $file = Join-Path (Join-Path $LogRoot 'state') "$Key.json"
-    if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Raw | ConvertFrom-Json }
+    # A file that can't be read (cut off by a power cut, say) counts as no state: the step starts over.
+    if (Test-Path -LiteralPath $file) { try { Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { $null } }
 }
 
 function Save-StepState([string]$Key, $Value) {
     $dir = Join-Path $LogRoot 'state'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    ConvertTo-Json -InputObject $Value -Depth 5 | Set-Content -LiteralPath (Join-Path $dir "$Key.json") -Encoding UTF8
+    Write-FileSafely (Join-Path $dir "$Key.json") @(ConvertTo-Json -InputObject $Value -Depth 5)
 }
 
 # Everything set to start with Windows: Run keys (yours and all users'), the Startup folders, and

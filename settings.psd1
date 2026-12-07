@@ -69,8 +69,9 @@
     # Leave the graphics driver and its add-ons out of the backups: often most of their size, and
     # easy to download again from the maker.
     DriverBackupsSkipGraphics = $false
-    # Remove the old versions of drivers that Windows keeps after installing newer ones ($false =
-    # only list them; the menu's "Remove old driver versions" removes the ones you tick).
+    # Remove the old versions of drivers that Windows keeps after installing newer ones, except the
+    # two newest of each ($false = only list them; the menu's "Remove old driver versions" removes
+    # the ones you tick).
     RemoveOldDrivers         = $false
 
     # winget package IDs to leave on their current version, e.g. @('Microsoft.VisualStudio.2022.Community').
