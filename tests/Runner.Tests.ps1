@@ -245,6 +245,51 @@ Describe 'Stopping a run' {
         Clear-RunProgress
         Get-RunProgress $Run.LogRoot | Should -BeNullOrEmpty
     }
+    It 'says where a run was cut off, from the progress it left' {
+        try {
+            Set-RunProgress 'winget apps' 5 26
+            $text = Get-InterruptedRunWarning (Get-RunProgress $Run.LogRoot)
+            $text | Should -BeLike "The run of $($Run.Started.ToString('yyyy-MM-dd HH:mm')) was cut off at step 5 of 26, winget apps (started *):*"
+            $text | Should -Match 'power'
+        } finally { Clear-RunProgress }
+    }
+}
+
+Describe 'Warnings that come back' {
+    BeforeAll {
+        $savedStarted = $Run.Started; $savedResults = $Run.Results
+        $memory = Join-Path $Run.LogRoot 'state\warnings-seen.json'
+        function Clear-WarningMemory { Remove-Item -LiteralPath $memory -ErrorAction SilentlyContinue; foreach ($k in 'WarningsBefore', 'WarningsNow', 'WarningsOld') { $Run.Remove($k) } }
+    }
+    BeforeEach { Clear-WarningMemory; $Run.Results = [ordered]@{ Backups = 'OK (warnings)' } }
+    AfterAll { Clear-WarningMemory; $Run.Started = $savedStarted; $Run.Results = $savedResults }
+    It 'says since when a warning has been there, whatever numbers are in it' {
+        $Run.Started = (Get-Date).AddDays(-3); Import-WarningMemory
+        @(Add-WarningAges 'Backups' @('hello', 'WARNING: BIOS is 4 years old')) | Should -Be @('hello', 'WARNING: BIOS is 4 years old')
+        Save-WarningMemory
+        $since = $Run.Started.ToString('yyyy-MM-dd')
+        $Run.Started = Get-Date; Import-WarningMemory
+        @(Add-WarningAges 'Backups' @('WARNING: BIOS is 5 years old', 'WARNING: a new one')) |
+            Should -Be @("WARNING: BIOS is 5 years old (still there since $since)", 'WARNING: a new one')
+    }
+    It 'forgets a warning that is gone, and keeps those of steps that did not run' {
+        $Run.Started = (Get-Date).AddDays(-3); Import-WarningMemory
+        $null = Add-WarningAges 'Backups' @('WARNING: no backups'); $null = Add-WarningAges 'Other' @('WARNING: x')
+        $Run.Results = [ordered]@{ Backups = 'OK (warnings)'; Other = 'OK (warnings)' }; Save-WarningMemory
+        $Run.Started = Get-Date; Import-WarningMemory
+        $Run.Results = [ordered]@{ Backups = 'OK' }   # Other didn't run this time
+        $null = Add-WarningAges 'Backups' @('all fine'); Save-WarningMemory
+        Import-WarningMemory
+        @(Add-WarningAges 'Other' @('WARNING: x'))[0] | Should -BeLike 'WARNING: x (still there since *)'
+        @(Add-WarningAges 'Backups' @('WARNING: no backups'))[0] | Should -Be 'WARNING: no backups'
+    }
+    It "doesn't annotate the same day, harmless warnings, or a run that kept no memory" {
+        Import-WarningMemory
+        $null = Add-WarningAges 'Backups' @('WARNING: x'); Save-WarningMemory; Import-WarningMemory
+        @(Add-WarningAges 'Backups' @('WARNING: x', 'WARNING: (node) DeprecationWarning: y')) | Should -Be @('WARNING: x', 'WARNING: (node) DeprecationWarning: y')
+        Clear-WarningMemory
+        @(Add-WarningAges 'Backups' @('WARNING: x')) | Should -Be @('WARNING: x')
+    }
 }
 
 Describe 'Retrying after a network error' {

@@ -138,6 +138,55 @@ function Test-IgnoredWarning([string]$Line) {
     $Line -match '(?i)DeprecationWarning|--trace-deprecation'
 }
 
+# ----- Warnings that come back -----
+# A check that warns about the same thing run after run says so ("still there since 2026-12-03")
+# instead of warning as if it were new. What was warned about is kept in state\warnings-seen.json:
+# per warning, the step, its text with the numbers left out (so "BIOS 4 years old" and "5 years old"
+# are the same) and the day it was first seen. A warning that isn't there any more is forgotten, but
+# only for steps that ran this time.
+
+function Get-WarningKey([string]$Step, [string]$Line) {
+    "$Step|$((($Line -replace '^WARNING:\s*', '') -replace '\d+', '#').Trim())"
+}
+
+# Loads what earlier runs warned about; without this (a check run) nothing is annotated or kept.
+function Import-WarningMemory {
+    $Run.WarningsBefore = @{}; $Run.WarningsNow = @{}; $Run.WarningsOld = @()
+    $file = Join-Path $Run.LogRoot 'state\warnings-seen.json'
+    try {
+        if (Test-Path -LiteralPath $file) {
+            foreach ($e in @(Get-Content -LiteralPath $file -Raw | ConvertFrom-Json)) {
+                if ($e -and $e.Key) { $Run.WarningsBefore[$e.Key] = "$($e.Since)"; $Run.WarningsOld += $e }
+            }
+        }
+    } catch { }   # unreadable: start over
+}
+
+# A step's output lines, with " (still there since DATE)" added to each warning an earlier run gave
+# too; notes what this run warned about for Save-WarningMemory.
+function Add-WarningAges([string]$Step, [string[]]$Lines) {
+    if ($null -eq $Run.WarningsBefore) { return $Lines }
+    $today = $Run.Started.ToString('yyyy-MM-dd')
+    foreach ($l in @($Lines)) {
+        if ($l -notlike 'WARNING:*' -or (Test-IgnoredWarning $l)) { $l; continue }
+        $key = Get-WarningKey $Step $l
+        $since = $Run.WarningsBefore[$key]
+        $Run.WarningsNow[$key] = @{ Step = $Step; Since = $(if ($since) { $since } else { $today }) }
+        if ($since -and $since -ne $today) { "$l (still there since $since)" } else { $l }
+    }
+}
+
+# Keeps this run's warnings (and those of steps that didn't run) for the next run.
+function Save-WarningMemory {
+    if ($null -eq $Run.WarningsNow) { return }
+    $ran = @($Run.Results.Keys)
+    $keep = @($Run.WarningsOld | Where-Object { $ran -notcontains $_.Step })
+    $now = @($Run.WarningsNow.GetEnumerator() | ForEach-Object { [pscustomobject]@{ Key = $_.Key; Step = $_.Value.Step; Since = $_.Value.Since } })
+    $dir = Join-Path $Run.LogRoot 'state'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    ConvertTo-Json -InputObject @($keep + $now) -Depth 3 | Set-Content -LiteralPath (Join-Path $dir 'warnings-seen.json') -Encoding UTF8
+}
+
 # Output that suggests a step failed because of the network (no connection, a timeout, a server
 # that didn't answer) rather than because of the step itself - worth one more try.
 function Test-NetworkFailure([string[]]$Lines) {
@@ -289,9 +338,9 @@ function Save-StepResult([hashtable]$X, [datetime]$Start, [int]$Attempt) {
     $Run.Minutes[$name] = $mins
     if ($note) { $Run.Notes[$name] = $note; Write-Log $X.Log "Note: $note" }
     if ($null -ne $Run.Trends) { foreach ($t in $X.Trends) { $Run.Trends.Add($t) } }
-    if ($null -ne $Run.Output) {
-        $Run.Output[$name] = [string[]]@($X.Lines.ToArray() | Where-Object { -not (Test-ProgressLine $_) } | Select-Object -Last 200)
-    }
+    $lines = @(Add-WarningAges $name @($X.Lines.ToArray() | Where-Object { -not (Test-ProgressLine $_) }))
+    if ($null -ne $Run.Output) { $Run.Output[$name] = [string[]]@($lines | Select-Object -Last 200) }
+    foreach ($l in $lines) { if ($l -like 'WARNING:*(still there since *') { Write-Host "  $($l -replace '^WARNING:\s*', '')" -ForegroundColor Yellow } }
     Write-Host "$status$(if ($note) { " - $note" })" -ForegroundColor (Get-StatusColor $status)
     Write-Log $X.Log "----- Result: $status (took $mins min) -----"
     Write-Log $X.Log ""

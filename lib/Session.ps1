@@ -105,6 +105,7 @@ function Get-DefaultSettings {
         StoreWaitWarnDays        = 7
         UpgradeAllPipPackages    = $true
         UpgradeNodeToLts         = $true
+        DockerPruneAll           = $false
         SystemFileCheckEveryDays = 30
         MaxDaysWithoutRestart    = 14
         LargeFolderReportBelowGB = 30

@@ -98,6 +98,16 @@ function Format-RunProgress($Progress, [datetime]$Now = (Get-Date)) {
     "step $($Progress.Number) of $($Progress.Total), $($Progress.Step) ($(if ($mins -lt 1) { 'just started' } else { "$mins min so far" }))"
 }
 
+# What a run leaves behind when it's cut off: a run that ends in any normal way (finished, stopped
+# by you, failed, Ctrl+C) clears its progress, so progress found when the next run starts means the
+# PC lost power or the run was ended from outside (the task's time limit, a killed window).
+# $Progress is that leftover (Get-RunProgress); returns the sentence for the next run's report.
+function Get-InterruptedRunWarning($Progress) {
+    $when = ([datetime]$Progress.Run).ToString('yyyy-MM-dd HH:mm')
+    $since = ([datetime]$Progress.StepStarted).ToString('HH:mm')
+    "The run of $when was cut off at step $($Progress.Number) of $($Progress.Total), $($Progress.Step) (started $since): the PC lost power or was switched off, or the run was ended from outside (the task's time limit, a closed or killed window). What that step was doing may be half done: run it again."
+}
+
 # Asks the run going on to stop (the menu's and the tray's "Stop the run"): the step running now is
 # stopped and the rest don't run.
 function Request-RunStop([string]$LogRoot) {

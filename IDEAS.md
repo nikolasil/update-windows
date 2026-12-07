@@ -50,7 +50,7 @@ from that.
 
 ## Could lose data or break a setup
 
-- [ ] **Docker cleanup deletes stopped containers on every run.** `steps\150-docker.ps1` runs
+- [x] **Docker cleanup deletes stopped containers on every run.** `steps\150-docker.ps1` runs
   `docker system prune -f`, with no setting to turn it off: a database container stopped for the
   night loses its data. Prune only dangling images and build cache by default
   (`docker image prune -f; docker builder prune -f`), and the rest behind a setting.
@@ -100,7 +100,7 @@ from that.
   install in the middle of its work, which can leave an app or Windows half updated. For the
   update steps, give the installer running at that moment a few more minutes to finish, then
   stop the step, and say in the report which app it was.
-- [ ] **A run that was killed leaves no trace.** History, the report and the alerts are written at
+- [x] **A run that was killed leaves no trace.** History, the report and the alerts are written at
   the end only (`update.ps1:327-341`); after a power cut, or the task's 8-hour limit, the tray stays
   green from the run before. Have the next run say "the last run stopped at step X" from the
   leftover `progress.json`.
@@ -183,7 +183,7 @@ from that.
 
 ## Tests and CI
 
-- [ ] **A test file that fails to load counts as passing.** `tests\Invoke-Tests.ps1` adds up
+- [x] **A test file that fails to load counts as passing.** `tests\Invoke-Tests.ps1` adds up
   `FailedCount` (failed tests) but not Pester's failed containers, so a file with a syntax error
   shows "0 passed, 0 failed" in green and CI passes without its tests. Count failed containers,
   and fail a file with no tests run when no `-Filter` was given.
@@ -237,7 +237,7 @@ from that.
 
 ## Features
 
-- [ ] **Remember a warning until it's dealt with.** When a check warns about the same thing run
+- [x] **Remember a warning until it's dealt with.** When a check warns about the same thing run
   after run, say "still there since 2026-12-03" instead of warning as if it were new.
 - [ ] **Weekly digest to the phone too**, through `PushNotifyUrl`, not only as a Windows
   notification.

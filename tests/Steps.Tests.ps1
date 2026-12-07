@@ -509,9 +509,29 @@ Describe 'Docker cleanup' {
         $r.Note | Should -Be 'skipped (Docker not running)'
         $r.ExitCode | Should -Be 0
     }
-    It 'notes how much it reclaimed' {
-        Set-Fake docker { $global:LASTEXITCODE = 0; if ($args[0] -eq 'system') { 'Total reclaimed space: 1.2GB' } }
-        (Invoke-StepBody $step).Note | Should -Be 'reclaimed 1.2GB'
+    It 'removes only dangling images and build cache, and notes how much it reclaimed' {
+        $global:dockerCalls = @()
+        Set-Fake docker {
+            $global:LASTEXITCODE = 0
+            $global:dockerCalls += ($args -join ' ')
+            if ($args[0] -eq 'image') { 'Total reclaimed space: 1.2GB' } elseif ($args[0] -eq 'builder') { 'Total reclaimed space: 300MB' }
+        }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings @{}) }).Note | Should -Be 'reclaimed 1.2GB images, 300MB build cache'
+        $global:dockerCalls | Should -Be @('info', 'image prune -f', 'builder prune -f')
+    }
+    It 'also removes stopped containers and networks only when DockerPruneAll is on' {
+        $global:dockerCalls = @()
+        Set-Fake docker {
+            $global:LASTEXITCODE = 0
+            $global:dockerCalls += ($args -join ' ')
+            if ($args[0] -eq 'system') { 'Total reclaimed space: 2GB' }
+        }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings @{ DockerPruneAll = $true }) }).Note | Should -Be 'reclaimed 2GB'
+        $global:dockerCalls | Should -Be @('info', 'system prune -f')
+    }
+    It 'fails when a prune fails' {
+        Set-Fake docker { $global:LASTEXITCODE = if ($args[0] -eq 'builder') { 1 } else { 0 } }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings @{}) }).ExitCode | Should -Be 1
     }
 }
 

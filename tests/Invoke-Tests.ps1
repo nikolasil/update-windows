@@ -29,7 +29,9 @@ if ($AtOnce -le 1) {
     if ($Filter) { $config.Filter.FullName = $Filter }
     if ($env:CI) { $config.TestResult.Enabled = $true; $config.TestResult.OutputPath = Join-Path $PSScriptRoot 'test-results.xml' }
     $result = Invoke-Pester -Configuration $config
-    exit $result.FailedCount
+    # A file that fails to load (a syntax error, say) is a failed container, not a failed test.
+    $noTests = -not $Filter -and ($result.PassedCount + $result.FailedCount + $result.SkippedCount) -eq 0
+    exit ($result.FailedCount + $result.FailedContainersCount + [int]$noTests)
 }
 
 # Side by side: the biggest files first, so a long one doesn't start last.
@@ -59,8 +61,15 @@ Import-Module '$($pester.Path)' -Force
 $(if ($Filter) { "`$c.Filter.FullName = '$($Filter -replace "'", "''")'" })
 $(if ($xml) { "`$c.TestResult.Enabled = `$true; `$c.TestResult.OutputPath = '$xml'" })
 `$r = Invoke-Pester -Configuration `$c 3>`$null
-@{ Passed = `$r.PassedCount; Failed = `$r.FailedCount; Skipped = `$r.SkippedCount
-   Failures = @(`$r.Failed | ForEach-Object { `$_.ExpandedPath + ': ' + `$_.ErrorRecord[0].Exception.Message }) } |
+# A file that fails to load (a syntax error, say) is a failed container, not a failed test: count it
+# too, and a file in which no test ran (unless a filter was given).
+`$loadFailures = @(`$r.Containers | Where-Object { `$_.Result -eq 'Failed' -and -not `$_.FailedCount } | ForEach-Object {
+    `$why = @(`$_.ErrorRecord)[0]
+    "'" + `$_.Name + "' did not load: " + `$(if (`$why) { `$why.ToString() } else { 'unknown error' }) })
+`$noTests = (`$r.PassedCount + `$r.FailedCount + `$r.SkippedCount) -eq 0 -and -not `$loadFailures -and $(if ($Filter) { '$false' } else { '$true' })
+if (`$noTests) { `$loadFailures = @('no test ran in this file') }
+@{ Passed = `$r.PassedCount; Failed = `$r.FailedCount + `$loadFailures.Count; Skipped = `$r.SkippedCount
+   Failures = @(@(`$r.Failed | ForEach-Object { `$_.ExpandedPath + ': ' + `$_.ErrorRecord[0].Exception.Message }) + `$loadFailures) } |
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath '$counts' -Encoding UTF8
 "@
             $scriptPath = Join-Path $work "$name.ps1"

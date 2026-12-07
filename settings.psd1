@@ -94,6 +94,10 @@
     # Upgrade every outdated pip package (not just pip itself) for each Python.
     UpgradeAllPipPackages    = $true
 
+    # Docker cleanup removes dangling images and unused build cache. $true also removes stopped
+    # containers and unused networks (docker system prune): a stopped database container loses its data.
+    DockerPruneAll           = $false
+
     # Move Node.js to the newest LTS major version when it is on an older one.
     UpgradeNodeToLts         = $true
 

@@ -52,7 +52,7 @@ backs up the drivers. Then come the updates, the checks and the cleanup, in file
 | VS Code extensions | All extensions. |
 | pip | One step per installed Python. |
 | .NET tools, GitHub CLI extensions, Flutter | Each, when installed. |
-| Docker cleanup | Stopped containers, unused networks, dangling images and build cache. |
+| Docker cleanup | Dangling images and unused build cache. Stopped containers and networks stay, unless `DockerPruneAll` is on. |
 | Browsers | Checks Chrome, Edge and Firefox are current; with `UpdateBrowsers` starts Chrome's and Edge's own updaters when one is behind. |
 
 `KeepPackages` keeps packages on the version they have, whatever installed them: winget IDs, npm,

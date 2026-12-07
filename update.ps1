@@ -177,7 +177,18 @@ $info = $null
 try {
     if ($Run.Only.Count) { Write-Host "Only running steps matching: $($Run.Only -join ', ')" }
     if ($Run.Skip.Count) { Write-Host "Skipping steps matching: $($Run.Skip -join ', ')" }
-    Clear-RunProgress   # a request to stop left from before doesn't count
+    # Progress left from before means that run was cut off (power cut, killed): say so in this run's
+    # report. (A check run doesn't touch it, so the next real run still can.) A request to stop left
+    # from before doesn't count.
+    $interrupted = $null
+    if (-not $Check) {
+        $left = Get-RunProgress $Run.LogRoot
+        if ($left) {
+            try { $interrupted = Get-InterruptedRunWarning $left; Write-Host $interrupted -ForegroundColor Yellow } catch { }
+        }
+        Clear-RunProgress
+        Import-WarningMemory   # so a warning that comes back run after run says so
+    }
 
     Remove-OldLogs $Settings.LogRetentionMonths
     $zipped = @(Compress-OldLogs $Run.LogRoot $Settings.CompressLogsAfterMonths)
@@ -247,6 +258,7 @@ try {
         Invoke-Step $step
     }
     . $runGroup
+    try { Save-WarningMemory } catch { Write-Host "Couldn't remember this run's warnings: $_" -ForegroundColor Yellow }
     if (Test-StopRequested) { Write-Host ''; Write-Host 'Stopped by you: the steps after that were not run.' -ForegroundColor Yellow }
     Clear-RunProgress
 
@@ -262,7 +274,7 @@ try {
     }
 
     $info = @{
-        Warnings       = @($SettingProblems) + @($preflight.Warnings) + @(Get-StuckWarnings $Run.Stuck)
+        Warnings       = @($interrupted | Where-Object { $_ }) + @($SettingProblems) + @($preflight.Warnings) + @(Get-StuckWarnings $Run.Stuck)
         Suggestions    = $suggestions
         NewSuggestions = $newSuggestions
         Restart        = Test-RestartPending
@@ -345,7 +357,7 @@ try {
     Write-Host "Reports saved in $($Run.LogRoot)"
     if ($info.ReportPath) { Write-Host "This run's report: $($info.ReportPath)" }
 } finally {
-    Clear-RunProgress
+    if (-not $Check) { Clear-RunProgress }
     Stop-RunTranscript
     Stop-KeepAwake
     Restore-ConsoleInput
