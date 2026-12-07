@@ -83,7 +83,11 @@ function Set-RunProgress([string]$Step, [int]$Number, [int]$Total) {
 }
 
 # At the start and the end of a run: no progress, and no request to stop left over.
-function Clear-RunProgress { Remove-Item -LiteralPath (Get-ProgressPath), (Get-StopRequestPath) -Force -ErrorAction SilentlyContinue }
+function Clear-RunProgress { Remove-Item -LiteralPath (Get-ProgressPath) -Force -ErrorAction SilentlyContinue; Clear-StopRequest }
+
+# A request to stop left from before (a run cut off right after "Stop the run") would stop every
+# step of the next run at once, a check run's too.
+function Clear-StopRequest { Remove-Item -LiteralPath (Get-StopRequestPath) -Force -ErrorAction SilentlyContinue }
 
 # The progress of the run going on (Step, Number, Total, StepStarted), or $null.
 function Get-RunProgress([string]$LogRoot) {

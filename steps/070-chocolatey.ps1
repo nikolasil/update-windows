@@ -11,11 +11,17 @@
         foreach ($line in $out) {
             if ($line -match 'Chocolatey upgraded (\d+)/(\d+) packages') { $note = "$($Matches[1]) of $($Matches[2]) upgraded" }
         }
-        # 3010 and 1641: it worked, a restart is needed; 350: a restart was already pending, so it did nothing.
-        if ($LASTEXITCODE -in 3010, 1641, 350) {
+        # 3010 and 1641: it worked, a restart is needed.
+        if ($LASTEXITCODE -in 3010, 1641) {
             Write-Host "Chocolatey finished with code ${LASTEXITCODE}: a restart is needed."
             $global:LASTEXITCODE = 0
             $note = (@($note, 'restart needed') | Where-Object { $_ }) -join ', '
+        }
+        # 350: a restart was already waiting, so Chocolatey upgraded nothing. Not a failure, but not done either.
+        elseif ($LASTEXITCODE -eq 350) {
+            Write-Warning 'A restart is waiting, so Chocolatey upgraded nothing. Restart the PC; the next run upgrades them.'
+            $global:LASTEXITCODE = 0
+            $note = 'nothing upgraded: restart first'
         }
         if ($note) { Set-StepNote $note }
     }

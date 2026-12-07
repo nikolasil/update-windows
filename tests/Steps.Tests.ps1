@@ -192,7 +192,8 @@ Describe 'Chocolatey packages' {
         Set-Fake choco { $global:LASTEXITCODE = 350 }
         $r = Invoke-StepBody $step
         $r.ExitCode | Should -Be 0
-        $r.Note | Should -Be 'restart needed'
+        $r.Note | Should -Be 'nothing upgraded: restart first'
+        @($r.Output -like 'WARNING: A restart is waiting, so Chocolatey upgraded nothing*') | Should -HaveCount 1
         Set-Fake choco { $global:LASTEXITCODE = 1 }
         (Invoke-StepBody $step).ExitCode | Should -Be 1
         Remove-Variable chocoCode -Scope Global -ErrorAction SilentlyContinue

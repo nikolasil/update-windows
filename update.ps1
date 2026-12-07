@@ -188,7 +188,7 @@ try {
         }
         Clear-RunProgress
         Import-WarningMemory   # so a warning that comes back run after run says so
-    }
+    } else { Clear-StopRequest }
 
     Remove-OldLogs $Settings.LogRetentionMonths
     $zipped = @(Compress-OldLogs $Run.LogRoot $Settings.CompressLogsAfterMonths)
@@ -357,7 +357,7 @@ try {
     Write-Host "Reports saved in $($Run.LogRoot)"
     if ($info.ReportPath) { Write-Host "This run's report: $($info.ReportPath)" }
 } finally {
-    if (-not $Check) { Clear-RunProgress }
+    if (-not $Check) { Clear-RunProgress } else { Clear-StopRequest }
     Stop-RunTranscript
     Stop-KeepAwake
     Restore-ConsoleInput

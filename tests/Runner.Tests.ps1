@@ -235,6 +235,15 @@ Describe 'Stopping a run' {
         Get-Process ping -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         Test-StopRequested | Should -BeFalse
     }
+    It 'a stop request left from before can be cleared without touching the progress (check runs)' {
+        Set-RunProgress 'winget apps' 5 26
+        Request-RunStop $Run.LogRoot
+        try {
+            Clear-StopRequest
+            Test-StopRequested | Should -BeFalse
+            Get-RunProgress $Run.LogRoot | Should -Not -BeNullOrEmpty
+        } finally { Clear-RunProgress }
+    }
     It 'records which step is running, for the menu and the tray' {
         Set-RunProgress 'winget apps' 5 26
         $p = Get-RunProgress $Run.LogRoot
