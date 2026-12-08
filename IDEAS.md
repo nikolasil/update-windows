@@ -1,7 +1,8 @@
 # Ideas
 
 Things to do next, most important first in each section. Tick one off when it's done.
-"(suspected)" means it was read in the code but not tried.
+"(suspected)" means it was read in the code but not tried. How to do each open one:
+[PLAN.md](PLAN.md).
 
 ## Security
 
