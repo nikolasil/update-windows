@@ -62,11 +62,17 @@ function Set-StepTrend([string]$Measure, [string]$Item, [double]$Value) {
 
 # Writes a text file the safe way: to a .tmp file next to it first, then moved over the old one, so
 # a power cut leaves the old file or the new one, never half of either (a broken settings.local.psd1
-# loses KeepPackages, a broken history.csv the run history).
+# loses KeepPackages, a broken history.csv the run history). The .tmp file is flushed to the disk
+# before the move: otherwise Windows may save the move first and the data later, and a power cut in
+# between leaves an empty file. The bytes are what Set-Content -Encoding UTF8 writes (BOM, CRLF).
 function Write-FileSafely([string]$Path, [string[]]$Lines) {
+    # .NET resolves a relative path against the process's folder, not PowerShell's.
+    $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
     $tmp = "$Path.tmp"
     try {
-        Set-Content -LiteralPath $tmp -Value $Lines -Encoding UTF8 -ErrorAction Stop
+        $bytes = (New-Object Text.UTF8Encoding $true).GetPreamble() + [Text.Encoding]::UTF8.GetBytes((@($Lines | ForEach-Object { "$_`r`n" }) -join ''))
+        $stream = [IO.File]::Open($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
         Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop
     } catch {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue

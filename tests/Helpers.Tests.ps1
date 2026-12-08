@@ -227,6 +227,17 @@ Describe 'Startup apps' {
         Write-FileSafely $f @('three')
         Get-Content -LiteralPath $f | Should -Be @('three')
         Test-Path -LiteralPath "$f.tmp" | Should -BeFalse
+        # The same bytes as Set-Content -Encoding UTF8 (what wrote these files before), Greek included.
+        $lines = @('Ελληνικά ✓', '', 'last')
+        Write-FileSafely $f $lines
+        Set-Content -LiteralPath "$f.ref" -Value $lines -Encoding UTF8
+        [IO.File]::ReadAllBytes($f) | Should -Be ([IO.File]::ReadAllBytes("$f.ref"))
+        Write-FileSafely $f @()
+        [IO.File]::ReadAllBytes($f) | Should -Be ([byte[]](0xEF, 0xBB, 0xBF))
+        # A relative path is PowerShell's current folder, not the process's.
+        Push-Location $TestTemp
+        try { Write-FileSafely 'relative.txt' @('r') } finally { Pop-Location }
+        Get-Content -LiteralPath (Join-Path $TestTemp 'relative.txt') | Should -Be 'r'
         # A failure is reported, and no .tmp file is left behind.
         $gone = Join-Path $TestTemp 'no such folder\x.txt'
         { Write-FileSafely $gone @('x') } | Should -Throw
