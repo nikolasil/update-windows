@@ -198,7 +198,7 @@ as possible afterwards. Run `enable-schedule.cmd` again after changing those set
   results show again the next time you use the PC.
 - **Quiet hours** (`QuietHours`, `'22:00-07:00'`): a scheduled run shows no notification and sends
   none to your phone in those hours; its results are shown when you use the PC after them.
-- **Restarting** (`RestartWhenNeeded`): `'ask'` (scheduled runs only say so), `'never'`, or
+- **Restarting** (`RestartWhenNeeded`): `'never'` (the default: it only says so), `'ask'` (asks at the end of a run you started; scheduled runs only say so), or
   `'auto'` (after `RestartDelayMinutes`; `shutdown /a` cancels).
 
 ## Before and during a run

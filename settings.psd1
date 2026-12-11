@@ -26,9 +26,9 @@
 
     # ----- Restarting -----
 
-    # When updates need a restart: 'never' (just say so), 'ask' (ask at the end; scheduled runs
+    # When updates need a restart: 'never' (the default: just say so), 'ask' (ask at the end; scheduled runs
     # just say so) or 'auto' (restart after RestartDelayMinutes; cancel with "shutdown /a").
-    RestartWhenNeeded        = 'ask'
+    RestartWhenNeeded        = 'never'
     RestartDelayMinutes      = 10
 
     # ----- Checks before the run -----

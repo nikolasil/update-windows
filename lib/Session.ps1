@@ -112,7 +112,7 @@ function Get-DefaultSettings {
         TrackFolderGrowth        = $true
         FolderGrowthMinGB        = 1
         SaveAppLists             = $true
-        RestartWhenNeeded        = 'ask'
+        RestartWhenNeeded        = 'never'
         RestartDelayMinutes      = 10
         ScheduleDays             = @('Sunday')
         ScheduleTime             = '03:00'

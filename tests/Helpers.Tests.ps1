@@ -228,7 +228,9 @@ Describe 'Startup apps' {
         Get-Content -LiteralPath $f | Should -Be @('three')
         Test-Path -LiteralPath "$f.tmp" | Should -BeFalse
         # The same bytes as Set-Content -Encoding UTF8 (what wrote these files before), Greek included.
-        $lines = @('Ελληνικά ✓', '', 'last')
+        # (Written as character codes so this file stays plain ASCII: the analyzer wants a BOM otherwise.)
+        $greek = -join ([char[]](0x395, 0x3BB, 0x3BB, 0x3B7, 0x3BD, 0x3B9, 0x3BA, 0x3AC, 0x20, 0x2713))
+        $lines = @($greek, '', 'last')
         Write-FileSafely $f $lines
         Set-Content -LiteralPath "$f.ref" -Value $lines -Encoding UTF8
         [IO.File]::ReadAllBytes($f) | Should -Be ([IO.File]::ReadAllBytes("$f.ref"))
