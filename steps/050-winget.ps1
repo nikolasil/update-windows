@@ -8,6 +8,9 @@
 # - With CheckInstallerSigners, each installer's signer is compared with the one seen last time; an
 #   update whose installer is signed by someone else (or not validly signed any more) is skipped
 #   this run, with a warning.
+# - Two failures that nothing here can fix are warnings, not a failed step: a download that doesn't
+#   match winget's checksum (winget won't run it), and an app installed for your user only (winget
+#   won't update it as administrator).
 # - An app that fails WingetFailStreak runs in a row gets a warning with what to do about it.
 @{
     Name     = 'winget apps'
@@ -34,7 +37,7 @@
                 $i++
                 Write-Host ''
                 Write-Host "($i/$($apps.Count)) $($app.Name) [$($app.Id)] $($app.Version) -> $($app.Available)"
-                $result = [pscustomobject]@{ Id = $app.Id; Name = $app.Name; From = $app.Version; To = $app.Available; Result = ''; Ok = $false }
+                $result = [pscustomobject]@{ Id = $app.Id; Name = $app.Name; From = $app.Version; To = $app.Available; Result = ''; Ok = $false; Problem = '' }
 
                 # Who signed the new installer, against last time.
                 if ($Settings.CheckInstallerSigners) {
@@ -70,8 +73,16 @@
                     $ok = $true; $reported = $installerCode
                 }
                 $result.Ok = $ok
+                # winget's own codes: 0x8A150011 (the download doesn't match the checksum) and 0x8A15007D
+                # (installed for this user only, and winget is running as administrator).
+                if (-not $ok -and -not $installerCode) {
+                    if ($code -eq -1978335215) { $result.Problem = 'checksum' }
+                    elseif ($code -eq -1978335107) { $result.Problem = 'user only' }
+                }
                 $result.Result = if ($ok -and $reported) { "updated (the installer reported error $reported)" }
                                  elseif ($ok) { 'updated' }
+                                 elseif ($result.Problem -eq 'checksum') { "not updated: the download doesn't match winget's checksum" }
+                                 elseif ($result.Problem -eq 'user only') { "not updated: installed for your user only" }
                                  elseif ($installerCode) { "failed (installer exit code $installerCode)" }
                                  else { "failed (winget exit code $code)" }
                 $results.Add($result)
@@ -88,11 +99,19 @@
         }
 
         # Apps that keep failing.
-        $streaks = Update-FailStreaks (Get-StepState 'winget-failures') @($all | Where-Object { -not $_.Ok -and $_.Result -like 'failed*' } | ForEach-Object Id) @($all | Where-Object Ok | ForEach-Object Id)
+        $notUpdated = @($all | Where-Object { -not $_.Ok -and ($_.Problem -or $_.Result -like 'failed*') })
+        $streaks = Update-FailStreaks (Get-StepState 'winget-failures') @($notUpdated | ForEach-Object Id) @($all | Where-Object Ok | ForEach-Object Id)
         Save-StepState 'winget-failures' $streaks
-        foreach ($r in @($all | Where-Object { -not $_.Ok -and $_.Result -like 'failed*' })) {
+        foreach ($r in $notUpdated) {
             $n = [int]$streaks[$r.Id]
-            if ($Settings.WingetFailStreak -gt 0 -and $n -ge $Settings.WingetFailStreak) {
+            $often = $Settings.WingetFailStreak -gt 0 -and $n -ge $Settings.WingetFailStreak
+            if ($r.Problem -eq 'checksum') {
+                Write-Warning ("$($r.Name) wasn't updated: the downloaded installer doesn't match winget's checksum, so winget won't run it. Nothing is wrong on your PC; it's tried again next run." +
+                               $(if ($often) { " It has been like this $n runs in a row: add $($r.Id) to WingetExclude to leave it alone." }))
+            } elseif ($r.Problem -eq 'user only') {
+                Write-Warning ("$($r.Name) wasn't updated: it's installed for your user only, and winget won't update that as administrator. Update it from a normal PowerShell (winget upgrade --id $($r.Id) --exact), " +
+                               "or install it for everyone: winget uninstall --id $($r.Id) --exact, then winget install --id $($r.Id) --exact --scope machine. Or add $($r.Id) to WingetExclude.")
+            } elseif ($often) {
                 Write-Warning ("$($r.Name) has failed to update $n runs in a row. Reinstalling it often helps: winget uninstall --id $($r.Id) --exact, then winget install --id $($r.Id) --exact. " +
                                "Or add $($r.Id) to WingetExclude to leave it alone.")
             }
@@ -106,6 +125,8 @@
         if ($odd.Count) { $note += " ($(($odd | ForEach-Object Id) -join ', '): the installer reported an error, but it's at the new version)" }
         if ($skipped.Count) { $note += ", skipped (signer changed): $(($skipped | ForEach-Object Id) -join ', ')" }
         if ($failed.Count) { $note += ", failed: $(($failed | ForEach-Object Id) -join ', ')" }
+        $blocked = @($all | Where-Object Problem)
+        if ($blocked.Count) { $note += ", not updated (see the warnings): $(($blocked | ForEach-Object Id) -join ', ')" }
         Set-StepNote $note
         $global:LASTEXITCODE = if ($failed.Count) { 1 } else { 0 }
     }

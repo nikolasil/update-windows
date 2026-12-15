@@ -125,6 +125,22 @@ Describe 'winget apps' {
         $r = Invoke-StepBody $step @{ Settings = (Get-Settings @{ WingetFailStreak = 3 }); LogRoot = $logs }
         @($r.Output -like 'WARNING:*Foo has failed to update 3 runs in a row*winget uninstall --id Foo.Bar --exact*') | Should -HaveCount 1
     }
+    It "warns, without failing the step, about what nothing here can fix" {
+        Set-Fake winget {
+            if ($args -contains 'upgrade' -and $args -contains 'Foo.Bar') { 'Installer hash does not match'; $global:LASTEXITCODE = -1978335215 }
+            elseif ($args -contains 'upgrade' -and $args -contains 'Baz.Qux') { 'The requested operation is not permitted from an administrator context'; $global:LASTEXITCODE = -1978335107 }
+            elseif ($args -contains 'list') { $global:LASTEXITCODE = 0 }
+            else { $global:WingetList; $global:LASTEXITCODE = 0 }
+        }
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings @{ WingetFailStreak = 2 }); LogRoot = $logs }
+        $r.ExitCode | Should -Be 0
+        $r.Note | Should -Be '0 updated, not updated (see the warnings): Foo.Bar, Baz.Qux'
+        @($r.Output -like "WARNING:*Foo wasn't updated*checksum*") | Should -HaveCount 1
+        @($r.Output -like "WARNING:*Baz wasn't updated*winget install --id Baz.Qux --exact --scope machine*") | Should -HaveCount 1
+        @($r.Output -like 'WARNING:*runs in a row*') | Should -HaveCount 0
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings @{ WingetFailStreak = 2 }); LogRoot = $logs }
+        @($r.Output -like 'WARNING:*2 runs in a row: add Foo.Bar to WingetExclude*') | Should -HaveCount 1
+    }
     It 'skips an update whose installer is signed by someone else than last time' {
         Set-Fake winget { if ($args -contains '--id') { 'Successfully installed'; $global:LASTEXITCODE = 0 } else { $global:WingetList; $global:LASTEXITCODE = 0 } }
         Mock Get-InstallerSigner { @{ Signer = $(if ($Id -eq 'Foo.Bar') { 'Someone Else' } else { 'Baz Inc' }); Status = 'Valid' } }
