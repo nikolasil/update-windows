@@ -192,6 +192,13 @@ Describe 'Checks side by side' {
         $Run.Notes['G-Net'] | Should -Be 'net ok'
     }
     It 'says when each started, for the progress' { @($started) | Should -Be @('G-One', 'G-Two', 'G-Three', 'G-Hang', 'G-Net') }
+    It 'gives each check its own time, not the time of the whole group' {
+        Invoke-StepGroup @(
+            @{ Name = 'T-Quick'; Run = { } }
+            @{ Name = 'T-Slow'; Run = { Start-Sleep 5 } }) 2 6>&1 | Out-Null
+        $Run.Minutes['T-Quick'] | Should -Be 0
+        $Run.Minutes['T-Slow'] | Should -Be 0.1
+    }
     It 'stops them all when you ask, and leaves out those not started' {
         Request-RunStop $Run.LogRoot
         try {

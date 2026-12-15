@@ -334,7 +334,9 @@ function Save-StepResult([hashtable]$X, [datetime]$Start, [int]$Attempt) {
     if ($repeated -and $status -eq $repeated.Status -and $null -ne $Run.Stuck) {
         $Run.Stuck[$name] = @{ Status = $status; Count = $repeated.Count + 1; Cause = (Get-FailureCause @($X.Lines.ToArray()) $status) }
     }
-    $mins = [math]::Round(((Get-Date) - $Start).TotalMinutes, 1)
+    # A side-by-side check is recorded after its whole group, so its own end time is kept in $X.End.
+    $end = if ($X.End) { $X.End } else { Get-Date }
+    $mins = [math]::Round(($end - $Start).TotalMinutes, 1)
     $Run.Minutes[$name] = $mins
     if ($note) { $Run.Notes[$name] = $note; Write-Log $X.Log "Note: $note" }
     if ($null -ne $Run.Trends) { foreach ($t in $X.Trends) { $Run.Trends.Add($t) } }
@@ -434,6 +436,7 @@ function Invoke-StepGroup([hashtable[]]$Steps, [int]$MaxAtOnce = 4, [scriptblock
             $timedOut = $timedOut -and -not $x.Exec.Handle.IsCompleted
             [void](Complete-StepExec $x $timedOut ($stopped -and -not $x.Exec.Handle.IsCompleted) $x.Timeout $false)
             $x.Retry = Test-RetryWorthy $x $timedOut $false
+            $x.End = Get-Date
             [void]$running.Remove($x)
             $done[$x.Name] = $x
             # Its output in one piece, as if it had run alone.

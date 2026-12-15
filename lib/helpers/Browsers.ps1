@@ -87,7 +87,7 @@ function Get-StagedBrowserVersion([string]$ExePath) {
 # 'updated' (it's in use now), 'staged' (applies when the browser restarts), 'waiting' (nothing yet)
 # or 'failed'; Version; Why }.
 # (From the temp folder: Google's updater writes a debug.log wherever it starts.)
-function Update-Browser($Browser, $Updater, [version]$Want, [int]$WaitSeconds = 240) {
+function Update-Browser($Browser, $Updater, [version]$Want, [int]$WaitSeconds = 60) {
     try { [void](Start-Process -FilePath $Updater.Path -ArgumentList $Updater.Arguments -WorkingDirectory ([IO.Path]::GetTempPath()) -WindowStyle Hidden -PassThru -ErrorAction Stop) }
     catch { return @{ State = 'failed'; Why = "$_" } }
     $deadline = (Get-Date).AddSeconds($WaitSeconds)
