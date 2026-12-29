@@ -18,16 +18,16 @@ function Write-RunComparePage([string]$RunA, [string]$RunB) {
     $steps = @(@($history | Where-Object { $_.Run -in $RunA, $RunB }) | ForEach-Object Step | Select-Object -Unique)
     $differ = @($steps | Where-Object { "$($a[$_].Status)|$($a[$_].Note)" -ne "$($bb[$_].Status)|$($bb[$_].Note)" })
     $b += "<h2 id=`"steps`">Steps</h2><p class=`"sub`">$($differ.Count) of $($steps.Count) steps went differently. Rows that differ are first.</p>"
-    $b += "<table><thead><tr><th>Step</th><th>$(& $link $RunA)</th><th>Note</th><th>Min</th><th>$(& $link $RunB)</th><th>Note</th><th>Min</th></tr></thead><tbody>"
+    $b += "<div class=`"card`"><table><thead><tr><th>Step</th><th>$(& $link $RunA)</th><th>Note</th><th class=`"num`">Min</th><th>$(& $link $RunB)</th><th>Note</th><th class=`"num`">Min</th></tr></thead><tbody>"
     foreach ($s in @($differ) + @($steps | Where-Object { $differ -notcontains $_ })) {
         $cell = {
             param($row)
             if (-not $row) { return '<td class="sub">not run</td><td></td><td></td>' }
-            "<td class=`"$(Get-StatusClass $row.Status)`">$(ConvertTo-HtmlText $row.Status)</td><td>$(ConvertTo-HtmlText $row.Note)</td><td class=`"num`">$($row.Minutes)</td>"
+            "<td class=`"$(Get-StatusClass $row.Status)`">$(Get-StatusHtml $row.Status)</td><td>$(ConvertTo-HtmlText $row.Note)</td><td class=`"num`">$($row.Minutes)</td>"
         }
         $b += "<tr><td>$(if ($differ -contains $s) { "<strong>$(ConvertTo-HtmlText $s)</strong>" } else { ConvertTo-HtmlText $s })</td>$(& $cell $a[$s])$(& $cell $bb[$s])</tr>"
     }
-    $b += '</tbody></table>'
+    $b += '</tbody></table></div>'
 
     # Measurements and free space.
     $trends = @(Get-TrendRows)
@@ -44,12 +44,12 @@ function Write-RunComparePage([string]$RunA, [string]$RunB) {
     }
     if ($rows.Count) {
         $b += '<h2 id="measurements">Measurements</h2>'
-        $b += "<table><thead><tr><th>What</th><th>Of</th><th>$(ConvertTo-HtmlText $RunA)</th><th>$(ConvertTo-HtmlText $RunB)</th><th>Change</th></tr></thead><tbody>"
+        $b += "<div class=`"card`"><table><thead><tr><th>What</th><th>Of</th><th class=`"num`">$(ConvertTo-HtmlText $RunA)</th><th class=`"num`">$(ConvertTo-HtmlText $RunB)</th><th class=`"num`">Change</th></tr></thead><tbody>"
         foreach ($r in $rows) {
             $change = if ($null -ne $r.A -and $null -ne $r.B) { Format-Change ([math]::Round($r.B - $r.A, 1)) }
             $b += "<tr><td>$(ConvertTo-HtmlText $r.What)</td><td>$(ConvertTo-HtmlText $r.Of)</td><td class=`"num`">$($r.A)</td><td class=`"num`">$($r.B)</td><td class=`"num`">$change</td></tr>"
         }
-        $b += '</tbody></table>'
+        $b += '</tbody></table></div>'
     }
 
     # Installed apps and packages.
@@ -66,22 +66,22 @@ function Write-RunComparePage([string]$RunA, [string]$RunB) {
         if (-not $changes.Count) { $b += '<p>The same apps and packages, at the same versions.</p>' }
         else {
             $b += "<p class=`"sub`">$($changes.Count) differ, as installed at the end of each run.</p>"
-            $b += "<table><thead><tr><th>Where</th><th>Name</th><th>$(ConvertTo-HtmlText $RunA)</th><th>$(ConvertTo-HtmlText $RunB)</th></tr></thead><tbody>"
+            $b += "<div class=`"card`"><table><thead><tr><th>Where</th><th>Name</th><th>$(ConvertTo-HtmlText $RunA)</th><th>$(ConvertTo-HtmlText $RunB)</th></tr></thead><tbody>"
             foreach ($c in $changes) {
                 $b += "<tr><td>$(ConvertTo-HtmlText $c.List)</td><td>$(ConvertTo-HtmlText $c.Name)</td>" +
                       "<td>$(if ($c.Before) { ConvertTo-HtmlText $c.Before } else { '<em>not installed</em>' })</td>" +
                       "<td>$(if ($c.After) { ConvertTo-HtmlText $c.After } else { '<em>not installed</em>' })</td></tr>"
             }
-            $b += '</tbody></table>'
+            $b += '</tbody></table></div>'
         }
     }
 
     $path = Join-Path $Run.LogRoot 'Compare.html'
-    $h = @("<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>Runs $RunA and $RunB</title>$ReportStyle</head><body>")
-    $h += '<nav class="top"><a class="home" href="#">Two runs</a><a href="#steps">Steps</a><a href="#measurements">Measurements</a><a href="#apps">Apps</a><a href="History.html">All runs</a></nav>'
-    $h += "<h1>$(ConvertTo-HtmlText $RunA) and $(ConvertTo-HtmlText $RunB)</h1>"
-    $h += $b
-    $h += '</body></html>'
+    $sections = [ordered]@{ steps = 'Steps' }
+    if ($rows.Count) { $sections['measurements'] = 'Measurements' }
+    $sections['apps'] = 'Apps'
+    $h = Format-ReportPage "Runs $RunA and $RunB" 'Two runs' $sections ([ordered]@{ 'History.html' = 'All runs' }) (
+        @("<h1>$(ConvertTo-HtmlText $RunA) and $(ConvertTo-HtmlText $RunB)</h1>") + $b)
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
     Set-Content -LiteralPath $path -Value $h -Encoding UTF8
     $path
@@ -164,26 +164,13 @@ function Write-HistoryPage {
         $link = if ($reports[$last.Name]) { " <a href=`"$($reports[$last.Name])`">Open its report</a>" }
         $b += "<p>$($last.Group.Count) steps, $total min, $result.$link</p>"
         if ($bad.Count) {
-            $b += '<ul>'
+            $b += '<ul class="card rows">'
             foreach ($x in $bad) {
-                $b += "<li><span class=`"$(Get-StatusClass $x.Status)`">$(ConvertTo-HtmlText $x.Step)</span>: " +
-                      "$(ConvertTo-HtmlText $x.Status)$(if ($x.Note) { " - $(ConvertTo-HtmlText $x.Note)" })</li>"
+                $b += "<li>$(Get-StatusIcon (Get-StatusClass $x.Status))<span class=`"$(Get-StatusClass $x.Status)`">$(ConvertTo-HtmlText $x.Step)</span>: " +
+                      "$(Get-StatusWord $x.Status)$(if ($x.Note) { " - $(ConvertTo-HtmlText $x.Note)" })</li>"
             }
             $b += '</ul>'
         }
-    }
-
-    # Search: which runs mention an app or a step ("chrome", "winget failed"); the script below
-    # filters the runs in the data block.
-    if ($runs.Count) {
-        $nav['search'] = 'Search'
-        $data = @(Get-HistorySearchData $runs $reports @(Get-AppListRuns $Run.LogRoot))
-        $json = (ConvertTo-Json @($data) -Depth 3 -Compress) -replace '</', '<\/'
-        $b += '<h2 id="search">Search</h2>'
-        $b += '<p><input id="find" type="search" placeholder="An app or a step, e.g. chrome or winget failed" style="width:100%;max-width:32rem;padding:.4rem .6rem;font:inherit" autocomplete="off"></p>'
-        $b += '<div id="found" class="sub">Every word must appear on the same line. Searches all runs in history.csv and the apps they changed.</div>'
-        $b += "<script type=`"application/json`" id=`"search-data`">$json</script>"
-        $b += $HistorySearchScript
     }
 
     # Steps that keep warning or failing: worth a look even when the last run went fine.
@@ -194,9 +181,22 @@ function Write-HistoryPage {
             $when = ConvertTo-HtmlText $_.Last.Run
             if ($reports[$_.Last.Run]) { $when = "<a href=`"$($reports[$_.Last.Run])`">$when</a>" }
             "<li><strong>$(ConvertTo-HtmlText $_.Step)</strong>: $($_.Count) of its last $($_.Of) runs. Last: " +
-            "<span class=`"$(Get-StatusClass $_.Last.Status)`">$(ConvertTo-HtmlText $_.Last.Status)</span> ($when)</li>"
+            "<span class=`"$(Get-StatusClass $_.Last.Status)`">$(Get-StatusWord $_.Last.Status)</span> ($when)</li>"
         }
-        $b += "<div class=`"box`"><strong>Keeps coming back</strong><ul>$($items -join '')</ul></div>"
+        $b += Get-ReportBox '' "<strong>Keeps coming back</strong><ul>$($items -join '')</ul>"
+    }
+
+    # Search: which runs mention an app or a step ("chrome", "winget failed"); the script below
+    # filters the runs in the data block.
+    if ($runs.Count) {
+        $nav['search'] = 'Search'
+        $data = @(Get-HistorySearchData $runs $reports @(Get-AppListRuns $Run.LogRoot))
+        $json = (ConvertTo-Json @($data) -Depth 3 -Compress) -replace '</', '<\/'
+        $b += '<h2 id="search">Search</h2>'
+        $b += '<p><input id="find" type="search" placeholder="An app or a step, e.g. chrome or winget failed" aria-label="Search the runs" autocomplete="off"></p>'
+        $b += '<div id="found" class="sub">Every word must appear on the same line. Searches all runs in history.csv and the apps they changed.</div>'
+        $b += "<script type=`"application/json`" id=`"search-data`">$json</script>"
+        $b += $HistorySearchScript
     }
 
     # Free space on each drive (disk-space.csv), the Windows drive first, then the others by letter.
@@ -209,26 +209,24 @@ function Write-HistoryPage {
     if ($byDrive.Count -gt 1) {
         $b += '<p class="jump">' + (($byDrive | ForEach-Object { "<a href=`"#drive-$($_.Name.TrimEnd(':'))`">$($_.Name)</a>" }) -join ' ') + '</p>'
     }
-    if (-not $byDrive.Count) {
-        $b += '<h3>Free space (GB)</h3>'
-        $b += ConvertTo-SvgChart @() 'GB'
-    }
+    $b += '<div class="charts">'
+    if (-not $byDrive.Count) { $b += "<div class=`"card`"><h3>Free space (GB)</h3>$(ConvertTo-SvgChart @() 'GB')</div>" }
     foreach ($g in $byDrive) {
         $latest = @($g.Group | Sort-Object Run)[-1]
-        $b += "<h3 id=`"drive-$($g.Name.TrimEnd(':'))`">Free space on $(ConvertTo-HtmlText (Get-DriveTitle $latest)) (GB of $($latest.SizeGB))</h3>"
+        $b += "<div class=`"card`"><h3 id=`"drive-$($g.Name.TrimEnd(':'))`">Free space on $(ConvertTo-HtmlText (Get-DriveTitle $latest)) (GB of $($latest.SizeGB))</h3>"
         $label = if ($g.Name -eq $env:SystemDrive) { "runs are cancelled below $min GB" } else { "warns when heading below $min GB" }
         $b += ConvertTo-SvgChart @($g.Group | ForEach-Object { [pscustomobject]@{ Date = [datetime]$_.Run; Value = [double]$_.FreeGB } }) 'GB' $min $label
+        $b += '</div>'
     }
+    $b += '</div>'
 
     # How long runs take (history.csv) and how many apps they update (trends.csv).
     $nav['runs'] = 'Runs'
     $b += '<h2 id="runs">Runs</h2>'
     $length = @($runs | ForEach-Object {
         [pscustomobject]@{ Date = [datetime]$_.Name; Value = [math]::Round((($_.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1) } })
-    $b += '<h3>Run length (minutes)</h3>'
-    $b += ConvertTo-SvgChart $length 'min'
-    $b += '<h3>Where the time went (minutes per step, last 30 runs)</h3>'
-    $b += ConvertTo-SvgStackedBars (Get-RunTimeByStep $rows)
+    $b += "<div class=`"charts`"><div class=`"card`"><h3>Run length (minutes)</h3>$(ConvertTo-SvgChart $length 'min')</div>"
+    $b += "<div class=`"card`"><h3>Where the time went (minutes per step, last 30 runs)</h3>$(ConvertTo-SvgStackedBars (Get-RunTimeByStep $rows))</div>"
 
     # Measurements from trends.csv; a chart shows up once its measure has been recorded.
     $trendRows = @(Get-TrendRows)
@@ -252,19 +250,19 @@ function Write-HistoryPage {
         if ($c.By -eq 'Measure' -and $c.Measures.Count -eq 1) { $pts = @($pts | ForEach-Object { $_.Series = ''; $_ }) }
         if ($c.Section -eq 'health' -and -not $nav.Contains('health')) {
             $nav['health'] = 'Health'
-            $b += '<h2 id="health">Health</h2>'
+            $b += '</div><h2 id="health">Health</h2><div class="charts">'
         }
-        $b += "<h3>$($c.Title)</h3>"
-        $b += ConvertTo-SvgChart $pts $c.Unit
+        $b += "<div class=`"card`"><h3>$($c.Title)</h3>$(ConvertTo-SvgChart $pts $c.Unit)</div>"
     }
+    $b += '</div>'
 
     # Each step's record: how often it worked, its last 10 results, and its last problem.
     if ($stats.Count) {
         $nav['steps'] = 'Steps'
         $b += '<h2 id="steps">Steps</h2>'
-        $b += '<p class="sub">How often each step worked, its last 10 results (newest on the right; hover for each), and its last problem. Click a step for a chart of its minutes over time.</p>'
-        $b += '<div style="overflow-x:auto"><table><thead><tr><th>Step</th><th>Runs</th><th>OK</th><th>Warnings</th><th>Failed</th>' +
-              '<th>Last 10</th><th>Usually min</th><th>Last min</th><th>Last problem</th></tr></thead><tbody>'
+        $b += '<p class="sub">How often each step worked, its last 10 results (newest on the right; taller marks are warnings, the tallest failed; hover for each), and its last problem. Click a step for a chart of its minutes over time.</p>'
+        $b += '<div class="card"><table class="stick"><thead><tr><th>Step</th><th class="num">Runs</th><th class="num">OK</th><th class="num">Warnings</th><th class="num">Failed</th>' +
+              '<th>Last 10</th><th class="num">Usually min</th><th class="num">Last min</th><th>Last problem</th></tr></thead><tbody>'
         $stepIds = @{}; $i = 0
         foreach ($st in $stats) { $stepIds[$st.Step] = "step-$((++$i))" }
         foreach ($st in $stats) {
@@ -273,7 +271,7 @@ function Write-HistoryPage {
             if ($st.LastProblem) {
                 $when = ConvertTo-HtmlText $st.LastProblem.Run
                 if ($reports[$st.LastProblem.Run]) { $when = "<a href=`"$($reports[$st.LastProblem.Run])`">$when</a>" }
-                $problem = "$when <span class=`"$(Get-StatusClass $st.LastProblem.Status)`" title=`"$(ConvertTo-HtmlText $st.LastProblem.Note)`">$(ConvertTo-HtmlText $st.LastProblem.Status)</span>"
+                $problem = "$when <span class=`"$(Get-StatusClass $st.LastProblem.Status)`" title=`"$(ConvertTo-HtmlText $st.LastProblem.Note)`">$(Get-StatusHtml $st.LastProblem.Status)</span>"
             }
             $b += "<tr><td><a href=`"#$($stepIds[$st.Step])`">$(ConvertTo-HtmlText $st.Step)</a></td><td class=`"num`">$($st.Runs)</td><td class=`"num`">$($st.OK)</td>" +
                   "<td class=`"num$(if ($st.Warnings) { ' warn' })`">$($st.Warnings)</td><td class=`"num$(if ($st.Failed) { ' fail' })`">$($st.Failed)</td>" +
@@ -282,7 +280,7 @@ function Write-HistoryPage {
         }
         $b += '</tbody></table></div>'
         # Each step's minutes over its runs, the dots coloured by how it went; hover a dot for its result.
-        $b += '<h3>Each step over time</h3>'
+        $b += '<h3>Each step over time</h3><div class="card">'
         foreach ($st in $stats) {
             $mine = @($rows | Where-Object { $_.Step -eq $st.Step } | Sort-Object Run)
             $pts = @($mine | ForEach-Object {
@@ -291,6 +289,7 @@ function Write-HistoryPage {
             $b += "<details id=`"$($stepIds[$st.Step])`"><summary>$(ConvertTo-HtmlText $st.Step) <span class=`"sub`">$($mine.Count) runs</span></summary>" +
                   "$(ConvertTo-SvgChart $pts 'min')</details>"
         }
+        $b += '</div>'
     }
 
     # Every run, newest first, in months; the month links jump to each. Apps: how many apps and
@@ -301,15 +300,15 @@ function Write-HistoryPage {
     $months = @($runs | ForEach-Object { $_.Name.Substring(0, 7) } | Select-Object -Unique)
     $monthName = { param($m) ([datetime]"$m-01").ToString('MMMM yyyy', [Globalization.CultureInfo]::InvariantCulture) }
     $b += '<h2 id="every">Every run</h2>'
-    $b += "<p class=`"sub`">Each cell is the step's minutes, coloured by its result; hover for its note. " +
+    $b += "<p class=`"sub`">Each cell is the step's minutes, coloured and marked by its result (! warnings, &times; failed); hover for its note. " +
           'Bold: more than twice as long as the step usually takes. Click a run to open its report.</p>'
     if ($months.Count -gt 1) {
         $b += '<p class="jump">' + (($months | ForEach-Object { "<a href=`"#m-$_`">$(& $monthName $_)</a>" }) -join ' ') + '</p>'
     }
-    $b += '<div style="overflow-x:auto"><table><thead><tr><th>Run</th><th>Total min</th><th>Apps</th>'
-    foreach ($s in $steps) { $b += "<th>$(ConvertTo-HtmlText $s)</th>" }
+    $b += '<div class="card runs full"><table class="stick"><thead><tr><th>Run</th><th>Total min</th><th>Apps</th>'
+    foreach ($s in $steps) { $b += "<th><span>$(ConvertTo-HtmlText $s)</span></th>" }
     $b += '</tr></thead><tbody><tr><td><em>usually</em></td><td></td><td></td>'
-    foreach ($s in $steps) { $b += "<td class=`"num`"><em>$(if ($null -ne $usual[$s]) { [math]::Round($usual[$s], 1) })</em></td>" }
+    foreach ($s in $steps) { $b += "<td><em>$(if ($null -ne $usual[$s]) { [math]::Round($usual[$s], 1) })</em></td>" }
     $b += '</tr>'
     $month = $null
     foreach ($r in $runs) {
@@ -322,26 +321,22 @@ function Write-HistoryPage {
         $total = [math]::Round((($r.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1)
         $name = ConvertTo-HtmlText $r.Name
         if ($reports[$r.Name]) { $name = "<a href=`"$($reports[$r.Name])`">$name</a>" }
-        $b += "<tr><td style=`"white-space:nowrap`">$name</td><td class=`"num`">$total</td><td class=`"num`">$($apps[$r.Name])</td>"
+        $b += "<tr><td>$name</td><td>$total</td><td>$($apps[$r.Name])</td>"
         foreach ($s in $steps) {
             $x = $byStep[$s]
             if (-not $x) { $b += '<td></td>'; continue }
             $m = [double]$x.Minutes
             $slow = $null -ne $usual[$s] -and $m -gt 2 * $usual[$s] -and $m - $usual[$s] -ge 2
+            $cell = if ($x.Status -ne 'OK') { " class=`"cell-$(Get-StatusClass $x.Status)`"" }
             $text = if ($slow) { "<strong>$m</strong>" } else { "$m" }
-            $b += "<td class=`"num cell-$(Get-StatusClass $x.Status)`" title=`"$(ConvertTo-HtmlText "$($x.Status) - $($x.Note)")`">$text</td>"
+            $b += "<td$cell title=`"$(ConvertTo-HtmlText "$($x.Status) - $($x.Note)")`">$text</td>"
         }
         $b += '</tr>'
     }
     $b += '</tbody></table></div>'
 
-    $h = @("<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>Update history</title>$ReportStyle</head><body>")
-    $h += '<nav class="top"><a class="home" href="#">Update history</a>' +
-          (($nav.Keys | ForEach-Object { "<a href=`"#$_`">$($nav[$_])</a>" }) -join '') + '<a href="Dashboard.html">Dashboard</a></nav>'
-    $h += '<h1>Update history</h1>'
-    $h += "<p class=`"sub`">$($runs.Count) runs.</p>"
-    $h += $b
-    $h += "$OpenDetailsScript</body></html>"
+    $h = Format-ReportPage 'Update history' 'Update history' $nav ([ordered]@{}) (
+        @('<h1>Update history</h1>', "<p class=`"lead`">$(Format-Count $runs.Count 'run').</p>") + $b)
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
     Set-Content -LiteralPath $path -Value $h -Encoding UTF8
     $path

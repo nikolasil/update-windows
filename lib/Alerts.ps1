@@ -80,12 +80,12 @@ function Send-PushNotification([string]$Title, [string]$Body) {
 }
 
 # A notification, and a push notification when PushNotifyUrl is set, about a health score that fell
-# ($Drop from Get-HealthDrop). Not in QuietHours.
+# ($Drop from Get-HealthDrop). A click opens the menu at Home. Not in QuietHours.
 function Send-HealthDropAlert($Drop) {
     if (-not $Drop -or (Test-NotificationsQuiet)) { return }
     $title = "PC health down to $($Drop.To)/100"
     $body = "From $($Drop.From) at the run of $($Drop.When).$(if ($Drop.Lost.Count) { "`n" + ($Drop.Lost -join "`n") })"
-    Show-Toast $title $body (Join-Path $Run.LogRoot 'Dashboard.html')
+    Show-Toast $title $body 'update-windows:dashboard' 'Open Update Windows'
     if ($Run.Settings.PushNotifyUrl) { Send-PushNotification "${env:COMPUTERNAME}: $title" $body }
 }
 
@@ -127,7 +127,7 @@ function Test-DigestDue([string]$Day, $Last, [datetime]$Now = (Get-Date)) {
 
 # The past week in a few lines: @{ Title; Lines }, or $null when there were no runs.
 function New-WeeklyDigest([datetime]$Now = (Get-Date)) {
-    $from = $Now.AddDays(-7).ToString('yyyy-MM-dd HH:mm')
+    $from = Format-RunTime $Now.AddDays(-7)
     $runs = @(Get-RunHistory | Where-Object { $_.Run -ge $from } | Group-Object Run)
     if (-not $runs.Count) { return $null }
     $lines = @()

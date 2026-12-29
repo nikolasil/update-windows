@@ -331,14 +331,14 @@ function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-Preflight
 
     $lowSpace = $State.FreeGB -lt $Settings.MinFreeSpaceGB
     if ($lowSpace) {
-        $problems += "Only $($State.FreeGB) GB free on $env:SystemDrive (need $($Settings.MinFreeSpaceGB) GB). Free up space, or lower MinFreeSpaceGB in settings.psd1."
+        $problems += "Only $($State.FreeGB) GB free on $env:SystemDrive (need $($Settings.MinFreeSpaceGB) GB). Free up space, or lower ""Free space needed on C:"" in Settings."
     }
 
     if ($State.OnBattery) {
         if ($Settings.RequireACPower) {
-            $problems += 'Running on battery. Plug in the charger, or set RequireACPower = $false in settings.psd1.'
+            $problems += 'Running on battery. Plug in the charger, or turn off "Only when plugged in" in Settings.'
         } elseif ($State.BatteryPercent -lt $Settings.MinBatteryPercent) {
-            $problems += "Battery at $($State.BatteryPercent)% (need $($Settings.MinBatteryPercent)% when not plugged in). Plug in the charger, or lower MinBatteryPercent in settings.psd1."
+            $problems += "Battery at $($State.BatteryPercent)% (need $($Settings.MinBatteryPercent)% when not plugged in). Plug in the charger, or lower ""Battery needed"" in Settings."
         } else {
             $warnings += "Running on battery ($($State.BatteryPercent)%). Keep the charger nearby - Windows updates can take a while."
         }
@@ -346,11 +346,11 @@ function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-Preflight
 
     if ($State.Metered) {
         if ($Settings.AllowMeteredConnection) { $warnings += 'The connection is metered - updates can download several GB.' }
-        else { $problems += 'The connection is metered (e.g. a phone hotspot). Updates can download several GB. Set AllowMeteredConnection = $true in settings.psd1 to run anyway.' }
+        else { $problems += 'The connection is metered (e.g. a phone hotspot). Updates can download several GB. To run anyway, turn on "Run on a metered connection" in Settings.' }
     }
 
     if ($State.RestartPending) {
-        if ($Settings.CancelIfRestartPending) { $problems += 'A restart is pending from earlier updates. Restart first, or set CancelIfRestartPending = $false in settings.psd1.' }
+        if ($Settings.CancelIfRestartPending) { $problems += 'A restart is pending from earlier updates. Restart first, or turn off "Cancel when a restart is waiting" in Settings.' }
         else { $warnings += 'A restart is pending from earlier updates - some updates may wait until after it.' }
     }
 
@@ -358,19 +358,19 @@ function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-Preflight
     if ($State.InstallerRunning) { $warnings += 'Another installation is running - some installers may wait for it or fail.' }
 
     if ($State.OnBattery -and $Settings.LightRunOnBattery -and -not $problems.Count) {
-        $warnings += 'On battery: the heavy checks (Defender scan, duplicate files, system file check) wait for a run on the charger (LightRunOnBattery).'
+        $warnings += 'On battery: the heavy checks (Defender scan, duplicate files, system file check) wait for a run on the charger.'
     }
     @{ Problems = $problems; Warnings = $warnings; LowSpace = $lowSpace; OnBattery = [bool]$State.OnBattery }
 }
 
 # Toast XML. $OpenPath (optional): a file that opens when the notification is clicked.
-function New-ToastXml([string]$Title, [string]$Body, [string]$OpenPath) {
+function New-ToastXml([string]$Title, [string]$Body, [string]$OpenPath, [string]$OpenText = 'Open report') {
     $t = [Security.SecurityElement]::Escape($Title)
     $b = [Security.SecurityElement]::Escape($Body)
     if ($OpenPath) {
         $uri = [Security.SecurityElement]::Escape(([Uri]$OpenPath).AbsoluteUri)
         "<toast activationType=`"protocol`" launch=`"$uri`"><visual><binding template=`"ToastGeneric`"><text>$t</text><text>$b</text></binding></visual>" +
-        "<actions><action content=`"Open report`" activationType=`"protocol`" arguments=`"$uri`"/></actions></toast>"
+        "<actions><action content=`"$([Security.SecurityElement]::Escape($OpenText))`" activationType=`"protocol`" arguments=`"$uri`"/></actions></toast>"
     } else {
         "<toast><visual><binding template=`"ToastGeneric`"><text>$t</text><text>$b</text></binding></visual></toast>"
     }
@@ -393,13 +393,13 @@ function Test-NotificationsQuiet {
 
 # Shows a Windows notification. Never fails the run if notifications are unavailable. A scheduled
 # run in QuietHours shows none.
-function Show-Toast([string]$Title, [string]$Body, [string]$OpenPath) {
+function Show-Toast([string]$Title, [string]$Body, [string]$OpenPath, [string]$OpenText = 'Open report') {
     if (Test-NotificationsQuiet) { Write-Host "(Quiet hours $($Run.Settings.QuietHours): no notification now - the results are shown when you're back.)"; return }
     try {
         $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
         $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
         $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-        $xml.LoadXml((New-ToastXml $Title $Body $OpenPath))
+        $xml.LoadXml((New-ToastXml $Title $Body $OpenPath $OpenText))
         # Shown as coming from Windows PowerShell.
         $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show(
@@ -409,7 +409,7 @@ function Show-Toast([string]$Title, [string]$Body, [string]$OpenPath) {
     }
 }
 
-# ----- update-windows: links (the report's Go back links) -----
+# ----- update-windows: links (the report's Go back links, the health alert) -----
 
 # Makes Windows open update-windows: links with update.ps1 -Link, for this user only (no admin
 # rights needed). Does nothing when it's already set up for $ScriptPath.

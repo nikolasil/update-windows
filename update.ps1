@@ -8,7 +8,7 @@
 #   -History              open the page with every past run (update-logs\History.html)
 #   -Menu                 a menu of everything below (menu.cmd)
 #   -Settings             a window to change the settings (settings.cmd)
-#   -Window Biggest       one of the menu's windows by itself (the tray icon's Open menu)
+#   -Window Biggest       one of the menu's windows by itself (the tray icon's Tools)
 #   -Schedule             run by itself on ScheduleDays at ScheduleTime (enable-schedule.cmd)
 #   -Unschedule           stop the scheduled runs (disable-schedule.cmd)
 #   -Uninstall            remove what the script set up on this PC (uninstall.cmd)
@@ -39,6 +39,7 @@ param(
 . (Join-Path $PSScriptRoot 'lib\StepHelpers.ps1')
 . (Join-Path $PSScriptRoot 'lib\Session.ps1')
 . (Join-Path $PSScriptRoot 'lib\Theme.ps1')
+. (Join-Path $PSScriptRoot 'lib\Ui.ps1')
 . (Join-Path $PSScriptRoot 'lib\Settings.ps1')
 . (Join-Path $PSScriptRoot 'lib\SettingsWindow.ps1')
 . (Join-Path $PSScriptRoot 'lib\Menu.ps1')
@@ -101,9 +102,10 @@ if ($EditSettings) {
     exit
 }
 if ($Link) {
-    # Only the undo window, with a run and an app picked (ConvertFrom-UpdateLink checks the link).
+    # Only the dashboard, or the undo window with a run and an app picked (ConvertFrom-UpdateLink checks the link).
     $what = ConvertFrom-UpdateLink $Link
-    if ($what) {
+    if ($what -and $what.Action -eq 'dashboard') { Show-MenuWindow $PSScriptRoot 'Dashboard' }
+    elseif ($what) {
         Add-Type -AssemblyName System.Windows.Forms
         [Windows.Forms.Application]::EnableVisualStyles()
         $msg = Show-UndoWindow $PSScriptRoot $what.Run $what.Name
@@ -193,6 +195,7 @@ try {
     Remove-OldLogs $Settings.LogRetentionMonths
     $zipped = @(Compress-OldLogs $Run.LogRoot $Settings.CompressLogsAfterMonths)
     if ($zipped.Count) { Write-Host "Zipped $($zipped.Count) month(s) of logs (e.g. $($zipped[0]).zip)." }
+    Remove-RetiredPage
     foreach ($gone in @(Remove-RetiredLogs)) { Write-Host "Removed the logs of the old '$gone' step (it's one step per Python now)." }
 
     # Scheduled runs don't start while someone is using the PC (up to WaitWhileInUseMinutes).
@@ -344,7 +347,6 @@ try {
         $info.ReportPath = Write-RunReport $info
         [void](Write-MonthPage)
         [void](Write-HistoryPage)
-        [void](Write-DashboardPage (Get-DashboardData $Run.LogRoot (Get-RunHistory) $info.Drives $Settings))
     } catch {
         Write-Host "Couldn't write the HTML report: $_" -ForegroundColor Yellow
     }

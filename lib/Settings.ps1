@@ -12,6 +12,7 @@ $SettingChoices = @{
 
 # Settings with a narrower range than "0 or more".
 $SettingRanges = @{
+    StepTimeoutMinutes = @(1, [int]::MaxValue)   # 0 would stop every step at once
     MinBatteryPercent = @(0, 100)
 }
 
@@ -39,7 +40,7 @@ function Test-SettingValue([string]$Name, $Value) {
             if ($Value -isnot [int] -and $Value -isnot [long]) { return 'must be a whole number' }
             $range = if ($SettingRanges.ContainsKey($Name)) { $SettingRanges[$Name] } else { @(0, [int]::MaxValue) }
             if ($Value -lt $range[0] -or $Value -gt $range[1]) {
-                return $(if ($range[1] -eq [int]::MaxValue) { 'must be 0 or more' } else { "must be from $($range[0]) to $($range[1])" })
+                return $(if ($range[1] -eq [int]::MaxValue) { "must be $($range[0]) or more" } else { "must be from $($range[0]) to $($range[1])" })
             }
         }
         'choice' {

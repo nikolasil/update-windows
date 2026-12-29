@@ -470,6 +470,13 @@ Describe 'Cleanup records' {
         $records.Count | Should -Be 1
         $records[0].Path | Should -Be $file
     }
+    It 'removes the old dashboard page and nothing else' {
+        $root = Join-Path $TestTemp 'retired-page'
+        foreach ($f in 'Dashboard.html', 'History.html') { New-Item -ItemType File -Force (Join-Path $root $f) | Out-Null }
+        Remove-RetiredPage $root
+        Remove-RetiredPage $root
+        (Get-ChildItem $root).Name | Should -Be 'History.html'
+    }
     It "removes the old 'pip' step's logs and nothing else" {
         $root = Join-Path $TestTemp 'retired-logs'
         foreach ($f in 'pip\2026-12\2026-12-03.log', 'pip (Python 3.12)\2026-12\2026-12-04.log') { New-Item -ItemType File -Force (Join-Path $root $f) | Out-Null }

@@ -45,6 +45,24 @@ Describe 'Run history and reports' {
         $html | Should -Match 'FAILED \(exit code 3\)'
         $html | Should -Match '\(slow\)'
     }
+    It 'the report starts with how it went, failed steps first and the OK ones folded away' {
+        $html | Should -Match '<h1>1 step failed</h1>'
+        $html | Should -Match '(?s)id="steps">.*<td class="fail"><svg [^>]*><use href="#i-fail"/></svg>Failed \(exit code 3\)</td>.*<details class="more"><summary>1 step OK, 1 slower than usual</summary>.*#out-0'
+    }
+    It 'every link to a section of the page has its section, and nothing is loaded from elsewhere' {
+        foreach ($page in $html, (Get-Content -LiteralPath (Write-HistoryPage) -Raw)) {
+            foreach ($m in [regex]::Matches($page, 'href="#([^"]+)"')) { $page | Should -Match "id=`"$([regex]::Escape($m.Groups[1].Value))`"" }
+            $page | Should -Not -Match '(?i)<link|<img|<iframe|\ssrc=|@import|url\('
+            $page | Should -Match '<meta name="viewport"'
+        }
+    }
+    It 'the health card shows each area, as wide as its points, with what took points off' {
+        $card = Get-HealthCard @{ Score = 84; Parts = @([pscustomobject]@{ Name = 'Security'; Points = 22; Of = 30; Why = 'warnings from <x>' }, [pscustomobject]@{ Name = 'Space'; Points = 20; Of = 20; Why = '' }) }
+        $card | Should -Match '<div class="score warn">84</div>'
+        $card | Should -Match 'grid-template-columns:30fr 20fr'
+        $card | Should -Match '#i-warn"/></svg>Security</p><div class="sub">22 of 30<br>warnings from &lt;x&gt;</div>'
+        $card | Should -Match '#i-ok"/></svg>Space</p><div class="sub">20 of 20</div>'
+    }
     It 'the report shows what changed and suggestions, escaped' {
         $html | Should -Match 'What changed \(1\)'
         $html | Should -Match 'Firefox &lt;x&gt;</td><td>133\.0</td><td>134\.0</td><td></td>'
@@ -54,7 +72,7 @@ Describe 'Run history and reports' {
         $html | Should -Match '(?s)<nav class="top">.*href="#steps">Steps</a>.*href="#changes">.*href="#output">.*href="#measurements">.*href="#disk">.*href="#skipped">.*href="#suggestions">.*href="#details">.*History\.html">All runs</a></nav>'
     }
     It 'the report says what got worse since the last run' {
-        $html | Should -Match 'class="box red"><strong>Since the last run</strong> \(2026-01-03 10:00\): worse: Exit <span class="fail">'
+        $html | Should -Match 'class="box red"><svg [^>]*><use href="#i-fail"/></svg><div><strong>Since the last run</strong> \(2026-01-03 10:00\): worse: Exit <span class="fail">'
     }
     It "the report shows each step's output, open when it failed, with the lines to look at" {
         $html | Should -Match '<td><a href="#out-1">Exit</a></td>'
@@ -112,7 +130,7 @@ Describe 'Run history and reports' {
     }
     It 'History.html has a bar of links to its sections and starts with the last run' {
         $page = Get-Content -LiteralPath (Write-HistoryPage) -Raw
-        $page | Should -Match '(?s)<nav class="top">.*href="#last">Last run</a>.*href="#space">Disk space</a>.*href="#runs">Runs</a>.*href="#every">Every run</a><a href="Dashboard.html">Dashboard</a></nav>'
+        $page | Should -Match '(?s)<nav class="top">.*href="#last">Last run</a>.*href="#space">Disk space</a>.*href="#runs">Runs</a>.*href="#every">Every run</a></nav>'
         $page | Should -Match '(?s)id="last">Last run: .*<span class="fail">1 failed</span>.*<span class="fail">Exit</span>: FAILED \(exit code 3\)'
         $page | Should -Match '(?s)id="space">.*id="runs">.*id="every">'
         $page | Should -Match 'id="m-2026-01"><th colspan="5">January 2026</th>'
@@ -229,6 +247,8 @@ Describe 'What changed (app lists)' {
         $link.Run | Should -Be '2026-12-01 03:00'
         $link.Name | Should -Be 'Name & <odd> 1+1=2'
         (ConvertFrom-UpdateLink 'update-windows://undo/?run=2026-12-01+03%3A00&name=git').Name | Should -Be 'git'
+        foreach ($url in 'update-windows:dashboard', 'update-windows://dashboard/') { (ConvertFrom-UpdateLink $url).Action | Should -Be 'dashboard' }
+        ConvertFrom-UpdateLink 'update-windows:dashboard?run=x' | Should -BeNullOrEmpty
         foreach ($bad in 'update-windows:install?run=2026-12-01%2003%3A00&name=git',
                          'update-windows:undo?run=yesterday&name=git',
                          'update-windows:undo?run=2026-12-01%2003%3A00',
@@ -261,7 +281,7 @@ Describe 'What changed (app lists)' {
         $page = Get-Content -LiteralPath (Write-RunComparePage '2026-12-02 03:00' '2026-12-01 03:00') -Raw
         $page | Should -Match '<h1>2026-12-01 03:00 and 2026-12-02 03:00</h1>'
         $page | Should -Match '1 of 2 steps went differently'
-        $page | Should -Match '(?s)<tbody>\s*<tr><td><strong>pip</strong></td><td class="ok">OK</td>.*<td class="fail">FAILED \(exit code 1\)</td>'
+        $page | Should -Match '(?s)<tbody>\s*<tr><td><strong>pip</strong></td><td class="ok"><svg [^>]*><use href="#i-ok"/></svg>OK</td>.*<td class="fail"><svg [^>]*><use href="#i-fail"/></svg>Failed \(exit code 1\)</td>'
         $page | Should -Match '<td>Free GB</td><td>C:</td><td class="num">50</td><td class="num">42.5</td><td class="num">-7.5</td>'
         $page | Should -Match '<td>requests</td><td>2.31.0</td><td>2.32.0</td>'
         $page | Should -Match '<td>rich</td><td><em>not installed</em></td><td>14.0</td>'
@@ -442,5 +462,36 @@ Describe 'Support bundle' {
     It 'knows which settings are private' {
         Test-PrivateSetting 'PushNotifyUrl' | Should -BeTrue
         Test-PrivateSetting 'MinFreeSpaceGB' | Should -BeFalse
+    }
+}
+
+Describe 'Runs on a Windows set to another region' {
+    BeforeAll { $script:SavedRun = $Run.Clone() }
+    AfterAll { foreach ($k in @($SavedRun.Keys)) { $Run[$k] = $SavedRun[$k] } }
+    It 'writes times and minutes the same way in <_>' -ForEach 'fi-FI', 'da-DK', 'el-GR', 'th-TH', 'ar-SA' {
+        $culture = [Threading.Thread]::CurrentThread.CurrentCulture
+        $Run.LogRoot = Join-Path $TestTemp "region-$_"
+        $Run.Started = Get-Date
+        $Run.Results = [ordered]@{ 'Region step' = 'OK' }; $Run.Minutes = @{ 'Region step' = 1.5 }; $Run.Notes = @{}
+        try {
+            [Threading.Thread]::CurrentThread.CurrentCulture = $_
+            Add-RunHistory
+            Add-RunHistory   # keeps the earlier rows
+            Write-HistoryPage | Out-Null
+        } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $culture }
+        $rows = @(Import-Csv (Get-HistoryPath))
+        $rows.Count | Should -Be 2
+        $rows[0].Run | Should -Be $Run.Started.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+        $rows[0].Minutes | Should -Be '1.5'
+    }
+    It 'puts rows of an earlier version right' {
+        $Run.LogRoot = Join-Path $TestTemp 'region-old'
+        New-Item -ItemType Directory -Force $Run.LogRoot | Out-Null
+        Set-Content (Get-HistoryPath) 'Run,Step,Status,Minutes,Note', '2026-12-28 11.27,A,OK,"1,5",'
+        $row = @(Get-RunHistory)[0]
+        $row.Run | Should -Be '2026-12-28 11:27'
+        $row.Minutes | Should -Be '1.5'
+        ConvertTo-RunTime '2026-12-28 11.27' | Should -Be ([datetime]'2026-12-28 11:27')
+        ConvertTo-RunTime 'nonsense' | Should -BeNullOrEmpty
     }
 }

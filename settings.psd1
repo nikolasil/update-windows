@@ -12,40 +12,42 @@
     # Wake the PC from sleep for the scheduled run.
     ScheduleWakePC           = $true
     # Don't start a scheduled run while the PC is in use (keyboard or mouse used in the last 10
-    # minutes, a full-screen app, game or presentation, or the microphone in use): wait, and start
-    # anyway after WaitWhileInUseMinutes.
+    # minutes, a full-screen app, game or presentation, or the microphone or camera in use): wait,
+    # and start anyway after WaitWhileInUseMinutes (0 = don't wait).
     WaitWhileInUse           = $true
     WaitWhileInUseMinutes    = 120
     # When you weren't at the PC as a scheduled run finished, show its results the next time you
     # use it: 'changes' (something was updated, or there was a problem), 'always' or 'never'.
     MorningSummary           = 'changes'
     # No notifications (on the PC or pushed to your phone) from scheduled runs between these times,
-    # e.g. '22:00-07:00'; the results are shown when you're back at the PC after them instead.
+    # e.g. '22:00-07:00'; the results are shown when you're back at the PC after them instead (unless
+    # MorningSummary is 'never'). The weekly summary's push notification is still sent.
     # '' = notify at any time.
     QuietHours               = '22:00-07:00'
 
     # ----- Restarting -----
 
     # When updates need a restart: 'never' (the default: just say so), 'ask' (ask at the end; scheduled runs
-    # just say so) or 'auto' (restart after RestartDelayMinutes; cancel with "shutdown /a").
+    # just say so) or 'auto' (restart after RestartDelayMinutes, at least 1; cancel with "shutdown /a").
     RestartWhenNeeded        = 'never'
     RestartDelayMinutes      = 10
 
     # ----- Checks before the run -----
 
-    # The run is cancelled if C: has less free space than this, in GB.
+    # The run is cancelled if C: has less free space than this, in GB. 0 = never.
     MinFreeSpaceGB           = 10
     # Laptops: cancel when not plugged in at all ($true), or only when the battery is below
-    # MinBatteryPercent ($false).
+    # MinBatteryPercent ($false; 0 there = never).
     RequireACPower           = $false
     # Laptops on battery: leave out the heavy checks (Defender scan, duplicate files, system file
     # check) until a run on the charger.
     LightRunOnBattery        = $true
-    # Make a restore point before the menu removes drivers, uninstalls an app or goes back to an
-    # older version (Windows makes at most one a day).
+    # Make a restore point before the menu removes drivers, uninstalls an app, goes back to an
+    # older version or repairs Gaming Services (Windows makes at most one a day).
     RestorePointBeforeChanges = $true
     MinBatteryPercent        = 50
     # Run on a metered connection (phone hotspot, capped plan)? Updates can download several GB.
+    # $false = the run is cancelled.
     AllowMeteredConnection   = $false
     # Cancel when a restart from earlier updates is still pending ($false = just warn).
     CancelIfRestartPending   = $false
@@ -70,7 +72,7 @@
     # easy to download again from the maker.
     DriverBackupsSkipGraphics = $false
     # Remove the old versions of drivers that Windows keeps after installing newer ones, except the
-    # two newest of each ($false = only list them; the menu's "Remove old driver versions" removes
+    # two newest of each ($false = only list them; the menu's "Old driver versions" removes
     # the ones you tick).
     RemoveOldDrivers         = $false
 
@@ -92,25 +94,27 @@
     # version is used once the browser restarts). $false = only say it's behind.
     UpdateBrowsers           = $true
 
-    # Upgrade every outdated pip package (not just pip itself) for each Python.
+    # Upgrade every outdated pip package for each Python. $false = only pip itself.
     UpgradeAllPipPackages    = $true
 
     # Docker cleanup removes dangling images and unused build cache. $true also removes stopped
-    # containers and unused networks (docker system prune): a stopped database container loses its data.
+    # containers and unused networks (docker system prune): data saved inside a stopped container is
+    # lost; data in volumes stays.
     DockerPruneAll           = $false
 
-    # Move Node.js to the newest LTS major version when it is on an older one.
+    # Move Node.js to the newest LTS major version when it is on an older one. $false = stay on
+    # the major version you have.
     UpgradeNodeToLts         = $true
 
     # This script itself, when it's a git clone: 'pull' gets a newer version from GitHub at each run
-    # (only when you changed none of its files; the new version is used from the next run), 'tell'
+    # (used from the next run; when you changed its files, it only says there is one), 'tell'
     # only says there is one, 'never' doesn't check.
     SelfUpdate               = 'pull'
 
     # ----- Cleanup -----
 
     # Temp files, Windows Update downloads and crash dumps older than this many days are deleted
-    # by "Disk cleanup".
+    # by "Disk cleanup". 0 = all that aren't in use.
     TempFileAgeDays          = 7
     # Recycle Bin items deleted more than this many days ago are emptied by "Disk cleanup".
     # 0 = leave the Recycle Bin alone.
@@ -118,7 +122,8 @@
     # Clear package manager download caches (pip, npm, Yarn, Chocolatey, NuGet) in "Disk cleanup".
     ClearPackageCaches       = $true
 
-    # Most space System Restore may use on C:, in GB. Set to 0 to skip the restore point.
+    # Most space System Restore may use on C:, in GB. When it's full, Windows deletes the oldest
+    # restore points. 0 = no restore point at each run.
     RestorePointMaxGB        = 5
 
     # ----- Health checks -----
@@ -150,20 +155,24 @@
     # Every this many days, look for big files (100 MB or more) stored more than once on your drives.
     # 0 = never.
     DuplicateFilesEveryDays  = 7
-    # Warn when nothing backs up your documents: OneDrive folder backup, File History, or a system
-    # image newer than this many days. 0 = don't check.
+    # Warn when nothing backs up your documents: no OneDrive folder backup, no File History and no
+    # system image newer than this many days. 0 = don't check.
     BackupMaxAgeDays         = 30
     # List the updates Windows Update has but didn't install (optional drivers and previews).
     ListOptionalUpdates      = $true
-    # Every this many days, a Microsoft Defender quick scan. 0 = never.
+    # Every this many days, a Microsoft Defender quick scan (not when another antivirus is in
+    # charge). 0 = never.
     DefenderScanEveryDays    = 7
-    # Warn about scheduled tasks (outside Windows' own) and services that are new since the last run.
+    # List scheduled tasks (outside Windows' own) and services that are new since the last run, and
+    # warn about those whose program isn't validly signed.
     CheckTasksAndServices    = $true
-    # Warn when the hosts file, the DNS servers or the proxy change.
+    # Warn when the hosts file or the proxy changed, or a DNS server became one that isn't the
+    # router's or a well-known one.
     CheckHostsAndDns         = $true
     # List the Windows optional features that are on but most PCs don't need.
     CheckWindowsFeatures     = $true
-    # List folders of this many MB or more that uninstalled apps left behind. 0 = don't look.
+    # List folders of this many MB or more that uninstalled apps left behind (it knows
+    # those apps from SaveAppLists). 0 = don't look.
     LeftoversMinMB           = 50
     # List the Chrome, Edge, Brave and Firefox extensions, and warn about new ones.
     CheckBrowserExtensions   = $true
@@ -173,7 +182,8 @@
     CheckTemperatures        = $true
     # What woke the PC up, what can, and what keeps it from sleeping.
     CheckSleepWake           = $true
-    # Warn about your certificates that expire within this many days. 0 = don't check.
+    # Warn about your certificates and your Windows password when they expire within this many days.
+    # 0 = check neither.
     CertificateWarnDays      = 30
     # Warn when the graphics driver is older than this many days, with where to get a new one.
     # 0 = don't check.
@@ -196,26 +206,30 @@
     # Your own limits for particular steps, e.g. @{ 'winget apps' = 90 }.
     StepTimeouts             = @{}
     # A step that fails with what looks like a network problem (no connection, a timeout, a server
-    # that didn't answer) is tried once more after NetworkRetryDelaySeconds.
+    # that didn't answer) is tried once more after NetworkRetryDelaySeconds, unless it failed
+    # the same way in its last 3 runs.
     RetryOnNetworkError      = $true
     NetworkRetryDelaySeconds = 60
     # Checks that only look (security, drives, network, startup apps, ...) run this many at a time,
     # side by side, which makes a run shorter; each one's output is shown in one piece when it
-    # ends. 1 = one after another, as the other steps.
+    # ends. 0 or 1 = one after another, as the other steps.
     ParallelChecks           = 4
 
     # ----- Reports and alerts -----
 
-    # Log folders (and run history) older than this many months are deleted.
+    # Logs, reports, app lists and run history older than this many months are deleted. 0 = keep only
+    # this month.
     LogRetentionMonths       = 6
     # Logs of months longer ago than this are zipped (<step>\<month>.zip): they take about a tenth
     # of the space. The menu's log window shows the months not zipped yet. 0 = never zip.
     CompressLogsAfterMonths  = 2
 
-    # Save lists of installed apps before and after each run, to show what changed in the report.
+    # Save lists of installed apps before and after each run, to show what changed in the report. The
+    # menu's "Go back to an older version" and "Install apps from a run's lists" work from them too.
     SaveAppLists             = $true
 
     # Show a Windows notification when the run finishes (click it to open the run's report).
+    # $false also stops the weekly summary's, but not the one about a health score that dropped.
     Notifications            = $true
 
     # Write each run's result to the Windows Event Log (Application log, source "UpdateWindows";
@@ -229,6 +243,7 @@
     #   Telegram https://api.telegram.org/bot<token>/sendMessage?chat_id=<your chat id>
     PushNotifyUrl            = ''
     # When to send one: 'problems' (a step failed or the run was cancelled), 'always' or 'never'.
+    # The weekly summary and a health score drop are sent whatever this says.
     PushNotifyWhen           = 'problems'
     # A summary of the past week (runs, apps updated, free space, crashes, startup time) on the
     # first run on or after this day, as a Windows notification and a push notification (when
