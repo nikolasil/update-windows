@@ -86,7 +86,7 @@ if (-not $p.WaitForExit(600000)) { $p.Kill() }
 Assert-That 'the program waits for a scheduled run and gives its result' ($p.ExitCode -eq 0)
 $view = Get-Content "$data\update-logs\state\run-view.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 Assert-That 'the run said how it went, for its window' ($view.Done -and -not $view.Outcome -and @($view.Steps).Count -eq 1 -and $view.Steps[0].State -like 'OK*')
-Assert-That 'a run writes its report there' (@(Get-ChildItem "$data\update-logs\Report" -Recurse -Filter *.html -ErrorAction SilentlyContinue).Count -eq 1)
+Assert-That 'both runs wrote their reports there' (@(Get-ChildItem "$data\update-logs\Report" -Recurse -Filter *.html -ErrorAction SilentlyContinue).Count -eq 2)
 
 # Again over itself, as an update does.
 Set-Content "$data\settings.local.psd1" "@{ TempFileAgeDays = 9 }"

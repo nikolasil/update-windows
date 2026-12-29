@@ -47,6 +47,7 @@ Describe 'Version and folders' {
     It 'every file the installer copies is there' {
         foreach ($m in [regex]::Matches((Get-Content (Join-Path $RepoRoot 'installer\setup.iss') -Raw), '(?m)^Source: "([^"]+)"(.*)$')) {
             if ($m.Groups[2].Value -like '*skipifsourcedoesntexist*') { continue }
+            if ($m.Groups[1].Value -eq '..\Update Windows.exe') { continue }   # Build-Launcher.ps1 makes it
             Test-Path (Join-Path $RepoRoot "installer\$($m.Groups[1].Value)") | Should -BeTrue -Because $m.Groups[1].Value
         }
     }
