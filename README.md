@@ -111,8 +111,7 @@ open in a window of their own; the menu stays open and keeps its status up to da
 health score with a bar for each area and what took points off, the checks that need a look (click
 one for its log), the free space on each drive and the next scheduled run, with buttons to update
 everything or check what would update. While a run is going on it shows which step it's on, with a
-button to stop it. Each run also writes it as a page, `update-logs\Dashboard.html` (linked from the
-history), to look at where the window can't be, e.g. on a phone.
+button to stop it.
 
 **Update**
 - Update everything, check what would update, update only the ticked steps (or all but them), stop
@@ -237,7 +236,7 @@ say so, with the line of its output that most likely says why.
   coming back, charts (health score, free space, run length, where each run's time went by step, apps updated, crashes, startup time, drive wear and
   temperature, battery, board temperature, ping, Wi-Fi signal), each step's record, and every run
   by month.
-- **Monthly summary** (`update-logs\Monthly\<month>.html`, linked from the history): the month's
+- **Monthly summary** (`update-logs\Monthly\<month>.html`, linked from the history, and **This month** on the menu's Reports page): the month's
   runs, steps that warned or failed, every app updated (first and last version), added or removed,
   free space at the first and last run, crashes, and drive wear.
 - **Weekly digest** (`WeeklyDigest`): a notification summing up the past week.
@@ -299,7 +298,7 @@ say so, with the line of its output that most likely says why.
 | `lib\Theme.ps1` | Whether Windows uses the dark theme, and the colours of the tray icon's menu. |
 | `lib\Tray.ps1` | The tray icon, and the desktop and sign-in shortcuts. |
 | `lib\Logging.ps1` | Log files and the end-of-run summary. |
-| `lib\Report.ps1`, `lib\report\` | Run history and the run report; in `lib\report\`: what changed and release notes, `History.html` and comparing runs, the support bundle, the monthly summary, the dashboard. |
+| `lib\Report.ps1`, `lib\report\` | Run history and the run report; in `lib\report\`: what changed and release notes, `History.html` and comparing runs, the support bundle, the monthly summary. |
 | `lib\Trends.ps1` | `disk-space.csv` and `trends.csv`, their warnings and the charts. |
 | `lib\Alerts.ps1` | Event Log entries, push notifications and the weekly digest. |
 | `lib\Presence.ps1` | Whether someone is using the PC, and the morning summary. |

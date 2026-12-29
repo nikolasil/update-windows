@@ -102,9 +102,10 @@ if ($EditSettings) {
     exit
 }
 if ($Link) {
-    # Only the undo window, with a run and an app picked (ConvertFrom-UpdateLink checks the link).
+    # Only the dashboard, or the undo window with a run and an app picked (ConvertFrom-UpdateLink checks the link).
     $what = ConvertFrom-UpdateLink $Link
-    if ($what) {
+    if ($what -and $what.Action -eq 'dashboard') { Show-MenuWindow $PSScriptRoot 'Dashboard' }
+    elseif ($what) {
         Add-Type -AssemblyName System.Windows.Forms
         [Windows.Forms.Application]::EnableVisualStyles()
         $msg = Show-UndoWindow $PSScriptRoot $what.Run $what.Name
@@ -194,6 +195,7 @@ try {
     Remove-OldLogs $Settings.LogRetentionMonths
     $zipped = @(Compress-OldLogs $Run.LogRoot $Settings.CompressLogsAfterMonths)
     if ($zipped.Count) { Write-Host "Zipped $($zipped.Count) month(s) of logs (e.g. $($zipped[0]).zip)." }
+    Remove-RetiredPage
     foreach ($gone in @(Remove-RetiredLogs)) { Write-Host "Removed the logs of the old '$gone' step (it's one step per Python now)." }
 
     # Scheduled runs don't start while someone is using the PC (up to WaitWhileInUseMinutes).
@@ -345,7 +347,6 @@ try {
         $info.ReportPath = Write-RunReport $info
         [void](Write-MonthPage)
         [void](Write-HistoryPage)
-        [void](Write-DashboardPage (Get-DashboardData $Run.LogRoot (Get-RunHistory) $info.Drives $Settings))
     } catch {
         Write-Host "Couldn't write the HTML report: $_" -ForegroundColor Yellow
     }

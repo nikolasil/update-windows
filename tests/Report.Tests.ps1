@@ -130,7 +130,7 @@ Describe 'Run history and reports' {
     }
     It 'History.html has a bar of links to its sections and starts with the last run' {
         $page = Get-Content -LiteralPath (Write-HistoryPage) -Raw
-        $page | Should -Match '(?s)<nav class="top">.*href="#last">Last run</a>.*href="#space">Disk space</a>.*href="#runs">Runs</a>.*href="#every">Every run</a><a href="Dashboard.html">Dashboard</a></nav>'
+        $page | Should -Match '(?s)<nav class="top">.*href="#last">Last run</a>.*href="#space">Disk space</a>.*href="#runs">Runs</a>.*href="#every">Every run</a></nav>'
         $page | Should -Match '(?s)id="last">Last run: .*<span class="fail">1 failed</span>.*<span class="fail">Exit</span>: FAILED \(exit code 3\)'
         $page | Should -Match '(?s)id="space">.*id="runs">.*id="every">'
         $page | Should -Match 'id="m-2026-01"><th colspan="5">January 2026</th>'
@@ -247,6 +247,8 @@ Describe 'What changed (app lists)' {
         $link.Run | Should -Be '2026-12-01 03:00'
         $link.Name | Should -Be 'Name & <odd> 1+1=2'
         (ConvertFrom-UpdateLink 'update-windows://undo/?run=2026-12-01+03%3A00&name=git').Name | Should -Be 'git'
+        foreach ($url in 'update-windows:dashboard', 'update-windows://dashboard/') { (ConvertFrom-UpdateLink $url).Action | Should -Be 'dashboard' }
+        ConvertFrom-UpdateLink 'update-windows:dashboard?run=x' | Should -BeNullOrEmpty
         foreach ($bad in 'update-windows:install?run=2026-12-01%2003%3A00&name=git',
                          'update-windows:undo?run=yesterday&name=git',
                          'update-windows:undo?run=2026-12-01%2003%3A00',
@@ -393,32 +395,6 @@ Describe 'Monthly summary' {
             $path | Should -Exist
             Get-Content $path -Raw | Should -BeLike '*Update Windows: December 2026*'
         } finally { $Run.LogRoot = $was }
-    }
-}
-
-Describe 'Dashboard page' {
-    BeforeAll {
-        $was = $Run.LogRoot
-        $Run.LogRoot = Join-Path $TestTemp 'dashboard-logs'
-        $now = [datetime]'2026-12-29 18:00'
-        $health = @{ Score = 93; When = '2026-12-29 03:15'; Parts = @([pscustomobject]@{ Name = 'Backups'; Points = 8; Of = 15; Why = 'warnings from Backups' }) }
-        $problems = @([pscustomobject]@{ Step = 'Backups'; Status = 'OK (warnings)'; Note = 'no <backups> found' }, [pscustomobject]@{ Step = 'npm'; Status = 'FAILED (exit code 1)'; Note = '' })
-        $page = Get-Content -LiteralPath (Write-DashboardPage @{ Health = $health; LastRun = '2026-12-29 03:00'; LastResult = '1 failed, 1 with warnings'; Problems = $problems
-                                                                 Drives = @(@{ Drive = 'C:'; Label = 'A & B'; FreeGB = 5; SizeGB = 100 }) } $now) -Raw
-        $empty = Get-Content -LiteralPath (Write-DashboardPage @{ LastResult = 'no runs yet'; Problems = @(); Drives = @() } $now) -Raw
-    }
-    AfterAll { $Run.LogRoot = $was }
-    It 'says how the PC is, what needs a look (failed first) and the space' {
-        $page | Should -Match '<h1>1 step failed, 1 with warnings</h1>'
-        $page | Should -Match '(?s)<div class="score">93</div>.*2026-12-29 03:15.*8 of 15<br>warnings from Backups'
-        $page | Should -Match '(?s)id="look">.*npm.*Failed \(exit code 1\).*No &lt;backups&gt; found'
-        $page | Should -Match '(?s)#i-fail"/></svg>C: A &amp; B</div><b>5 GB free</b>.*of 100 GB \(5% free\)'
-        $page | Should -Match 'href="History.html">History</a><a href="Monthly/2026-12.html">This month</a></nav>'
-    }
-    It 'works before the first run' {
-        $empty | Should -Match '<h1>No runs yet</h1>'
-        $empty | Should -Match 'No health score yet'
-        $empty | Should -Match 'Nothing needs a look'
     }
 }
 

@@ -1231,7 +1231,7 @@ Describe 'Dashboard' {
         $ui.HealthWhy.Text | Should -BeLike "$(100 - $data.Fresh.Score) points lost: warnings from Backups.*"
         $ui.Headline.Text | Should -Be 'Nothing failed, 1 thing needs a look'
         $text = Get-TestTexts $ui.HomeBody
-        foreach ($t in 'Security', 'Backups', 'Space', 'No backups found', "$env:SystemDrive Windows", '100 GB free of 400 GB', 'No scheduled runs') { $text | Should -Contain $t }
+        foreach ($t in 'Security', 'Backups', 'Space', 'No backups found', "$env:SystemDrive Windows", '100 GB free of 400 GB', '25% free', 'Backups, warnings', 'No scheduled runs') { $text | Should -Contain $t }
         $ui.Window.Close()
     }
     It 'puts failures first, and shows the first five of many until asked' {
@@ -1239,7 +1239,7 @@ Describe 'Dashboard' {
         $data.Problems = @(1..7 | ForEach-Object { [pscustomobject]@{ Step = "Step $_"; Status = 'OK (warnings)'; Note = "note $_" } }) + [pscustomobject]@{ Step = 'winget apps'; Status = 'FAILED (exit code 1)'; Note = '' }
         $ui = New-MenuForm $RepoRoot
         Set-MenuView $ui (New-TestMenuData $data)
-        $ui.Headline.Text | Should -Be '1 step failed'
+        $ui.Headline.Text | Should -Be '1 step failed, 7 with warnings'
         $text = @(Get-TestTexts $ui.HomeBody)
         $text | Should -Contain 'Failed (exit code 1)'
         [array]::IndexOf($text, 'Failed (exit code 1)') | Should -BeLessThan ([array]::IndexOf($text, 'Note 1'))
@@ -1248,6 +1248,22 @@ Describe 'Dashboard' {
         Set-MenuView $ui $ui.HomeData
         Get-TestTexts $ui.HomeBody | Should -Contain 'Note 7'
         $ui.Window.Close()
+    }
+    It 'says in words when a drive is running out' {
+        Get-TestTexts (New-MenuDriveCard @{ Drive = 'C:'; Label = 'A & B'; FreeGB = 5; SizeGB = 100 }) | Should -Contain '5% free, almost full'
+        Get-TestTexts (New-MenuDriveCard @{ Drive = 'C:'; Label = 'A & B'; FreeGB = 15; SizeGB = 100 }) | Should -Contain '15% free, running low'
+    }
+    It "opens the newest month's summary, or says there is none" {
+        $was = $Run.LogRoot
+        $Run.LogRoot = Join-Path $TestTemp 'month-logs'
+        Mock Start-Process { }
+        try {
+            $item = Get-MenuItems $false | Where-Object Key -eq 'month'
+            Invoke-MenuItem $item $RepoRoot @() | Should -BeLike 'No monthly summary yet*'
+            foreach ($m in '2026-11', '2026-12') { New-Item -ItemType File -Force (Join-Path $Run.LogRoot "Monthly\$m.html") | Out-Null }
+            Invoke-MenuItem $item $RepoRoot @() | Should -BeNullOrEmpty
+            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -like '*2026-12.html' }
+        } finally { $Run.LogRoot = $was }
     }
     It 'says when there are no runs yet' {
         $data = Get-DashboardData (Join-Path $TestTemp 'dash-none') @() @() (Get-DefaultSettings)

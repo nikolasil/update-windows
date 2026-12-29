@@ -58,6 +58,9 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
         @{ Key = 'history'; Page = 'Reports'; Icon = 0xE81C; Title = 'History'
            Label = 'Open the history'; Action = 'History'
            Help = 'Every run in one table, with charts of free space, crashes, startup time and drive health.' }
+        @{ Key = 'month'; Page = 'Reports'; Icon = 0xE787; Title = 'This month'
+           Label = "Open the month's summary"; Action = 'Month'
+           Help = "The month's runs, steps that warned or failed, the apps updated, added or removed, free space, crashes and drive wear. Earlier months are in the history." }
         @{ Key = 'compare'; Page = 'Reports'; Group = 'Look closer'; Icon = 0xE9D5; Title = 'Compare two runs'
            Label = 'Compare two runs'; Action = 'Compare'
            Help = 'Pick two runs to see side by side how each step went, the measurements, and the apps and packages that differ.' }
@@ -175,6 +178,11 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
         'History' {
             $page = Join-Path $Run.LogRoot 'History.html'
             if (Test-Path -LiteralPath $page) { Start-Process $page } else { return 'No runs recorded yet.' }
+        }
+        'Month' {
+            # This month's, or the newest there is.
+            $page = Get-ChildItem -Path (Join-Path $Run.LogRoot 'Monthly') -Filter '????-??.html' -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+            if ($page) { Start-Process $page.FullName } else { return 'No monthly summary yet: a run writes it.' }
         }
         'RestorePoints' { Show-RestorePoints }
         'UnusedApps' { return Show-UnusedApps $Root }
@@ -649,7 +657,7 @@ function Get-MenuHeadline($Dashboard) {
     if (-not $Dashboard.LastRun) { return 'No runs yet' }
     $problems = @($Dashboard.Problems)
     $failed = @($problems | Where-Object { "$($_.Status)" -like 'FAILED*' }).Count
-    if ($failed) { "$failed step$(if ($failed -ne 1) { 's' }) failed" }
+    if ($failed) { "$failed step$(if ($failed -ne 1) { 's' }) failed$(if ($problems.Count -gt $failed) { ", $($problems.Count - $failed) with warnings" })" }
     elseif ($problems.Count) { "Nothing failed, $($problems.Count) thing$(if ($problems.Count -eq 1) { ' needs' } else { 's need' }) a look" }
     elseif ([datetime]$Dashboard.LastRun -lt (Get-Date).AddDays(-30)) { 'No run in the last 30 days' }
     else { 'Everything is fine' }
@@ -716,7 +724,7 @@ function Set-MenuHome($Ui, [hashtable]$Data) {
             $bad = "$($p.Status)" -like 'FAILED*'
             $title = if ($p.Note) { "$($p.Note)" } elseif ($bad) { "$($p.Status)" -creplace '^FAILED', 'Failed' } else { 'Finished with warnings' }
             @{ Icon = $(if ($bad) { 0xEA39 } else { 0xE7BA }); Tone = $(if ($bad) { 'Bad' } else { 'Warning' }); Tag = $p.Step
-               Title = $title.Substring(0, 1).ToUpper() + $title.Substring(1); Help = "$($p.Step)$(if ($bad) { ', failed' })" }
+               Title = $title.Substring(0, 1).ToUpper() + $title.Substring(1); Help = "$($p.Step), $(if ($bad) { 'failed' } else { 'warnings' })" }
         })
         foreach ($b in $rows.Buttons) { $b.ToolTip = "Open its log"; Add-UiHandler $b 'Click' { param($Source) Open-MenuLog (Get-UiRoot $Source) $Source.Tag } 'Menu' }
         [void]$body.Children.Add($rows.Root)
@@ -831,7 +839,7 @@ function New-MenuDriveCard($Drive) {
     $card = New-Object Windows.Controls.Border
     $card.Style = Get-UiStyle 'CardBorder'; $card.Margin = '4'; $card.MinHeight = 64
     $all = New-Object Windows.Controls.StackPanel
-    $all.Margin = '16,0'; $all.VerticalAlignment = 'Center'
+    $all.Margin = '16,12'; $all.VerticalAlignment = 'Center'
     $line = New-Object Windows.Controls.DockPanel
     $space = New-UiText "$([math]::Round($Drive.FreeGB)) GB free of $([math]::Round($Drive.SizeGB)) GB" '' 'Text2'
     [Windows.Controls.DockPanel]::SetDock($space, 'Right')
@@ -844,10 +852,12 @@ function New-MenuDriveCard($Drive) {
     $name = New-UiText "$($Drive.Drive) $($Drive.Label)".Trim()
     $name.TextTrimming = 'CharacterEllipsis'; $name.Margin = '0,0,12,0'
     [void]$line.Children.Add($name)
+    $share = New-UiText "$([math]::Round(100 * $free))% free$(if ($tone -eq 'Bad') { ', almost full' } elseif ($tone -eq 'Warning') { ', running low' })" 'Caption'
+    $share.Margin = '0,6,0,0'
     $bar = New-UiMeter ($Drive.SizeGB - $Drive.FreeGB) $Drive.SizeGB $tone
     $bar.Margin = '0,10,0,0'
     [Windows.Automation.AutomationProperties]::SetName($bar, "$($Drive.Drive) used")
-    [void]$all.Children.Add($line); [void]$all.Children.Add($bar)
+    [void]$all.Children.Add($line); [void]$all.Children.Add($bar); [void]$all.Children.Add($share)
     $card.Child = $all
     $card
 }

@@ -500,4 +500,3 @@ function Write-RunReport([hashtable]$Info) {
 . (Join-Path $PSScriptRoot 'report\HistoryPage.ps1')
 . (Join-Path $PSScriptRoot 'report\SupportBundle.ps1')
 . (Join-Path $PSScriptRoot 'report\Monthly.ps1')
-. (Join-Path $PSScriptRoot 'report\Dashboard.ps1')

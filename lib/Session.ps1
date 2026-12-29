@@ -364,13 +364,13 @@ function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-Preflight
 }
 
 # Toast XML. $OpenPath (optional): a file that opens when the notification is clicked.
-function New-ToastXml([string]$Title, [string]$Body, [string]$OpenPath) {
+function New-ToastXml([string]$Title, [string]$Body, [string]$OpenPath, [string]$OpenText = 'Open report') {
     $t = [Security.SecurityElement]::Escape($Title)
     $b = [Security.SecurityElement]::Escape($Body)
     if ($OpenPath) {
         $uri = [Security.SecurityElement]::Escape(([Uri]$OpenPath).AbsoluteUri)
         "<toast activationType=`"protocol`" launch=`"$uri`"><visual><binding template=`"ToastGeneric`"><text>$t</text><text>$b</text></binding></visual>" +
-        "<actions><action content=`"Open report`" activationType=`"protocol`" arguments=`"$uri`"/></actions></toast>"
+        "<actions><action content=`"$([Security.SecurityElement]::Escape($OpenText))`" activationType=`"protocol`" arguments=`"$uri`"/></actions></toast>"
     } else {
         "<toast><visual><binding template=`"ToastGeneric`"><text>$t</text><text>$b</text></binding></visual></toast>"
     }
@@ -393,13 +393,13 @@ function Test-NotificationsQuiet {
 
 # Shows a Windows notification. Never fails the run if notifications are unavailable. A scheduled
 # run in QuietHours shows none.
-function Show-Toast([string]$Title, [string]$Body, [string]$OpenPath) {
+function Show-Toast([string]$Title, [string]$Body, [string]$OpenPath, [string]$OpenText = 'Open report') {
     if (Test-NotificationsQuiet) { Write-Host "(Quiet hours $($Run.Settings.QuietHours): no notification now - the results are shown when you're back.)"; return }
     try {
         $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
         $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
         $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-        $xml.LoadXml((New-ToastXml $Title $Body $OpenPath))
+        $xml.LoadXml((New-ToastXml $Title $Body $OpenPath $OpenText))
         # Shown as coming from Windows PowerShell.
         $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show(
@@ -409,7 +409,7 @@ function Show-Toast([string]$Title, [string]$Body, [string]$OpenPath) {
     }
 }
 
-# ----- update-windows: links (the report's Go back links) -----
+# ----- update-windows: links (the report's Go back links, the health alert) -----
 
 # Makes Windows open update-windows: links with update.ps1 -Link, for this user only (no admin
 # rights needed). Does nothing when it's already set up for $ScriptPath.

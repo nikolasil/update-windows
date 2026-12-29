@@ -335,7 +335,7 @@ function Write-HistoryPage {
     }
     $b += '</tbody></table></div>'
 
-    $h = Format-ReportPage 'Update history' 'Update history' $nav ([ordered]@{ 'Dashboard.html' = 'Dashboard' }) (
+    $h = Format-ReportPage 'Update history' 'Update history' $nav ([ordered]@{}) (
         @('<h1>Update history</h1>', "<p class=`"lead`">$(Format-Count $runs.Count 'run').</p>") + $b)
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
     Set-Content -LiteralPath $path -Value $h -Encoding UTF8

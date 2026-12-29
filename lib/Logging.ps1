@@ -69,6 +69,11 @@ function Remove-RetiredLogs([string]$LogRoot = $Run.LogRoot) {
     }
 }
 
+# The dashboard page runs wrote before the dashboard was only in the menu (Home).
+function Remove-RetiredPage([string]$LogRoot = $Run.LogRoot) {
+    Remove-Item -LiteralPath (Join-Path $LogRoot 'Dashboard.html') -Force -ErrorAction SilentlyContinue
+}
+
 # ----- A run's progress (for the menu and the tray), and stopping a run -----
 
 function Get-ProgressPath([string]$LogRoot = $Run.LogRoot) { Join-Path $LogRoot 'state\progress.json' }
