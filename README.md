@@ -11,9 +11,23 @@ on the PC, checks the PC's health and security, cleans up, and writes a report o
 - [Before and during a run](#before-and-during-a-run)
 - [Reports and alerts](#reports-and-alerts)
 - [Command line](#command-line)
+- [Versions](#versions)
 - [Layout](#layout), [suggested steps](#suggested-steps-for-new-tools), [adding a step](#adding-a-step), [tests](#tests)
 
 ## Getting started
+
+**Install it:** download `UpdateWindows-Setup-<version>.exe` from the
+[newest release](https://github.com/nikolasil/update-windows/releases/latest) and open it. It isn't signed yet,
+so Windows may say "Windows protected your PC": choose *More info*, then *Run anyway*. It's then in the Start menu
+as **Update Windows**. The first time, it says what a run does and asks what you want; nothing runs by itself
+until you say so. Settings and reports are in `%LOCALAPPDATA%\Update Windows`. New versions install themselves
+(see [Versions](#versions)), and Windows' Settings > Apps removes it.
+
+Windows 10 (1809) or later. The account that approves the admin question must be your own: with another
+administrator's account, the settings and reports are in that account's folder.
+
+**Or use the code:** clone the repository and double-click one of these. Its settings and reports then stay in
+that folder.
 
 | Double-click | What it does |
 |---|---|
@@ -28,9 +42,8 @@ Logs, reports and history go to `update-logs\`.
 
 ## What a run does
 
-First it checks GitHub for a newer version of itself (`SelfUpdate`: `'pull'`, `'tell'` or
-`'never'`; it only pulls when no files here were changed, and the new version is used from the
-next run). Before changing anything it makes a restore point, saves lists of what is installed, and
+First it checks GitHub for a newer version of itself (`SelfUpdate`: `'pull'`, `'tell'` or `'never'`;
+see [Versions](#versions)). Before changing anything it makes a restore point, saves lists of what is installed, and
 backs up the drivers. Then come the updates, the checks and the cleanup, in file-name order
 (`steps\`). Steps that need something missing (Docker, Flutter, ...) are left out by themselves.
 
@@ -299,6 +312,21 @@ say so, with the line of its output that most likely says why.
 .\update.cmd -Doctor                  # check winget, the internet, the schedule, settings and space
 ```
 
+## Versions
+
+`VERSION` holds the version, and [CHANGELOG.md](CHANGELOG.md) what changed in each. The This tool page, the reports
+and `-Doctor` show it.
+
+- **An installed copy** looks for a newer release at each run, downloads its installer to its own folder in Program
+  Files, compares it with the checksum GitHub lists, and installs it when the run is over. A tray icon that is
+  running starts again as the new version.
+- **A git clone** is pulled instead, when none of its files were changed; it's used from the next run.
+
+To release one: raise `VERSION` and describe it in `CHANGELOG.md` in a pull request. When that is merged, GitHub runs
+the tests, builds the installer, installs and uninstalls it on a test machine, and publishes the release. Pull
+requests build and test the installer too, but never publish. `installer\Build.ps1` builds it here (it needs Inno
+Setup 6).
+
 ## Layout
 
 | Path | What it is |
@@ -308,13 +336,15 @@ say so, with the line of its output that most likely says why.
 | `settings.psd1` | The settings, with a comment on each. Defaults are in `Get-DefaultSettings` in `lib\Session.ps1`. |
 | `steps\` | One file per step, run in file-name order: updates up to `799`, checks `800`-`899`, cleanup `900`. |
 | `lib\Runner.ps1` | Loads step files and runs each step (own runspace, time limit, log, result). |
-| `lib\StepHelpers.ps1`, `lib\helpers\` | Functions the steps use (`Set-StepNote`, `Test-Tool`, ...); the ones for one step or the menu are in `lib\helpers\` by topic (apps, browsers, cleanup, drivers, files, system). |
+| `lib\StepHelpers.ps1`, `lib\helpers\` | Functions the steps use (`Set-StepNote`, `Test-Tool`, ...); the ones for one step or the menu are in `lib\helpers\` by topic (the tool itself, apps, browsers, cleanup, drivers, files, system). |
 | `lib\Session.ps1` | Admin rights, settings, lock, keep-awake, checks before the run, scheduling, restarts, notifications. |
 | `lib\Settings.ps1`, `lib\SettingsWindow.ps1` | Checking and saving settings; the settings window. |
 | `lib\Menu.ps1`, `lib\MenuWindows.ps1` | The menu, and its windows. |
 | `lib\Ui.ps1` | The windows' look: colours, control styles, messages, and helpers to build a window with (how to use them is at its top). |
 | `lib\Theme.ps1` | Whether Windows uses the dark theme. |
 | `lib\Tray.ps1` | The tray icon, and the desktop and sign-in shortcuts. |
+| `lib\FirstStart.ps1` | The page shown the first time. |
+| `VERSION`, `CHANGELOG.md`, `installer\` | The version, what changed, and the installer: its script, building, testing and publishing it. |
 | `lib\Logging.ps1` | Log files and the end-of-run summary. |
 | `lib\Report.ps1`, `lib\report\` | Run history and the run report; in `lib\report\`: what changed and release notes, `History.html` and comparing runs, the support bundle, the monthly summary. |
 | `lib\Trends.ps1` | `disk-space.csv` and `trends.csv`, their warnings and the charts. |
@@ -323,10 +353,12 @@ say so, with the line of its output that most likely says why.
 | `lib\KnownTools.ps1`, `lib\Discovery.ps1` | Tools the script can suggest steps for, and finding them. |
 | `suggested-steps\` | Created when something new is found: ready-made step files + `README.md`. |
 | `tests\` | Pester tests and `Invoke-Tests.ps1`. |
-| `PSScriptAnalyzerSettings.psd1`, `.github\workflows\checks.yml` | Lint rules; the tests and the linter on every push. |
+| `PSScriptAnalyzerSettings.psd1`, `.github\workflows\checks.yml` | Lint rules; the tests and the linter on every push, and the releases. |
 | `update-logs\` | `<step>\<month>\<day>.log`, `Full run\` transcripts, reports, history, data. |
 
 ## Suggested steps for new tools
+
+(Only for a git clone: an installed copy's steps are in Program Files and replaced by each update.)
 
 At the end of every run the script looks for tools listed in `lib\KnownTools.ps1` (rustup, pipx,
 Scoop, Go/Cargo tools, Poetry, WSL Linux distributions, Office, Dell/Lenovo/HP driver and BIOS

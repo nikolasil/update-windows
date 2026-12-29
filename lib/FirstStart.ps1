@@ -1,0 +1,129 @@
+# The page shown the first time the menu opens on a PC: what a run does, and a few choices. Scheduled runs and
+# the riskier parts stay off until they are chosen. A copy of the tool used before on this PC (made with git,
+# say) is found, and its settings and reports can be brought over.
+
+function Get-FirstStartMark([string]$Root) { Join-Path (Get-DataFolder $Root) 'update-logs\state\first-start.txt' }
+
+# True until the page has been answered, or a run has been made.
+function Test-FirstStart([string]$Root) {
+    -not (Test-Path -LiteralPath (Get-FirstStartMark $Root)) -and -not (Test-Path -LiteralPath (Join-Path (Get-DataFolder $Root) 'update-logs\history.csv'))
+}
+
+# The folder of another copy that this PC's scheduled runs or tray icon use, or $null.
+function Get-OtherCopy([string]$Root) {
+    $commands = @()
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($task) { $commands += @($task.Actions | ForEach-Object { "$($_.Arguments)" }) }
+    $tray = (Get-ShortcutPaths).Tray
+    if (Test-Path -LiteralPath $tray) { try { $commands += (New-Object -ComObject WScript.Shell).CreateShortcut($tray).Arguments } catch { } }
+    foreach ($c in $commands) {
+        if ($c -notmatch '-File "([^"]+)\\update\.ps1"') { continue }
+        $folder = $Matches[1]
+        if ($folder -ne $Root.TrimEnd('\') -and (Test-Path -LiteralPath (Join-Path $folder 'update-logs'))) { return $folder }
+    }
+}
+
+# Copies the other copy's settings and logs here; the originals stay. Throws when files couldn't be copied.
+function Copy-OtherCopy([string]$From, [string]$Root) {
+    $data = Get-DataFolder $Root
+    New-Item -ItemType Directory -Force -Path $data | Out-Null
+    $own = Join-Path $From 'settings.local.psd1'
+    if (Test-Path -LiteralPath $own) { Copy-Item -LiteralPath $own -Destination (Get-LocalSettingsPath $Root) -Force }
+    & robocopy.exe (Join-Path $From 'update-logs') (Join-Path $data 'update-logs') /E /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    $code = $LASTEXITCODE; $global:LASTEXITCODE = 0
+    if ($code -ge 8) { throw "some of the reports in $From could not be copied" }
+}
+
+# What the switches start as: off, or as the other copy has it.
+function Get-FirstStartChoices([string]$Root, [string]$Other) {
+    if (-not $Other) { return @{ Schedule = $false; Tray = $true; Pip = $false; Bin = $false } }
+    $had = Read-Settings (Join-Path $Root 'settings.psd1') (Join-Path $Other 'settings.local.psd1')
+    @{ Schedule = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue); Tray = Test-Shortcut 'Tray'; Pip = $had.UpgradeAllPipPackages; Bin = $had.RecycleBinAgeDays -gt 0 }
+}
+
+# The window: @{ Window; Bring, Schedule, Tray, Pip, Bin (switches; Bring is $null without another copy); StartButton }.
+function New-FirstStartForm([hashtable]$Choices, [hashtable]$Settings, [string]$Other, [switch]$Dark = (Test-DarkMode)) {
+    $ui = New-UiWindow -Title 'Update Windows' -Width 700 -Height 660 -Dark:$Dark -Xaml @'
+<Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <ScrollViewer Style="{StaticResource PageScroll}"><StackPanel x:Name="Body" Margin="24,12,24,24">
+    <TextBlock Style="{StaticResource Title}" Text="Welcome to Update Windows"/>
+    <TextBlock Style="{StaticResource Lead}" Text="One run updates Windows and your apps, checks the PC's health and cleans up old temporary files. It makes a restore point first when Windows allows one, doesn't restart the PC unless you set it to, and writes a report of what it did. Nothing runs until you say so here or press Update everything."/>
+  </StackPanel></ScrollViewer>
+  <Border Grid.Row="1" Style="{StaticResource BarBorder}"><StackPanel x:Name="Bar" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="24,12"/></Border>
+</Grid>
+'@
+    # Following Windows' theme, unless told which one.
+    $ui.Follow = -not $PSBoundParameters.ContainsKey('Dark')
+    $ui.Bar = $ui.Window.FindName('Bar')
+    $body = $ui.Window.FindName('Body')
+    $add = {
+        param([int]$Icon, [string]$Title, [string]$Help, [bool]$On)
+        $card = New-UiCard -Icon $Icon -Title $Title -Help $Help -Switch
+        $card.Button.IsChecked = $On
+        [void]$body.Children.Add($card.Root)
+        $card.Button
+    }
+    $ui.Bring = $null
+    if ($Other) {
+        [void]$body.Children.Add((New-UiHeading 'You used this tool before'))
+        $ui.Bring = & $add 0xE8B7 'Bring over your settings and reports' "Copies them from $Other. The old folder stays as it is; delete it once you're happy with this one." $true
+    }
+    [void]$body.Children.Add((New-UiHeading 'Your choices'))
+    $days = if (@($Settings.ScheduleDays).Count -ge 7) { 'day' } else { $Settings.ScheduleDays -join ', ' }
+    $ui.Schedule = & $add 0xE787 'Run by itself' "Every $days at $($Settings.ScheduleTime), while you're signed in. It waits while you use the PC. Off: it only runs when you say so." $Choices.Schedule
+    $ui.Tray = & $add 0xEA8F 'Icon by the clock' 'Shows how the last run went, from now on and at every sign-in. Click it for a small panel.' $Choices.Tray
+    [void]$body.Children.Add((New-UiHeading 'Only if you want'))
+    $ui.Pip = & $add 0xE7B8 'Update all Python packages' "For programmers: newer packages can break a project that needs older ones. Off: only pip, Python's installer." $Choices.Pip
+    $ui.Bin = & $add 0xE74D 'Empty old things from the Recycle Bin' 'Deletes what you threw away more than 30 days ago, for good. Off: the Recycle Bin is left alone.' $Choices.Bin
+    $end = New-UiText 'You can change all of this later: the schedule and the icon under This tool, the rest in Settings.' 'Caption'
+    $end.Margin = '0,8,0,0'
+    [void]$body.Children.Add($end)
+    $ui.StartButton = Add-UiBarButton $ui 'Continue' -Accent
+    $ui.StartButton.IsDefault = $true
+    $ui.CloseButton = Add-UiBarButton $ui 'Not now'
+    $ui.CloseButton.IsCancel = $true
+    $ui
+}
+
+# Does what was chosen ($Choices: Bring, Schedule, Tray, Pip, Bin); needs admin rights for the schedule.
+function Set-FirstStart([string]$Root, [hashtable]$Choices, [string]$Other) {
+    if ($Other) {
+        # The old tray icon makes way for this one (they show the same icon, and only one runs).
+        foreach ($p in Get-ScriptProcesses (Join-Path $Other 'update.ps1')) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+        if ($Choices.Bring) { Copy-OtherCopy $Other $Root }
+    }
+    New-Item -ItemType Directory -Force -Path (Get-DataFolder $Root) | Out-Null
+    $main = Join-Path $Root 'settings.psd1'; $local = Get-LocalSettingsPath $Root
+    $base = Read-Settings $main $null
+    $values = Read-Settings $main $local
+    $values.UpgradeAllPipPackages = [bool]$Choices.Pip
+    if (-not $Choices.Bin) { $values.RecycleBinAgeDays = 0 } elseif ($values.RecycleBinAgeDays -le 0) { $values.RecycleBinAgeDays = 30 }
+    [void](Save-LocalSettings $local $values $base)
+
+    if ($Choices.Schedule) { Register-UpdateTask (Join-Path $Root 'update.ps1') $values } else { [void](Unregister-UpdateTask) }
+    if ($Choices.Tray) { Set-Shortcut 'Tray' $Root } else { Set-Shortcut 'Tray' $Root -Remove }
+
+    $mark = Get-FirstStartMark $Root
+    New-Item -ItemType Directory -Force -Path (Split-Path $mark) | Out-Null
+    Set-Content -LiteralPath $mark -Value (Get-AppVersion $Root) -Encoding UTF8
+}
+
+# Shows the page. True once it's answered; False for "Not now" (it comes again next time).
+function Show-FirstStart([string]$Root) {
+    $other = Get-OtherCopy $Root
+    $settings = Read-Settings (Join-Path $Root 'settings.psd1') $(if ($other) { Join-Path $other 'settings.local.psd1' })
+    $ui = New-FirstStartForm (Get-FirstStartChoices $Root $other) $settings $other
+    $ui.Answered = $false
+    Add-UiHandler $ui.StartButton 'Click' {
+        if ($other -and (Test-RunInProgress)) { Show-MenuMessage $ui 'A run is going on. Continue once it has finished.'; return }
+        $ui.StartButton.Content = 'One moment...'
+        Set-UiBusy $ui $true
+        try {
+            Set-FirstStart $Root @{ Bring = [bool]($ui.Bring -and $ui.Bring.IsChecked); Schedule = [bool]$ui.Schedule.IsChecked; Tray = [bool]$ui.Tray.IsChecked; Pip = [bool]$ui.Pip.IsChecked; Bin = [bool]$ui.Bin.IsChecked } $other
+            $ui.Answered = $true
+        } finally { Set-UiBusy $ui $false; $ui.StartButton.Content = 'Continue' }
+        $ui.Window.Close()
+    } 'First start'
+    [void](Show-UiWindow $ui)
+    $ui.Answered
+}

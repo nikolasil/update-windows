@@ -48,6 +48,7 @@ function Export-SupportBundle([string]$LogRoot, [hashtable]$Settings, [datetime]
 
         $info = @("Support bundle made $($Now.ToString('yyyy-MM-dd HH:mm'))", '')
         $ctx = Get-RunContext
+        $info += "Update Windows: $(Get-AppVersion)$(if (Test-Installed) { ' (installed)' })"
         $info += "Windows: $($ctx.Windows)"
         if ($ctx.LastBoot) { $info += "Last started: $($ctx.LastBoot.ToString('yyyy-MM-dd HH:mm'))" }
         $pc = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue

@@ -478,14 +478,15 @@ function Remove-UninstallItem($Item) {
 
 # update.cmd -Uninstall (uninstall.cmd): lists what's set up, removes it when you say so, then
 # offers to move the logs folder to the Recycle Bin. The script's own folder is left for you to delete.
-function Invoke-Uninstall([string]$Root, [string]$LogRoot) {
+# $Quiet: from the installer's uninstaller, which asks itself: no questions, and the logs stay.
+function Invoke-Uninstall([string]$Root, [string]$LogRoot, [switch]$Quiet) {
     if (Test-RunInProgress) { Write-Host 'An update run is going on. Let it finish first.' -ForegroundColor Yellow; return }
     $items = @(Get-UninstallItems $Root)
     if ($items.Count) {
         Write-Host 'Update Windows has set up these on this PC:'
         foreach ($i in $items) { Write-Host "  - $($i.Label)" }
         Write-Host ''
-        if ((Read-Host 'Remove them? (y/N)') -notmatch '^y') { Write-Host 'Nothing was removed.'; return }
+        if (-not $Quiet -and (Read-Host 'Remove them? (y/N)') -notmatch '^y') { Write-Host 'Nothing was removed.'; return }
         foreach ($i in $items) {
             $problem = Remove-UninstallItem $i
             if ($problem) { Write-Host "  Couldn't remove: $($i.Label) - $problem" -ForegroundColor Yellow }
@@ -494,6 +495,7 @@ function Invoke-Uninstall([string]$Root, [string]$LogRoot) {
     } else {
         Write-Host 'Nothing is set up outside this folder (no schedule, shortcuts, tray icon, links or Event Log source).'
     }
+    if ($Quiet) { return }
     if (Test-Path -LiteralPath $LogRoot) {
         Write-Host ''
         $size = Format-Size (Get-RunDataSize @(Get-Item -LiteralPath $LogRoot))
@@ -504,7 +506,7 @@ function Invoke-Uninstall([string]$Root, [string]$LogRoot) {
     }
     Write-Host ''
     Write-Host "To finish, delete this folder: $Root" -ForegroundColor Cyan
-    if (Test-Path -LiteralPath (Join-Path $Root 'settings.local.psd1')) { Write-Host 'Your own settings are in settings.local.psd1 there; keep a copy if you may want them again.' }
+    if (Test-Path -LiteralPath (Get-LocalSettingsPath $Root)) { Write-Host 'Your own settings are in settings.local.psd1 there; keep a copy if you may want them again.' }
 }
 
 # ----- Doctor (update.cmd -Doctor) -----
@@ -565,6 +567,7 @@ function Get-DoctorChecks([hashtable]$Settings, [string]$LogRoot, [string[]]$Pro
 
     if (Test-RunInProgress) { & $row 'warn' 'Runs' 'a run is going on now - another one waits until it ends' }
     if (Test-RestartPending) { & $row 'warn' 'Restart' 'Windows is waiting for a restart - some updates only finish after one' }
+    & $row 'ok' 'Version' "Update Windows $(Get-AppVersion)$(if (Test-Installed) { ', installed' } else { ", in $AppRoot" })"
     & $row 'ok' 'PowerShell' "Windows PowerShell $($PSVersionTable.PSVersion)"
 }
 

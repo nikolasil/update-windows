@@ -135,10 +135,10 @@ function ConvertTo-SettingText($Value) {
     "'$("$Value" -replace "'", "''")'"
 }
 
-# Adds $Items to the list setting $Name in settings.local.psd1 (in the folder $Root), keeping
+# Adds $Items to the list setting $Name in settings.local.psd1 (of the copy in $Root), keeping
 # everything else; the menu uses it for KeepPackages and UnusedAppsIgnore. Returns the new list.
 function Add-LocalSettingItems([string]$Root, [string]$Name, [string[]]$Items) {
-    $mainPath = Join-Path $Root 'settings.psd1'; $localPath = Join-Path $Root 'settings.local.psd1'
+    $mainPath = Join-Path $Root 'settings.psd1'; $localPath = Get-LocalSettingsPath $Root
     $base = Read-Settings $mainPath $null
     $values = Read-Settings $mainPath $localPath
     $list = @(@($values[$Name]) + @($Items) | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim() } | Select-Object -Unique)

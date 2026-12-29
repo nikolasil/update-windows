@@ -51,7 +51,7 @@ $SettingCards = @{
     UpgradeAllPipPackages     = 0xE7B8, 'Update all Python packages', '', "Every outdated package installed with pip (Python's installer), for each Python on this PC. Off: only pip itself."
     DockerPruneAll            = 0xE7BA, 'Docker: also remove stopped containers', '', 'And unused networks. Data saved inside a stopped container is lost for good; data in volumes stays. Off: only unused leftovers (untagged images, build cache).'
     UpgradeNodeToLts          = 0xE74A, 'Move Node.js to the newest LTS', '', 'LTS is the version meant for everyday use, supported for years. Off: stay on the major version you have, with its smaller updates.'
-    SelfUpdate                = 0xE896, 'Newer versions of this tool', '', "From GitHub, when it was installed with git. If you changed its files, it only says there's a newer one. A new version is used from the next run."
+    SelfUpdate                = 0xE896, 'Newer versions of this tool', '', "Looks on GitHub at each run. A newer version is downloaded, checked and put in place when the run is over; your settings and reports stay. A copy made with git isn't touched if you changed its files."
 
     TempFileAgeDays           = 0xE7C3, 'Temp files older than', 'days', '"Disk cleanup" deletes temp files, Windows Update downloads and crash reports older than this. 0 = all that aren''t in use.'
     RecycleBinAgeDays         = 0xE74D, 'Recycle Bin items older than', 'days', '"Disk cleanup" deletes items you threw away longer ago than this, for good. 0 = leave the Recycle Bin alone.'
@@ -102,7 +102,7 @@ $SettingCards = @{
     WeeklyDigest              = 0xE787, 'Weekly summary', '', 'Runs, updated apps, free space, crashes and startup time of the past week, after the first run on or after this day. On the PC (not in quiet hours), and on your phone when an address is set.'
     HealthDropAlert           = 0xE95E, 'Warn when the health score drops by', 'points', "The score (0-100) says how the PC is doing. When it falls this much since the last run, you're told why, on the PC and on your phone when an address is set (not in quiet hours). 0 = never."
 
-    SuggestNewSteps           = 0xEA80, 'Suggest new steps', '', 'When you install a tool this could update too (e.g. Scoop), the notification says so and a draft step is put in the suggested-steps folder. Nothing runs until you move it to steps.'
+    SuggestNewSteps           = 0xEA80, 'Suggest new steps', '', 'When you install a tool this could update too (e.g. Scoop), the notification says so and a draft step is put in the suggested-steps folder. Nothing runs until you move it to steps. Only for a copy made with git.'
     IgnoredSuggestions        = 0xE711, "Suggestions you don't want", '', 'Names of tools, or parts of them, e.g. Azure CLI.'
 }
 
@@ -867,7 +867,7 @@ function Set-SettingsCleanupSize($Ui, $Sizes) {
 
 function Show-SettingsWindow([string]$Root) {
     $mainPath = Join-Path $Root 'settings.psd1'
-    $localPath = Join-Path $Root 'settings.local.psd1'
+    $localPath = Get-LocalSettingsPath $Root
     $base = Read-Settings $mainPath $null
     $current = Read-Settings $mainPath $localPath
     $ui = New-SettingsForm (Get-SettingsHelp $mainPath) $current $base (Get-StepNames $Root)

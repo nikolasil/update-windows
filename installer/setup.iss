@@ -1,0 +1,89 @@
+; The installer (Inno Setup 6). Build it with installer\Build.ps1, which passes the version.
+; The program goes to Program Files, where only administrators can change it: scheduled runs start it as
+; administrator. Settings and reports are in the user's %LOCALAPPDATA%\Update Windows (lib\helpers\App.ps1).
+
+#ifndef AppVersion
+  #error Build it with installer\Build.ps1
+#endif
+
+[Setup]
+AppId={{6B0E6C5D-3C0F-4E0B-9B0E-2D8E4B6C1A57}
+AppName=Update Windows
+AppVersion={#AppVersion}
+AppVerName=Update Windows {#AppVersion}
+AppPublisher=nikolasil
+AppPublisherURL=https://github.com/nikolasil/update-windows
+AppSupportURL=https://github.com/nikolasil/update-windows/issues
+AppUpdatesURL=https://github.com/nikolasil/update-windows/releases
+VersionInfoVersion={#AppVersion}
+DefaultDirName={autopf}\Update Windows
+; Always there: a folder anyone can write to would let any program change what runs as administrator.
+DisableDirPage=yes
+UsePreviousAppDir=no
+DisableProgramGroupPage=yes
+PrivilegesRequired=admin
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.17763
+; The lock a run holds (Enter-SingleRun): not in the middle of a run.
+AppMutex=Global\UpdateWindowsScript
+CloseApplications=no
+SetupIconFile=..\lib\app.ico
+UninstallDisplayIcon={app}\lib\app.ico
+UninstallDisplayName=Update Windows
+WizardStyle=modern
+Compression=lzma2
+SolidCompression=yes
+OutputDir=..\dist
+OutputBaseFilename=UpdateWindows-Setup-{#AppVersion}
+
+[Messages]
+WelcomeLabel2=This installs [name/ver].%n%nIt keeps Windows and your apps up to date, checks the PC's health and cleans up. Nothing runs by itself until you choose so, the first time you open it.
+FinishedLabel=Update Windows is installed. Open it from the Start menu.
+
+[Tasks]
+Name: desktop; Description: "A shortcut on the desktop"; Flags: unchecked
+
+[InstallDelete]
+; Files a newer version no longer has.
+Type: filesandordirs; Name: "{app}\lib"
+Type: filesandordirs; Name: "{app}\steps"
+
+[Files]
+Source: "..\lib\*"; DestDir: "{app}\lib"; Flags: recursesubdirs ignoreversion
+Source: "..\steps\*"; DestDir: "{app}\steps"; Flags: recursesubdirs ignoreversion
+Source: "..\*.cmd"; DestDir: "{app}"; Excludes: "uninstall.cmd"; Flags: ignoreversion
+Source: "..\update.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\settings.psd1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "installed.txt"; DestDir: "{app}"; Flags: ignoreversion
+; Last: the tray icon starts again when the version changes, so everything else is there by then.
+Source: "..\VERSION"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\Update Windows"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\update.ps1"" -Window Dashboard"; WorkingDir: "{app}"; IconFilename: "{app}\lib\app.ico"; Comment: "Update everything, check, reports, settings"; Flags: runminimized
+Name: "{autodesktop}\Update Windows"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\update.ps1"" -Window Dashboard"; WorkingDir: "{app}"; IconFilename: "{app}\lib\app.ico"; Comment: "Update everything, check, reports, settings"; Flags: runminimized; Tasks: desktop
+
+[Run]
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\update.ps1"" -Window Dashboard"; Description: "Open Update Windows"; Flags: postinstall nowait skipifsilent runasoriginaluser runhidden
+
+[UninstallRun]
+; The schedule, the tray icon, its shortcuts, the reports' links and the Event Log source.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\update.ps1"" -Uninstall -Quiet"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveSetUp"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\updates"
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Data: String;
+begin
+  if CurUninstallStep <> usPostUninstall then exit;
+  Data := ExpandConstant('{localappdata}\Update Windows');
+  { Kept when nobody is asked (a silent uninstall). }
+  if DirExists(Data) and (SuppressibleMsgBox('Delete your settings, reports and driver backups too?' + #13#10#13#10 + Data + #13#10#13#10 +
+      'This can''t be undone. Choose No if you may install Update Windows again.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES) then
+    DelTree(Data, True, True, True);
+end;

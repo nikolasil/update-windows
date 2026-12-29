@@ -106,9 +106,9 @@
     # the major version you have.
     UpgradeNodeToLts         = $true
 
-    # This script itself, when it's a git clone: 'pull' gets a newer version from GitHub at each run
-    # (used from the next run; when you changed its files, it only says there is one), 'tell'
-    # only says there is one, 'never' doesn't check.
+    # This tool itself: 'pull' gets a newer version from GitHub at each run, 'tell' only says there
+    # is one, 'never' doesn't check. An installed copy is updated when the run is over; a git clone is
+    # pulled, for the next run (when you changed its files, it only says there is one).
     SelfUpdate               = 'pull'
 
     # ----- Cleanup -----
