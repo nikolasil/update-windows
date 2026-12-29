@@ -9,6 +9,8 @@
 #   -Menu                 a menu of everything below (menu.cmd)
 #   -Settings             a window to change the settings (settings.cmd)
 #   -Window Biggest       one of the menu's windows by itself (the tray icon's Tools)
+#   -Window Run           a run in a window instead of the terminal; also with -Only, -Skip or -Check
+#   -Window Progress      the window of the run going on
 #   -Schedule             run by itself on ScheduleDays at ScheduleTime (enable-schedule.cmd)
 #   -Unschedule           stop the scheduled runs (disable-schedule.cmd)
 #   -Uninstall            remove what the script set up on this PC (uninstall.cmd)
@@ -34,7 +36,10 @@ param(
     [switch]$Doctor,          # quick checks of what runs depend on (winget, internet, schedule, ...)
     [string]$Link,            # an update-windows: link (the report's Go back links)
     [switch]$Quiet,           # with -Uninstall: don't ask, and leave the logs (the installer's uninstaller)
-    [string]$Window           # one of the menu's windows by itself: Biggest, Duplicates, Logs, ...
+    [string]$Window,          # one of the menu's windows by itself: Biggest, Duplicates, Logs, Run, ...
+    [switch]$Windowed,        # a window shows this run (lib\RunWindow.ps1): ask nothing in the terminal
+    [switch]$AfterInstall,    # from the installer: Update-OwnSetup
+    [string]$Splash           # from Update Windows.exe: what tells it a window is on the screen
 )
 
 . (Join-Path $PSScriptRoot 'lib\StepHelpers.ps1')
@@ -45,6 +50,7 @@ param(
 . (Join-Path $PSScriptRoot 'lib\SettingsWindow.ps1')
 . (Join-Path $PSScriptRoot 'lib\Menu.ps1')
 . (Join-Path $PSScriptRoot 'lib\MenuWindows.ps1')
+. (Join-Path $PSScriptRoot 'lib\RunWindow.ps1')
 . (Join-Path $PSScriptRoot 'lib\Logging.ps1')
 . (Join-Path $PSScriptRoot 'lib\Runner.ps1')
 . (Join-Path $PSScriptRoot 'lib\Discovery.ps1')
@@ -55,6 +61,7 @@ param(
 . (Join-Path $PSScriptRoot 'lib\Tray.ps1')
 . (Join-Path $PSScriptRoot 'lib\FirstStart.ps1')
 
+$SplashName = $Splash
 $DataFolder = Get-DataFolder $PSScriptRoot   # settings.local.psd1 and update-logs
 
 if ($History) {
@@ -64,8 +71,8 @@ if ($History) {
 }
 
 # Relaunch as administrator once, so installers don't each ask for admin rights. Listing the steps
-# and changing settings don't need it (the settings window asks only to apply a new schedule).
-if (-not $List -and -not $EditSettings -and -not $MorningSummary -and -not $Tray -and -not $Doctor -and -not (Test-IsAdmin)) {
+# showing a run going on, and changing settings don't need it (the settings window asks only to apply a new schedule).
+if (-not $List -and -not $EditSettings -and -not $MorningSummary -and -not $Tray -and -not $Doctor -and $Window -ne 'Progress' -and -not (Test-IsAdmin)) {
     Restart-Elevated $PSCommandPath $PSBoundParameters
     exit
 }
@@ -80,6 +87,9 @@ $Run = @{
     Only       = Split-StepPatterns $Only
     Skip       = Split-StepPatterns $Skip
     Unattended = [bool]$Unattended
+    Windowed   = [bool]$Windowed
+    View       = $null          # what the run's window shows (Start-RunView)
+    Transcript = $null
     Results    = [ordered]@{}   # step name -> 'OK', 'OK (warnings)' or 'FAILED (...)'
     Notes      = @{}            # step name -> short note on what changed
     Minutes    = @{}            # step name -> how long it took
@@ -98,6 +108,11 @@ if ($MorningSummary) {
 }
 if ($Tray) {
     Show-TrayIcon $PSScriptRoot
+    exit
+}
+
+if ($AfterInstall) {
+    Update-OwnSetup $PSScriptRoot $Settings
     exit
 }
 
@@ -129,6 +144,13 @@ if (($Menu -or $Window -eq 'Dashboard') -and (Test-FirstStart $PSScriptRoot) -an
 
 if ($Menu) {
     Show-Menu $PSScriptRoot
+    exit
+}
+if ($Window -in 'Run', 'Progress') {
+    Add-Type -AssemblyName System.Windows.Forms
+    [Windows.Forms.Application]::EnableVisualStyles()
+    $options = @($(if ($Check) { '-Check' }), $(if ($Run.Only.Count) { '-Only', ($Run.Only -join ',') }), $(if ($Run.Skip.Count) { '-Skip', ($Run.Skip -join ',') })) | ForEach-Object { $_ }
+    if ($Window -eq 'Run') { Show-RunWindow $PSScriptRoot @($options | Where-Object { $_ }) } else { Show-RunWindow $PSScriptRoot $null }
     exit
 }
 if ($Window) {
@@ -182,8 +204,9 @@ if (-not (Enter-SingleRun)) {
 Start-KeepAwake
 Disable-QuickEdit   # a click in the window would otherwise pause the run
 Start-RunTranscript
+Start-RunView $(if ($Check) { 'check' } else { 'run' }) 'Getting ready...'
 
-$info = $null
+$info = $null; $checked = $false
 try {
     if ($Run.Only.Count) { Write-Host "Only running steps matching: $($Run.Only -join ', ')" }
     if ($Run.Skip.Count) { Write-Host "Skipping steps matching: $($Run.Skip -join ', ')" }
@@ -207,10 +230,12 @@ try {
     foreach ($gone in @(Remove-RetiredLogs)) { Write-Host "Removed the logs of the old '$gone' step (it's one step per Python now)." }
 
     # Scheduled runs don't start while someone is using the PC (up to WaitWhileInUseMinutes).
-    if ($Run.Unattended -and $Settings.WaitWhileInUse -and -not $Check) { [void](Wait-WhilePCInUse $Settings) }
+    if ($Run.Unattended -and $Settings.WaitWhileInUse -and -not $Check) { Set-RunView @{ Phase = "Waiting until you're not using the PC..." }; [void](Wait-WhilePCInUse $Settings) }
 
+    Set-RunView @{ Phase = 'Looking at the internet connection, power and free space...' }
     $preflight = Test-Preflight $Settings -CheckOnly:$Check
     if ($preflight.Problems.Count) {
+        Set-RunView @{ Outcome = 'cancelled'; Messages = @($preflight.Problems) }
         Write-CancelledRun $preflight.Problems $Settings.Notifications
         if (-not $Check) {
             Send-CancelAlerts $preflight.Problems
@@ -225,11 +250,15 @@ try {
 
     if ($Check) {
         Write-Host 'Checking for updates - nothing will be installed.' -ForegroundColor Cyan
-        foreach ($step in $steps) {
-            if (Get-StepSkipReason $step) { continue }
-            $checkStep = ConvertTo-CheckStep $step
-            if ($checkStep) { Invoke-Step $checkStep }
+        $toCheck = @(foreach ($step in $steps) { if (-not (Get-StepSkipReason $step)) { ConvertTo-CheckStep $step } }) | Where-Object { $_ }
+        Set-RunViewSteps @($toCheck | ForEach-Object { $_.Name })
+        foreach ($checkStep in $toCheck) {
+            if (Test-StopRequested) { Set-RunViewStep $checkStep.Name 'skipped' 'stopped by you'; continue }
+            Set-RunViewStep $checkStep.Name 'running'
+            Invoke-Step $checkStep
         }
+        if (Test-StopRequested) { Set-RunView @{ Outcome = 'stopped' } }
+        $checked = $true
         Write-CheckSummary $Settings.Notifications @($steps | Where-Object { -not $_.Check -and -not (Get-StepSkipReason $_) })
         Wait-ForUser 'Nothing was installed. Press Enter to close'
         return
@@ -240,6 +269,7 @@ try {
     if ($Settings.SaveAppLists) {
         $appDir = Join-Path $Run.LogRoot "App lists\$($Run.Month)\$($Run.Started.ToString('yyyy-MM-dd_HHmmss'))"
         Write-Host 'Saving lists of installed apps...'
+        Set-RunView @{ Phase = 'Listing the installed apps, to see later what changed...' }
         try { [void](Save-AppLists (Join-Path $appDir 'before')) }
         catch { Write-Host "Couldn't save the app lists: $_" -ForegroundColor Yellow; $appDir = $null }
     }
@@ -252,17 +282,18 @@ try {
     # Checks marked Parallel that come one after another run side by side, ParallelChecks at a time.
     $number = 0
     $group = New-Object 'System.Collections.Generic.List[hashtable]'
-    $progress = { param($s) $script:number++; Set-RunProgress $s.Name $script:number ([math]::Max($script:number, $total)) }
+    $progress = { param($s) $script:number++; Set-RunProgress $s.Name $script:number ([math]::Max($script:number, $total)); Set-RunViewStep $s.Name 'running' }
     $runGroup = {
         if ($group.Count -eq 1) { & $progress $group[0]; Invoke-Step $group[0] }
         elseif ($group.Count) { Invoke-StepGroup $group.ToArray() ([int]$Settings.ParallelChecks) $progress }
         $group.Clear()
     }
     $order = if ([int]$Settings.ParallelChecks -gt 1) { Get-RunOrder $steps } else { $steps }
+    Set-RunViewSteps @($order | Where-Object { -not (Get-StepSkipReason $_) } | ForEach-Object { $_.Name })
     foreach ($step in $order) {
         $why = Get-StepSkipReason $step
         if (-not $why -and (Test-StopRequested)) { $why = 'stopped by you' }
-        if ($why) { $Run.Skipped[$step.Name] = $why; continue }
+        if ($why) { $Run.Skipped[$step.Name] = $why; Set-RunViewStep $step.Name 'skipped' $why; continue }
         if ($step.Parallel -and [int]$Settings.ParallelChecks -gt 1) { $group.Add($step); continue }
         . $runGroup
         & $progress $step
@@ -270,7 +301,8 @@ try {
     }
     . $runGroup
     try { Save-WarningMemory } catch { Write-Host "Couldn't remember this run's warnings: $_" -ForegroundColor Yellow }
-    if (Test-StopRequested) { Write-Host ''; Write-Host 'Stopped by you: the steps after that were not run.' -ForegroundColor Yellow }
+    if (Test-StopRequested) { Write-Host ''; Write-Host 'Stopped by you: the steps after that were not run.' -ForegroundColor Yellow; Set-RunView @{ Outcome = 'stopped' } }
+    Set-RunView @{ Phase = 'Almost done: seeing what changed, and writing the report...' }
     Clear-RunProgress
 
     # Look for newly installed things that could get a step of their own.
@@ -366,11 +398,19 @@ try {
     Write-Host ""
     Write-Host "Reports saved in $($Run.LogRoot)"
     if ($info.ReportPath) { Write-Host "This run's report: $($info.ReportPath)" }
+    Set-RunView @{
+        Report = "$($info.ReportPath)"; Restart = [bool]$info.Restart; Health = $(if ($info.Health) { $info.Health.Score })
+        Messages = @($(if (Get-WaitingUpdate $PSScriptRoot) { 'A new version of Update Windows is being installed.' })
+                     $(if ($info.Restart -and $Settings.RestartWhenNeeded -eq 'auto') { "Windows restarts by itself in $($Settings.RestartDelayMinutes) minutes." }) | Where-Object { $_ })
+        Done = $true
+    }
 } finally {
     if (-not $Check) { Clear-RunProgress } else { Clear-StopRequest }
     Stop-RunTranscript
     Stop-KeepAwake
     Restore-ConsoleInput
+    # Not done by now: cancelled, a check, or an error ended it.
+    if ($Run.View -and -not $Run.View.Done) { Set-RunView @{ Done = $true; Outcome = $(if ($Run.View.Outcome) { $Run.View.Outcome } elseif ($Check -and $checked) { '' } else { 'broken' }) } }
     Exit-SingleRun
 }
 try { Install-WaitingUpdate $PSScriptRoot } catch { Write-Host "Couldn't install the new version of Update Windows: $_" -ForegroundColor Yellow }

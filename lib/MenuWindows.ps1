@@ -249,7 +249,7 @@ function New-UndoForm($Runs) {
     $ui.KeepBox = New-WindowCheckBox 'and keep it at that version' $true
     $ui.KeepBox.VerticalAlignment = 'Center'; $ui.KeepBox.Margin = '16,0,8,0'
     $ui.Bar.Children.Insert(0, $ui.KeepBox)
-    $ui.Note.Text = "Go back runs the command in a window of its own. Unless you keep it at that version, the next run updates it again. Grey ones can't go back: they're new, or weren't installed with a tool that has their older versions."
+    $ui.Note.Text = "Go back runs the command and shows what it says. Unless you keep it at that version, the next run updates it again. Grey ones can't go back: they're new, or weren't installed with a tool that has their older versions."
     Set-FirstFocus $ui $ui.List
     Add-UiHandler $ui.List 'SelectionChanged' { param($Source) Update-UndoPick (Get-UiRoot $Source) } 'Go back'
     Update-UndoPick $ui
@@ -288,13 +288,6 @@ function Select-UndoApp($Ui, [string]$Name) {
     $Ui.List.ScrollIntoView($row)
 }
 
-# Runs a command in a PowerShell window of its own that stays open until Enter is pressed.
-function Start-CommandWindow([string]$Command) {
-    $script = "Write-Host '> $($Command -replace "'", "''")'; $Command`nWrite-Host ''; Read-Host 'Done. Press Enter to close'"
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
-    Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
-}
-
 # $PickRun and $PickName (from the report's Go back link) pick a run and an app in it.
 function Show-UndoWindow([string]$Root, [string]$PickRun, [string]$PickName) {
     $runs = @(Get-AppListRuns $Run.LogRoot | Where-Object { $_.Before -and $_.After })
@@ -320,18 +313,21 @@ function Show-UndoWindow([string]$Root, [string]$PickRun, [string]$PickName) {
         $command = if ($change) { Get-UndoCommand $change }
         if (-not $command) { Show-MenuMessage $ui 'Pick a row that has a command to go back first.'; return }
         $keep = [bool]$ui.KeepBox.IsChecked
-        $question = "Put $($change.Name) back to $($change.Before)?`n`nThis runs, in a window of its own:`n$command" +
+        $question = "Put $($change.Name) back to $($change.Before)?`n`nThis runs:`n$command" +
                     $(if ($keep) { "`n`nLater runs then keep it at that version." })
         if ((Show-MenuQuestion $ui $question 'YesNo' 'Warning' -Yes 'Go back') -ne 'Yes') { return }
         Set-UiBusy $ui $true
         try { [void](New-SafetyRestorePoint "going back to $($change.Name) $($change.Before)") } finally { Set-UiBusy $ui $false }
-        Start-CommandWindow $command
+        # Nobody can answer winget there: its agreements were accepted when the app was installed.
+        $run = if ($command -like 'winget install *') { "$command --accept-package-agreements --accept-source-agreements --disable-interactivity" } else { $command }
+        $what = "$($change.Name) $($change.Before)"
+        $well = Show-CommandWindow "Going back to $what" $run $command "$what is back.$(if ($keep) { ' Later runs keep it at that version.' })"
+        if (-not $well) { return }
         if ($keep) {
             try { [void](Add-LocalSettingItems $Root 'KeepPackages' @("$($change.Name)")) }
-            catch { Show-MenuMessage $ui "It's going back, but the settings couldn't be saved: $_" 'Error'; return }
+            catch { Show-MenuMessage $ui "It went back, but the settings couldn't be saved: $_" 'Error'; return }
         }
-        $later = if ($keep) { "`n`nLater runs keep it at that version. To let it update again, take it out of '$(Get-SettingTitle 'KeepPackages')' in the settings (What gets updated)." }
-        Show-MenuMessage $ui "Going back to $($change.Name) $($change.Before) in its own window.$later"
+        if ($keep) { Show-MenuMessage $ui "Later runs keep $what. To let it update again, take it out of '$(Get-SettingTitle 'KeepPackages')' in the settings (What gets updated)." }
     } 'Go back'
     [void](Show-UiWindow $ui)
     $null
@@ -518,7 +514,7 @@ function Show-StartupApps {
 # list, its Tag the commands) and InstallButton (on while a list is ticked); Text shows the commands.
 function New-ReinstallForm($Runs) {
     $ui = New-TextWindow "Install apps from a run's lists" ('Installs the apps a run found on the PC: to get back what went missing, or to set up a new PC (copy the whole update-windows folder there first). ' +
-        'Tick the lists you want. Install runs the commands at the right in a window of its own.') -Width 940 -Height 600 -SideWidth 270
+        'Tick the lists you want. Install runs the commands at the right and shows what they say.') -Width 940 -Height 600 -SideWidth 270
     $ui.RunBox = New-UiComboBox @($Runs | ForEach-Object Run) -Name 'Run'
     $ui.RunBox.MinWidth = 170
     Add-WindowFilter $ui 'Run' $ui.RunBox
@@ -584,8 +580,8 @@ function Show-ReinstallWindow {
     Add-UiHandler $ui.InstallButton 'Click' {
         $script = Get-ReinstallScript $ui
         if (-not $script.Trim()) { Show-MenuMessage $ui 'Tick the lists to install from first.'; return }
-        if ((Show-MenuQuestion $ui "Install everything in the ticked lists?`n`nIt runs in a window of its own and can take a while. What's installed already is skipped or updated. To undo it, uninstall what you don't want." 'YesNo' 'Question' -Yes 'Install') -ne 'Yes') { return }
-        Start-CommandWindow ($script -replace "`r`n", "`n")
+        if ((Show-MenuQuestion $ui "Install everything in the ticked lists?`n`nIt can take a while. What's installed already is skipped or updated. To undo it, uninstall what you don't want." 'YesNo' 'Question' -Yes 'Install') -ne 'Yes') { return }
+        [void](Show-CommandWindow 'Installing from the lists' ($script -replace "`r`n", "`n") 'This can take a while. What it prints is below.' 'The commands have finished. What they installed is below.')
     } 'Install from lists'
     [void](Show-UiWindow $ui)
     $null

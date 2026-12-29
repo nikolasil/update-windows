@@ -107,6 +107,58 @@ function Format-RunProgress($Progress, [datetime]$Now = (Get-Date)) {
     "step $($Progress.Number) of $($Progress.Total), $($Progress.Step) ($(if ($mins -lt 1) { 'just started' } else { "$mins min so far" }))"
 }
 
+# ----- A run as its window shows it (lib\RunWindow.ps1) -----
+
+# state\run-view.json: Run, Process (its id), Kind ('run' or 'check'), Phase (what it does outside the steps), Log
+# (the transcript), Steps (each Name, State: 'waiting', 'running', 'skipped' or its result, Note), and at the end
+# Done, Outcome ('', 'stopped', 'cancelled', 'broken'), Messages, Report, Restart, Health. It stays until the next run.
+function Get-RunViewPath([string]$LogRoot = $Run.LogRoot) { Join-Path $LogRoot 'state\run-view.json' }
+
+function Start-RunView([string]$Kind, [string]$Phase) {
+    $Run.View = [ordered]@{ Run = $Run.Started.ToString('s'); Process = $PID; Kind = $Kind; Phase = $Phase; Log = "$($Run.Transcript)"; Steps = @()
+                            Done = $false; Outcome = ''; Messages = @(); Report = ''; Restart = $false; Health = $null }
+    Save-RunView
+}
+
+# Changes some of it; without a view (the tests, a step by itself) nothing happens.
+function Set-RunView([hashtable]$Values) {
+    if (-not $Run.View) { return }
+    foreach ($k in $Values.Keys) { $Run.View[$k] = $Values[$k] }
+    Save-RunView
+}
+function Set-RunViewSteps([string[]]$Names) { Set-RunView @{ Steps = @(foreach ($n in $Names) { [ordered]@{ Name = $n; State = 'waiting'; Note = '' } }) } }
+function Set-RunViewStep([string]$Name, [string]$State, [string]$Note = '') {
+    if (-not $Run.View) { return }
+    $step = @($Run.View.Steps | Where-Object { $_.Name -eq $Name })[0]
+    # One that wasn't expected to run (an earlier step installed its tool); one that's skipped needn't be shown.
+    if (-not $step) { if ($State -eq 'skipped') { return }; $step = [ordered]@{ Name = $Name }; $Run.View.Steps = @($Run.View.Steps) + $step }
+    $step.State = $State; $step.Note = $Note
+    Save-RunView
+}
+
+# The window may be reading it: tried a few times. Never fails the run.
+function Save-RunView {
+    foreach ($try in 1..5) {
+        try {
+            $path = Get-RunViewPath
+            [void][IO.Directory]::CreateDirectory((Split-Path $path))
+            Write-FileSafely $path @(ConvertTo-Json $Run.View -Depth 4 -Compress)
+            return
+        } catch { Start-Sleep -Milliseconds 40 }
+    }
+}
+
+# What the run going on (or the last one) wrote, or $null.
+function Get-RunView([string]$LogRoot) {
+    $path = Get-RunViewPath $LogRoot
+    if (-not [IO.File]::Exists($path)) { return $null }
+    try {
+        $file = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
+        try { $text = (New-Object IO.StreamReader $file, ([Text.Encoding]::UTF8)).ReadToEnd() } finally { $file.Dispose() }
+        $text | ConvertFrom-Json
+    } catch { $null }
+}
+
 # What a run leaves behind when it's cut off: a run that ends in any normal way (finished, stopped
 # by you, failed, Ctrl+C) clears its progress, so progress found when the next run starts means the
 # PC lost power or the run was ended from outside (the task's time limit, a killed window).
@@ -166,7 +218,8 @@ function Clear-RunData($Items) {
 function Start-RunTranscript {
     $dir = Join-Path (Join-Path $Run.LogRoot 'Full run') $Run.Month
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    Start-Transcript -Path (Join-Path $dir "$(Get-Date -Format 'yyyy-MM-dd_HHmmss').log") | Out-Null
+    $Run.Transcript = Join-Path $dir "$(Get-Date -Format 'yyyy-MM-dd_HHmmss').log"
+    Start-Transcript -Path $Run.Transcript | Out-Null
 }
 
 function Stop-RunTranscript { try { Stop-Transcript | Out-Null } catch { } }

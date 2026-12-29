@@ -16,10 +16,13 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = 'Runs every step below: updates Windows and your apps, checks the PC and cleans up. Usually takes 5-30 minutes.' }
         @{ Key = 'check'; Page = 'Update'; Icon = 0xE721; Title = 'Check what would update'; Button = 'Check'
            Label = 'Check what would update'; Args = @('-Check')
-           Help = 'Lists the updates that are waiting, in a window of its own. Installs nothing.' }
+           Help = 'Lists the updates that are waiting, in a window. Installs nothing.' }
         @{ Key = 'stop'; Page = 'Update'; Yes = 'Stop the run'
            Label = 'Stop the run'; Action = 'Stop'
            Help = 'While a run is going on: stops the step running now, and the rest are not run. The report says what was done.' }
+        @{ Key = 'progress'; Page = 'Update'
+           Label = 'Show the run'; Action = 'Progress'
+           Help = 'While a run is going on: opens its window, with each step and what it says.' }
         @{ Key = 'only'; Page = 'Update'
            Label = 'Run only the ticked steps'; Action = 'Only'
            Help = 'Runs the steps ticked on the Update page, and nothing else.' }
@@ -27,7 +30,7 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Label = 'Run all but the ticked steps'; Action = 'Skip'
            Help = 'Runs every step except the ones ticked on the Update page.' }
         @{ Key = 'list'; Page = 'Update'
-           Label = 'Show the steps'; Args = @('-List'); Wait = $true
+           Label = 'Show the steps'; Action = 'List'
            Help = "Opens a window with every step, whether it would run on this PC, and its time limit; and tools found that aren't updated yet." }
 
         @{ Key = 'cleanup'; Page = 'Clean up'; Icon = 0xEA99; Title = 'Clean up now'; Button = 'Clean up now'; Accent = $true
@@ -94,9 +97,9 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Label = 'Choose what starts with Windows'; Action = 'Startup'
            Help = 'Everything that starts by itself when you sign in, each with a switch. Fewer of them make the PC start faster.' }
         @{ Key = 'schedule'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE787; Title = 'Scheduled runs'; Switch = $true } + $(
-            if ($Scheduled) { @{ Label = 'Turn the scheduled runs off'; Args = @('-Unschedule')
+            if ($Scheduled) { @{ Label = 'Turn the scheduled runs off'; Action = 'Unschedule'
                                  Help = 'Stop updating by itself (the settings keep the schedule for later).' } }
-            else { @{ Label = 'Turn the scheduled runs on'; Args = @('-Schedule')
+            else { @{ Label = 'Turn the scheduled runs on'; Action = 'Schedule'
                       Help = 'Update by itself on the days and time in the settings (Schedule).' } })
         @{ Key = 'desktop'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE8FC; Title = 'Desktop shortcut'; Switch = $true } + $(
             if ($Desktop) { @{ Label = 'Remove the desktop shortcut'; Action = 'NoDesktop'; Help = "Takes 'Update Windows' off the desktop." } }
@@ -107,11 +110,11 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
             else { @{ Label = 'Show the tray icon'; Action = 'Tray'
                       Help = 'A mark by the clock that shows how the last run went, now and whenever you sign in. Click it for a small panel.' } })
         @{ Key = 'doctor'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE95E; Title = 'Check this setup'; Button = 'Check'
-           Label = 'Check this setup'; Args = @('-Doctor'); Wait = $true
+           Label = 'Check this setup'; Action = 'Doctor'
            Help = "When runs don't work: looks at the internet, the schedule, the settings, the free space and more, and says in a window what to do. Changes nothing." }
-        @{ Key = 'uninstall'; Page = 'This tool'; Group = 'Remove'; Icon = 0xE74D; Title = 'Remove Update Windows from this PC'; Button = 'Remove...'
-           Label = 'Remove Update Windows from this PC'; Args = @('-Uninstall')
-           Help = 'Opens a window that lists what this tool set up (the schedule, shortcuts, tray icon and such), and asks before removing it. The logs go only if you want.' }
+        @{ Key = 'uninstall'; Page = 'This tool'; Group = 'Remove'; Icon = 0xE74D; Title = 'Remove Update Windows from this PC'; Button = 'Remove...'; Yes = 'Remove'
+           Label = 'Remove Update Windows from this PC'; Action = 'Uninstall'
+           Help = 'Lists what this tool set up (the schedule, shortcuts, tray icon and such), and asks before removing it. Your settings and reports go only if you want.' }
         @{ Key = 'settings'; Page = 'Settings'
            Label = 'Settings'; Args = @('-Settings')
            Help = 'Change the settings in a window: schedule, restarting, checks, what gets updated, alerts.' }
@@ -139,34 +142,45 @@ function Get-LastReportPath([string]$LogRoot) {
     Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.html' -File | Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName
 }
 
-# Starts update.ps1 in a window of its own (as administrator, like the menu). $Wait keeps the
-# window open at the end, for output that would otherwise vanish (-List).
-function Start-UpdateScript([string]$Script, [string[]]$Arguments, [bool]$Wait) {
-    # Options (-List) as they are - quoted, update.ps1 would take one for a step name; values quoted.
-    $quoted = @($Arguments | ForEach-Object { if ($_ -match '^-\w+$') { $_ } else { "'$($_ -replace "'", "''")'" } }) -join ' '
-    $command = "& '$($Script -replace "'", "''")' $quoted"
-    if ($Wait) { $command += "; Read-Host 'Press Enter to close'" }
-    Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $command
-}
-
 # Does what a menu entry says. $Steps: the steps ticked for "Update only the ticked steps".
 # $AskYesNo: asks a yes/no question (the window shows a message box), true for yes; without it,
 # nothing that asks first is done. Returns a message to show, or $null.
 function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scriptblock]$AskYesNo = { $false }) {
     $script = Join-Path $Root 'update.ps1'
+    $command = { param([string]$Option) "& '$($script -replace "'", "''")' $Option" }
     # Installed: Windows' own way, which also removes the program.
     if ($Item.Key -eq 'uninstall' -and (Test-Installed $Root)) { Start-Process (Join-Path $Root 'unins000.exe'); return $null }
-    if ($Item.ContainsKey('Args')) { Start-UpdateScript $script $Item.Args ([bool]$Item.Wait); return $null }
+    # A run, in a window of its own, or the settings.
+    if ($Item.Key -eq 'settings') { Start-App $Root $Item.Args; return $null }
+    if ($Item.ContainsKey('Args')) { Start-App $Root (@('-Window', 'Run') + $Item.Args); return $null }
     switch ($Item.Action) {
         'Only' {
             $picked = @($Steps | Where-Object { "$_".Trim() })
             if (-not $picked.Count) { return 'Tick the steps to run first. They are on the Update page, under Choose steps.' }
-            Start-UpdateScript $script @('-Only', ($picked -join ',')) $false
+            Start-App $Root @('-Window', 'Run', '-Only', ($picked -join ','))
         }
         'Skip' {
             $picked = @($Steps | Where-Object { "$_".Trim() })
             if (-not $picked.Count) { return 'Tick the steps to leave out first. They are on the Update page, under Choose steps.' }
-            Start-UpdateScript $script @('-Skip', ($picked -join ',')) $false
+            Start-App $Root @('-Window', 'Run', '-Skip', ($picked -join ','))
+        }
+        'Progress' {
+            if (-not (Test-RunInProgress)) { return 'No run is going on.' }
+            Start-App $Root @('-Window', 'Progress')
+        }
+        'List' { [void](Show-CommandWindow 'The steps' (& $command '-List') 'Every step, and whether it would run on this PC.' 'Every step, and whether it would run on this PC.') }
+        'Doctor' { [void](Show-CommandWindow 'Check this setup' (& $command '-Doctor') 'Looking at what runs depend on. This takes a few seconds.' 'What runs depend on. Lines with LOOK or FIX say what to do.') }
+        'Schedule' { Register-UpdateTask $script $Run.Settings }
+        'Unschedule' { [void](Unregister-UpdateTask) }
+        'Uninstall' {
+            if (Test-RunInProgress) { return 'A run is going on. Remove it once the run has finished.' }
+            $items = @(Get-UninstallItems $Root)
+            $list = if ($items.Count) { "This removes what Update Windows set up on this PC:`n`n$(($items | ForEach-Object { "- $($_.Label)" }) -join "`n")" } else { 'Update Windows has nothing set up outside its folder.' }
+            if ($items.Count -and -not (& $AskYesNo "$list`n`nIts folder, your settings and the reports stay.")) { return $null }
+            $left = @(foreach ($i in $items) { $problem = Remove-UninstallItem $i; if ($problem) { "- $($i.Label): $problem" } })
+            $rest = "To finish, delete its folder: $Root`nThe settings and reports are in there too."
+            if ($left.Count) { return "Removed, except:`n`n$($left -join "`n")`n`n$rest" }
+            return $(if ($items.Count) { "Removed. $rest" } else { "$list $rest" })
         }
         'Stop' {
             if (-not (Test-RunInProgress)) { return 'No run is going on.' }
@@ -199,10 +213,9 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
         'Duplicates' { return Show-DuplicateFiles }
         'RepairGaming' {
             if (-not @(Get-AppxPackage -AllUsers Microsoft.GamingServices -ErrorAction SilentlyContinue).Count) { return "Gaming Services isn't installed." }
-            if (-not (& $AskYesNo "Reinstall Gaming Services?`n`nIt's removed and installed again from the Microsoft Store, in a window of its own. Xbox app games stay installed; close them first.")) { return $null }
+            if (-not (& $AskYesNo "Reinstall Gaming Services?`n`nIt's removed and installed again from the Microsoft Store. Xbox app games stay installed; close them first.")) { return $null }
             [void](New-SafetyRestorePoint 'repairing Gaming Services')
-            Start-CommandWindow (Get-GamingServicesRepairCommand)
-            return 'Reinstalling Gaming Services in its own window. Restart the PC afterwards.'
+            [void](Show-CommandWindow 'Repairing Gaming Services' (Get-GamingServicesRepairCommand) 'Removing it and installing it again from the Microsoft Store.' 'Gaming Services is installed again. Restart the PC now.')
         }
         'Logs' { return Show-LogWindow }
         'Dashboard' { return Show-Dashboard $Root }
@@ -245,7 +258,7 @@ function Get-MenuPages {
     @(
         @{ Name = 'Home'; Icon = 0xE80F }
         @{ Name = 'Update'; Icon = 0xE895
-           Lead = "A run opens a window that shows each step; leave it open until it says Done. You can use the PC meanwhile, but an app may close while it's updated. The PC isn't restarted unless the settings say so." }
+           Lead = "A run opens a window that shows each step. You can close that window and use the PC meanwhile, but an app may close while it's updated. The PC isn't restarted unless the settings say so." }
         @{ Name = 'Clean up'; Icon = 0xEA99; Lead = 'Free some space on this PC.' }
         @{ Name = 'Reports'; Icon = 0xE9F9; Lead = 'What the runs did, and what they found. The first three open in your browser.' }
         @{ Name = 'Fix and go back'; Icon = 0xE90F; Lead = 'When something stopped working, or an update did harm.' }
@@ -496,7 +509,7 @@ function New-MenuCard($Item, [string]$Fact) {
 function Add-MenuRunCard($Ui) {
     $card = ConvertFrom-UiXaml @'
 <Border Visibility="Collapsed" Margin="0,0,0,4"><DockPanel Margin="16,14">
-  <Button x:Name="Stop" DockPanel.Dock="Right" Margin="16,0,0,0" VerticalAlignment="Center" Content="Stop the run"/>
+  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center"><Button x:Name="Show" Content="Show the run"/><Button x:Name="Stop" Margin="8,0,0,0" Content="Stop the run"/></StackPanel>
   <StackPanel VerticalAlignment="Center"><TextBlock x:Name="Text" Margin="0,0,0,8" TextWrapping="Wrap"/><ProgressBar x:Name="Progress" AutomationProperties.Name="Steps done"/><TextBlock x:Name="Note" Margin="0,8,0,0"/></StackPanel>
 </DockPanel></Border>
 '@
@@ -504,6 +517,7 @@ function Add-MenuRunCard($Ui) {
     $stop = $card.FindName('Stop')
     $card.FindName('Note').Style = Get-UiStyle 'Caption'
     Connect-MenuEntry $Ui $stop 'stop'
+    Connect-MenuEntry $Ui $card.FindName('Show') 'progress'
     $Ui.RunCards += @{ Root = $card; Text = $card.FindName('Text'); Progress = $card.FindName('Progress'); Note = $card.FindName('Note'); Stop = $stop }
     $card
 }
@@ -816,12 +830,12 @@ function Set-MenuView($Ui, [hashtable]$Data) {
     $p = $Data.Progress
     foreach ($card in $Ui.RunCards) {
         $card.Root.Visibility = if ($running) { 'Visible' } else { 'Collapsed' }
-        $text = if ($p) { Format-RunProgress $p } else { 'It says how far it is in its own window.' }
+        $text = if ($p) { Format-RunProgress $p } else { 'It is getting ready.' }
         $card.Text.Text = $text.Substring(0, 1).ToUpper() + $text.Substring(1)
         $card.Progress.Visibility = if ($p) { 'Visible' } else { 'Collapsed' }
         if ($p) { $card.Progress.Maximum = [math]::Max(1, [int]$p.Total); $card.Progress.Value = [int]$p.Number }
         $about = if ($p) { Get-StepHelp $p.Step }
-        $card.Note.Text = "$(if ($about) { "This step: $($about.Substring(0, 1).ToLower())$($about.Substring(1)). " })You can use the PC meanwhile. The details are in the run's own window; leave that open."
+        $card.Note.Text = "$(if ($about) { "This step: $($about.Substring(0, 1).ToLower())$($about.Substring(1)). " })You can use the PC meanwhile. Show the run says more."
         $card.Stop.IsEnabled = $running
     }
     foreach ($b in $Ui.Runners) {

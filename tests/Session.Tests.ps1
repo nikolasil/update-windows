@@ -106,7 +106,8 @@ Describe 'Scheduling' {
             "$($t.Principal.LogonType)" | Should -Be 'Interactive'
         }
         It 'runs update.ps1 unattended, from its folder' {
-            $t.Action.Execute | Should -Be 'powershell.exe'
+            $t.Action.Execute | Should -BeLike '*\powershell.exe'
+            $t.Action.Arguments | Should -BeLike '*-WindowStyle Hidden*'
             $t.Action.Arguments | Should -BeLike '*-File "C:\tools\update-windows\update.ps1" -Unattended'
             $t.Action.WorkingDirectory | Should -Be 'C:\tools\update-windows'
         }

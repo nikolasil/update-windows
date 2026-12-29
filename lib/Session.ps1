@@ -8,7 +8,7 @@ function Test-IsAdmin {
 
 # The powershell.exe arguments that run update.ps1 with the same options ($PSBoundParameters).
 function Get-RelaunchArguments([string]$ScriptPath, [hashtable]$Options) {
-    $argList = "$(if ($Options.Window -or $Options.Link) { '-WindowStyle Hidden ' })-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`""
+    $argList = "$(if (Test-HiddenStart $Options) { '-WindowStyle Hidden ' })-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`""
     foreach ($k in ($Options.Keys | Sort-Object)) {
         $v = $Options[$k]
         if ($v -is [switch] -or $v -is [bool]) { if ($v) { $argList += " -$k" } }
@@ -17,9 +17,56 @@ function Get-RelaunchArguments([string]$ScriptPath, [hashtable]$Options) {
     $argList
 }
 
+# Whether update.ps1 shows a window of its own with these options, so its terminal needn't be seen.
+function Test-HiddenStart([hashtable]$Options) { [bool]($Options.Window -or $Options.Link -or $Options.Menu -or $Options.EditSettings -or $Options.Windowed) }
+
 # Starts update.ps1 again as administrator with the same options.
 function Restart-Elevated([string]$ScriptPath, [hashtable]$Options) {
-    Start-Process powershell -Verb RunAs -ArgumentList (Get-RelaunchArguments $ScriptPath $Options)
+    $style = if (Test-HiddenStart $Options) { 'Hidden' } else { 'Normal' }
+    Start-Process powershell -Verb RunAs -WindowStyle $style -ArgumentList (Get-RelaunchArguments $ScriptPath $Options)
+}
+
+# ----- Starting the tool without a terminal -----
+
+$LauncherName = 'Update Windows.exe'   # launcher\Launcher.cs; an installed copy has it, a git copy may not
+
+# Options for update.ps1 as one text: '-Only', 'a,b' -> -Only "a,b".
+function ConvertTo-OptionText([string[]]$Options) { @($Options | Where-Object { $_ } | ForEach-Object { if ($_ -match '^-\w+$') { $_ } else { "`"$($_ -replace '"', '')`"" } }) -join ' ' }
+
+# The program and arguments that start this copy with $Options, for shortcuts, the schedule and links.
+function Get-AppCommand([string]$Root, [string]$Options) {
+    $exe = Join-Path $Root $LauncherName
+    if (Test-Path -LiteralPath $exe) { return @{ File = $exe; Arguments = $Options } }
+    @{ File = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+       Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $Root 'update.ps1')`" $Options".TrimEnd() }
+}
+
+# Whether a command line starts the copy in $Root, in either way.
+function Test-AppCommand([string]$Command, [string]$Root) {
+    foreach ($f in 'update.ps1', $LauncherName) { if ($Command.IndexOf((Join-Path $Root $f), [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true } }
+    $false
+}
+
+# Starts it now: a process of its own, with its own window.
+function Start-App([string]$Root, [string[]]$Options) {
+    $c = Get-AppCommand $Root (ConvertTo-OptionText $Options)
+    $how = @{}
+    if ($c.Arguments) { $how.ArgumentList = $c.Arguments }
+    if ($c.File -like '*powershell.exe') { $how.WindowStyle = 'Hidden' }
+    Start-Process $c.File @how
+}
+
+# After an update (the installer runs update.ps1 -AfterInstall): what an older version set up for this copy starts
+# it the way this version does. Only what is there; nothing new is added.
+function Update-OwnSetup([string]$Root, [hashtable]$Settings) {
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($task -and (Test-AppCommand "$(@($task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' ')" $Root)) { Register-UpdateTask (Join-Path $Root 'update.ps1') $Settings }
+    foreach ($which in 'Desktop', 'Tray') {
+        $path = (Get-ShortcutPaths)[$which]
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+        if ((Test-AppCommand "$($lnk.TargetPath) $($lnk.Arguments)" $Root) -or $lnk.TargetPath -eq (Join-Path $Root 'menu.cmd')) { Set-Shortcut $which $Root -NoStart }
+    }
 }
 
 # For the windows' and the tray icon's timers: an error there would show .NET's error box and stop
@@ -38,9 +85,9 @@ function Split-StepPatterns([string[]]$Value) {
     @($Value | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 }
 
-# Waits for Enter, except in an unattended run (nobody is there to press it).
+# Waits for Enter, except in an unattended run (nobody is there to press it) and one shown in a window.
 function Wait-ForUser([string]$Prompt) {
-    if (-not $Run.Unattended) { Read-Host $Prompt | Out-Null }
+    if (-not $Run.Unattended -and -not $Run.Windowed) { Read-Host $Prompt | Out-Null }
 }
 
 # Default settings. settings.psd1 overrides any of them; document new ones there too.
@@ -165,11 +212,11 @@ function Read-Settings([string]$Path, [string]$LocalPath) {
 $TaskName = 'Update Windows (update-windows)'
 
 # Registers a weekly Task Scheduler task that runs update.ps1 -Unattended as administrator while
-# you're signed in (so you see its window and notification), on ScheduleDays at ScheduleTime.
+# you're signed in (so you see its notification; the run itself is hidden), on ScheduleDays at ScheduleTime.
 # Missed runs (PC off) start as soon as possible afterwards; it doesn't start on battery.
 function Register-UpdateTask([string]$ScriptPath, [hashtable]$Settings) {
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory (Split-Path $ScriptPath) `
-        -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -Unattended"
+    $command = Get-AppCommand (Split-Path $ScriptPath) '-Unattended'
+    $action = New-ScheduledTaskAction -Execute $command.File -WorkingDirectory (Split-Path $ScriptPath) -Argument $command.Arguments
     $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $Settings.ScheduleDays -At $Settings.ScheduleTime
     # Windows PowerShell stores the time in UTC ("...Z"), which drifts by an hour when daylight saving
     # time starts or ends. Without the Z it stays at ScheduleTime local time all year.
@@ -210,7 +257,7 @@ function Invoke-RestartIfNeeded([bool]$Needed, [hashtable]$Settings, [bool]$Unat
         $minutes = [math]::Max(1, [int]$Settings.RestartDelayMinutes)
         shutdown.exe /r /t ($minutes * 60) /d p:2:17 /c "Updates were installed. Windows restarts in $minutes minute(s) to finish them. To cancel, run: shutdown /a"
         Write-Host "Restarting in $minutes minute(s). To cancel, run:  shutdown /a" -ForegroundColor Yellow
-    } elseif ($mode -eq 'ask' -and -not $Unattended) {
+    } elseif ($mode -eq 'ask' -and -not $Unattended -and -not $Run.Windowed) {   # the run's window has a button for it
         $answer = Read-Host 'A restart is needed to finish installing updates. Restart now? (y/N)'
         if ($answer -match '^(y|yes)$') { shutdown.exe /r /t 5 /d p:2:17 /c 'Restarting to finish installing updates.' }
     } else {
@@ -415,7 +462,8 @@ function Show-Toast([string]$Title, [string]$Body, [string]$OpenPath, [string]$O
 # rights needed). Does nothing when it's already set up for $ScriptPath.
 function Register-LinkHandler([string]$ScriptPath) {
     $key = 'HKCU:\Software\Classes\update-windows'
-    $command = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$ScriptPath`" -Link `"%1`""
+    $app = Get-AppCommand (Split-Path $ScriptPath) '-Link "%1"'
+    $command = "`"$($app.File)`" $($app.Arguments)"
     $now = (Get-ItemProperty -LiteralPath "$key\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
     if ($now -eq $command) { return }
     New-Item -Path "$key\shell\open\command" -Force | Out-Null
@@ -454,7 +502,7 @@ function Get-UninstallItems([string]$Root) {
     if (Test-Path -LiteralPath $shortcuts.Tray) { [pscustomobject]@{ Kind = 'Shortcut'; Label = 'The tray icon at sign-in (a shortcut in the Startup folder)'; Target = $shortcuts.Tray } }
     # Only when it opens this copy, not another one somewhere else.
     $command = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\update-windows\shell\open\command' -ErrorAction SilentlyContinue).'(default)'
-    if ("$command".IndexOf($script, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+    if (Test-AppCommand "$command" $Root) {
         [pscustomobject]@{ Kind = 'Link'; Label = "The reports' Go back links (update-windows: links)"; Target = 'HKCU:\Software\Classes\update-windows' }
     }
     if (Test-EventSource $EventSource) {
