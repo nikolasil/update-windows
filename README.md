@@ -358,7 +358,7 @@ Setup 6).
 | `lib\KnownTools.ps1`, `lib\Discovery.ps1` | Tools the script can suggest steps for, and finding them. |
 | `suggested-steps\` | Created when something new is found: ready-made step files + `README.md`. |
 | `tests\` | Pester tests and `Invoke-Tests.ps1`. |
-| `PSScriptAnalyzerSettings.psd1`, `.github\workflows\checks.yml` | Lint rules; the tests and the linter on every push, and the releases. |
+| `PSScriptAnalyzerSettings.psd1`, `.github\workflows\checks.yml` | Lint rules; the tests and the linter for every pull request (after a merge only if the files differ from the tested ones), and the releases. |
 | `update-logs\` | `<step>\<month>\<day>.log`, `Full run\` transcripts, reports, history, data. |
 
 ## Suggested steps for new tools

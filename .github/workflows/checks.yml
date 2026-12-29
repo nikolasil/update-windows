@@ -10,7 +10,46 @@ permissions:
   contents: read
 
 jobs:
+  # After a merge: whether main's files are exactly the ones the pull request's own tests passed with (the same
+  # git tree). They aren't tested again then. Anything else, or any doubt: tested in full.
+  same:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    outputs:
+      tested: ${{ steps.compare.outputs.tested }}
+    steps:
+      - name: Compare with the pull request
+        id: compare
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          tested=false
+          tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha) || tree=
+          heads=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[] | select(.merged_at and .base.ref == "main") | .head.sha') || heads=
+          for head in $heads; do
+            [ -n "$tree" ] && [ "$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)" = "$tree" ] || continue
+            passed=true
+            for name in checks installer; do
+              ok=$(gh api "repos/$REPO/commits/$head/check-runs?check_name=$name&filter=latest" --jq '[.check_runs[] | select(.app.slug == "github-actions") | .conclusion] | length > 0 and all(. == "success")') || ok=
+              [ "$ok" = true ] || passed=false
+            done
+            [ "$passed" = true ] && tested=true && echo "The same files passed the tests as $head."
+          done
+          [ "$tested" = true ] || echo "Not tested yet in this form: testing it."
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
+
   checks:
+    needs: same
+    # Also when "same" was skipped (a pull request) or failed.
+    if: ${{ !cancelled() && needs.same.outputs.tested != 'true' }}
     runs-on: windows-latest
     # A good run takes about 7 minutes; a test that hangs shouldn't hold a runner for 6 hours.
     timeout-minutes: 20
@@ -60,8 +99,11 @@ jobs:
           path: tests/test-results*.xml
           if-no-files-found: ignore
 
-  # Builds the installer, and installs and uninstalls it for real on GitHub's machine.
+  # Builds the installer, and installs and uninstalls it for real on GitHub's machine. A release is always built
+  # from main itself, also when its files were tested before.
   installer:
+    needs: same
+    if: ${{ !cancelled() }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -79,6 +121,7 @@ jobs:
         run: .\installer\Build.ps1
 
       - name: Install, update and uninstall it
+        if: needs.same.outputs.tested != 'true'
         shell: powershell
         run: .\installer\Test-Installer.ps1 (Get-Item dist\UpdateWindows-Setup-*.exe).FullName
 
@@ -92,8 +135,10 @@ jobs:
   # Publishes a release when main has a version that has none yet: raise VERSION, and describe it in
   # CHANGELOG.md, in a pull request. Never from a pull request itself.
   release:
-    needs: [checks, installer]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [same, checks, installer]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.installer.result == 'success' &&
+      (needs.checks.result == 'success' || (needs.checks.result == 'skipped' && needs.same.outputs.tested == 'true')) }}
     runs-on: windows-latest
     timeout-minutes: 10
     permissions:
