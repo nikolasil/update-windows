@@ -100,57 +100,63 @@ caches, old crash dumps and error reports, Recycle Bin items older than `Recycle
 package manager caches, and old Windows components. The settings window's Cleanup tab has a
 **Clean up now** button with how much space each item takes. Each cleanup keeps a list of what it
 removed (every file, Recycle Bin item and cache, with sizes) in `update-logs\Cleanup records\`;
-the menu's **Show what cleanup removed** opens the last one.
+the menu's **What cleanup removed** (on Clean up) opens the last one.
 
 ## The menu
 
-`menu.cmd` opens a window with three tabs. Its top line says how the last run went, or while one
-is going on which step it's on; below it, whether runs are scheduled and how much space the driver
-backups take. Point at a step in the list for when it last ran and how it went. Runs open in a
-window of their own; the menu stays open.
+`menu.cmd` opens a window with its pages at the left, and a box to find a task by its words. Runs
+open in a window of their own; the menu stays open and keeps its status up to date.
+
+**Home** (also the tray icon's **Dashboard**) says in words how the PC is: how the last run went, the
+health score with a bar for each area and what took points off, the checks that need a look (click
+one for its log), the free space on each drive and the next scheduled run, with buttons to update
+everything or check what would update. While a run is going on it shows which step it's on, with a
+button to stop it. Each run also writes it as a page, `update-logs\Dashboard.html` (linked from the
+history), to look at where the window can't be, e.g. on a phone.
 
 **Update**
 - Update everything, check what would update, update only the ticked steps (or all but them), stop
-  the run going on (the step running now stops, the rest are skipped).
+  the run going on (the step running now stops, the rest are skipped). Point at a step for when it
+  last ran and how it went.
+
+**Clean up**
 - **Clean up now**, with the space the cleanup items take up.
-- **Show the unused apps**: tick apps to uninstall them (each one's own uninstaller opens) or to
+- **Unused apps**: tick apps to uninstall them (each one's own uninstaller opens) or to
   leave them out of the list from now on.
-- **Remove duplicate files**: the copies the last search found, each file's copies together; tick
+- **Duplicate files**: the copies the last search found, each file's copies together; tick
   the ones you don't need (one of each always stays) to send them to the Recycle Bin.
-- **Show the biggest files**: a drive's 200 biggest files, with a button to show one in File Explorer.
-- **Remove old driver versions**: the old ones in the driver store, ticked, to remove.
-- **Repair Gaming Services**: reinstalls it from the Store, the usual fix when it keeps crashing.
+- **Biggest files**: a drive's 200 biggest files, with a button to show one in File Explorer.
+- **Old driver versions**: the old ones in the driver store, ticked, to remove.
 
 **Reports**
-- **Show the dashboard**: the PC at a glance - its health score and what took points off, the free
-  space on each drive, the last run, and the checks that need a look - with buttons for updating,
-  checking, cleaning up, the report, the history, the biggest files, duplicates, unused apps and
-  the settings. Each run also writes it as a page, `update-logs\Dashboard.html` (linked from the
-  history), to look at where the window can't be, e.g. on a phone.
-- The last report, the history, what the last cleanup removed, comparing two runs side by side, each step's logs by day (with a
-  filter box), the restore points (with a button to make one now).
-- **Make a support bundle**: one zip (`update-logs\Support\support-<date>_<time>.zip`) to send to
+- The last report, the history, comparing two runs side by side, each step's logs by day (with a
+  filter box).
+- **Support bundle**: one zip (`update-logs\Support\support-<date>_<time>.zip`) to send to
   someone helping with a problem: the last run's report, transcript and summary, the logs of the
   steps that failed or warned, `history.csv`, and `system.txt` (Windows version, PC, and the
   settings that differ from the defaults). Never `settings.local.psd1` or private values such as
   `PushNotifyUrl`; a log line that holds one has it blanked. The newest five bundles are kept.
+- Clearing all runs and the history (to the Recycle Bin; the driver backups and `state` stay).
+
+**Fix and go back**
 - **Go back to an older version**: pick a winget, npm, pip, VS Code, Chocolatey or PowerShell module
   update from a run to put the version from before back, and optionally keep it there
   (`KeepPackages`).
-- Clearing all runs and the history (to the Recycle Bin; the driver backups and `state` stay).
+- The restore points (with a button to make one now), and how much space the driver backups take.
+- **Install apps from a run's lists**: installs what was installed at a run (winget, Chocolatey,
+  npm, pip, VS Code, PowerShell modules; the newest versions or the same ones), for a new PC or to
+  get back what went missing.
+- **Gaming Services**: reinstalls it from the Store, the usual fix when it keeps crashing.
 
-The menu, its windows, its messages and the tray icon's menu follow Windows' dark theme (Settings >
-Personalization > Colors > app mode).
-
-**Setup**
+**This tool**
 - Settings, the scheduled runs, the desktop shortcut, the tray icon.
 - **Check this setup** (`update.cmd -Doctor`): quick checks of what runs need - winget and its
   sources, the internet, the schedule and how its last run ended, the settings files, free space,
   the logs folder, a pending restart - with what to do about each one that isn't OK.
-- **Choose what starts with Windows**: a switch for each startup app, like Task Manager.
-- **Install apps from a run's lists**: installs what was installed at a run (winget, Chocolatey,
-  npm, pip, VS Code, PowerShell modules; the newest versions or the same ones), for a new PC or to
-  get back what went missing.
+- **What starts with Windows**: a switch for each startup app, like Task Manager.
+
+The menu, its windows, its messages and the tray icon's menu follow Windows' dark theme (Settings >
+Personalization > Colors > app mode).
 
 Before the menu removes drivers, uninstalls an app, goes back to an older version or repairs Gaming
 Services, it makes a restore point (`RestorePointBeforeChanges`; Windows makes at most one a day,
@@ -158,7 +164,7 @@ so it may be today's run's).
 
 ## The tray icon
 
-`tray.cmd` (or "Show the tray icon" in the menu, which also starts it at sign-in) puts a dot by the
+`tray.cmd` (or "Tray icon at sign-in" in the menu, which also starts it at sign-in) puts a dot by the
 clock. Its tooltip has the health score. Its right-click menu opens the last report (or
 double-click the dot), the dashboard, the history, starts a
 run or a check, stops the run going on, and opens the menu or the settings. **Open** opens the
@@ -289,7 +295,8 @@ say so, with the line of its output that most likely says why.
 | `lib\Session.ps1` | Admin rights, settings, lock, keep-awake, checks before the run, scheduling, restarts, notifications. |
 | `lib\Settings.ps1`, `lib\SettingsWindow.ps1` | Checking and saving settings; the settings window. |
 | `lib\Menu.ps1`, `lib\MenuWindows.ps1` | The menu, and its windows. |
-| `lib\Theme.ps1` | Dark windows when Windows uses the dark theme. |
+| `lib\Ui.ps1` | The windows' look: colours, control styles, messages, and helpers to build a window with (how to use them is at its top). |
+| `lib\Theme.ps1` | Whether Windows uses the dark theme, and the colours of the tray icon's menu and the Windows Forms windows. |
 | `lib\Tray.ps1` | The tray icon, and the desktop and sign-in shortcuts. |
 | `lib\Logging.ps1` | Log files and the end-of-run summary. |
 | `lib\Report.ps1`, `lib\report\` | Run history and the run report; in `lib\report\`: what changed and release notes, `History.html` and comparing runs, the support bundle, the monthly summary, the dashboard. |

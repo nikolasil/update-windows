@@ -155,28 +155,57 @@ function Show-MorningSummaryWhenBack([int]$CheckSeconds = 20) {
     Show-MorningSummaryWindow $saved.Title @($saved.Lines) $saved.ReportPath
 }
 
-function Show-MorningSummaryWindow([string]$Title, [string[]]$Lines, [string]$ReportPath) {
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    [Windows.Forms.Application]::EnableVisualStyles()
-    $form = New-Object Windows.Forms.Form -Property @{
-        Text = 'Update Windows'; Width = 640; Height = 420; StartPosition = 'CenterScreen'; TopMost = $true
-        Font = New-Object Drawing.Font('Segoe UI', 9); MinimizeBox = $false
+# The morning summary: @{ Window; Head; Lines (a panel, one row per line); OpenButton ($null without a
+# report); CloseButton }. $Lines: as New-MorningSummary makes them ('FAILED  step: why', 'Warning  ...',
+# '' before 'Updated (3):', and '  name: 1.0 -> 1.1').
+function New-MorningSummaryWindow([string]$Title, [string[]]$Lines, [string]$ReportPath, [switch]$Dark = (Test-DarkMode)) {
+    $ui = New-UiWindow -Title 'Update Windows' -Width 600 -Fixed -Dark:$Dark -Xaml @'
+<Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Border Background="{DynamicResource Card}"><DockPanel Margin="24,20,8,20">
+    <TextBlock x:Name="Head" DockPanel.Dock="Top" FontSize="20" FontWeight="SemiBold" LineHeight="26" TextWrapping="Wrap" Margin="0,-3,16,12"/>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="420"><StackPanel x:Name="Lines" Margin="0,0,16,0"/></ScrollViewer>
+  </DockPanel></Border>
+  <Border Grid.Row="1" Style="{StaticResource BarBorder}"><StackPanel x:Name="Bar" Orientation="Horizontal" HorizontalAlignment="Right" Margin="24,16"/></Border>
+</Grid>
+'@
+    foreach ($n in 'Head', 'Lines', 'Bar') { $ui[$n] = $ui.Window.FindName($n) }
+    $ui.Head.Text = $Title
+    foreach ($line in $Lines) {
+        $kind = if ($line -match '^FAILED\s+(.+)$') { 0xEA39, 'Bad' } elseif ($line -match '^Warning\s+(.+)$') { 0xE7BA, 'Warning' }
+        $text = New-UiText $(if ($kind) { $Matches[1] } else { "$line".Trim() })
+        $text.TextWrapping = 'Wrap'; $text.LineHeight = 20
+        if ($kind) {
+            $row = New-Object Windows.Controls.DockPanel
+            $row.Margin = '0,0,0,6'
+            $mark = New-UiText ([string][char]$kind[0]) 'Icon' $kind[1]
+            $mark.VerticalAlignment = 'Top'; $mark.Margin = '0,2,12,0'
+            # The icon alone says nothing to a screen reader.
+            [Windows.Automation.AutomationProperties]::SetName($text, "$(if ($kind[1] -eq 'Bad') { 'Failed' } else { 'Warning' }): $($text.Text)")
+            [void]$row.Children.Add($mark); [void]$row.Children.Add($text)
+            [void]$ui.Lines.Children.Add($row)
+        } else {
+            if ($line -match '^\s+\S') { Set-UiColor $text 'Foreground' 'Text2' }
+            elseif ($line -match '^Updated \(') { $text.FontWeight = 'SemiBold'; $text.Margin = '0,6,0,4' }
+            elseif (-not $line) { continue }
+            [void]$ui.Lines.Children.Add($text)
+        }
     }
-    $head = New-Object Windows.Forms.Label -Property @{ Text = $Title; Dock = 'Top'; Height = 36; Padding = '10,10,10,0'; Font = New-Object Drawing.Font('Segoe UI', 11, [Drawing.FontStyle]::Bold) }
-    $text = New-Object Windows.Forms.TextBox -Property @{ Multiline = $true; ReadOnly = $true; ScrollBars = 'Vertical'; Dock = 'Fill'; Font = New-Object Drawing.Font('Consolas', 9); BorderStyle = 'None' }
-    $text.Lines = $Lines
-    $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Bottom'; FlowDirection = 'RightToLeft'; Height = 44; Padding = '8,6,8,6' }
-    $close = New-Object Windows.Forms.Button -Property @{ Text = 'Close'; Width = 90; DialogResult = 'Cancel' }
-    $bar.Controls.Add($close)
     if ($ReportPath -and (Test-Path -LiteralPath $ReportPath)) {
-        $open = New-Object Windows.Forms.Button -Property @{ Text = 'Open report'; Width = 110 }
-        $open.add_Click({ Start-Process $ReportPath; $form.Close() })
-        $bar.Controls.Add($open)
+        $ui.OpenButton = New-UiButton 'Open the report' 'AccentButton'
+        $ui.OpenButton.Tag = $ReportPath
+        Add-UiHandler $ui.OpenButton 'Click' { param($Source) Start-Process $Source.Tag; (Get-UiRoot $Source).Window.Close() } 'Morning summary'
+        [void]$ui.Bar.Children.Add($ui.OpenButton)
     }
-    $pad = New-Object Windows.Forms.Panel -Property @{ Dock = 'Fill'; Padding = '10,4,10,4' }
-    $pad.Controls.Add($text)
-    $form.Controls.AddRange(@($pad, $bar, $head))
-    $form.CancelButton = $close
-    Set-WindowTheme $form
-    [void]$form.ShowDialog()
+    $ui.CloseButton = New-UiButton 'Close'
+    $ui.CloseButton.IsCancel = $true; $ui.CloseButton.MinWidth = 88; $ui.CloseButton.Margin = '8,0,0,0'
+    [void]$ui.Bar.Children.Add($ui.CloseButton)
+    $ui.CopyText = (@($Title, '') + $Lines) -join "`r`n"
+    Add-UiCopyKey $ui
+    $ui
+}
+
+function Show-MorningSummaryWindow([string]$Title, [string[]]$Lines, [string]$ReportPath) {
+    $ui = New-MorningSummaryWindow $Title $Lines $ReportPath
+    $ui.Window.Topmost = $true
+    [void](Show-UiWindow $ui)
 }

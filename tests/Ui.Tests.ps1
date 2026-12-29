@@ -1,0 +1,152 @@
+# The windows' look and pieces (lib\Ui.ps1): built, not shown.
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestSetup.ps1')
+    Initialize-Ui
+    function Invoke-Click($Button) { $Button.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+}
+AfterAll { Remove-TestFolder }
+
+Describe 'Colours' {
+    It 'has the same names in both themes and in high contrast' {
+        $light = @($UiPalette.light.Keys | Sort-Object)
+        @($UiPalette.dark.Keys | Sort-Object) | Should -Be $light
+        @($UiContrast.Keys | Sort-Object) | Should -Be $light
+    }
+    It 'changes an open window to the other theme' {
+        $ui = New-UiWindow -Dark:$false
+        $ui.Window.Background.Color.ToString() | Should -Be '#FFF3F3F3'
+        Update-UiTheme $ui -Dark
+        $ui.Window.Background.Color.ToString() | Should -Be '#FF202020'
+        $ui.Window.Close()
+    }
+}
+
+Describe 'Messages' {
+    It 'makes the first line the headline, and names the buttons' {
+        $ui = New-MessageWindow "Stop the run?`n`nThe rest is not run." 'Title' 'YesNo' 'Warning' @{ Yes = 'Stop the run' }
+        $ui.Head.Text | Should -Be 'Stop the run?'
+        $ui.Text.Text | Should -Be 'The rest is not run.'
+        $ui.Window.Title | Should -Be 'Title'
+        @($ui.Buttons.Values | ForEach-Object Content) | Should -Be @('Stop the run', 'No')
+        $ui.Window.Close()
+    }
+    It 'shows other texts as they are, also with characters XAML has a use for' {
+        $ui = New-MessageWindow "Couldn't read <x> & {y}"
+        $ui.Text.Text | Should -Be "Couldn't read <x> & {y}"
+        "$($ui.Head.Visibility)" | Should -Be 'Collapsed'
+        @($ui.Buttons.Keys) | Should -Be @('OK')
+        $ui.Window.Close()
+    }
+    It 'answers <Esc> on Esc and <Enter> on Enter for <Buttons> with <Icon>' -ForEach @(
+        @{ Buttons = 'OK'; Icon = 'Warning'; Esc = 'OK'; Enter = 'OK' }
+        @{ Buttons = 'YesNo'; Icon = 'Question'; Esc = 'No'; Enter = 'Yes' }
+        @{ Buttons = 'YesNo'; Icon = 'Warning'; Esc = 'No'; Enter = 'No' }
+        @{ Buttons = 'YesNoCancel'; Icon = 'Question'; Esc = 'Cancel'; Enter = 'Yes' }
+        @{ Buttons = 'OKCancel'; Icon = 'Question'; Esc = 'Cancel'; Enter = 'OK' }
+    ) {
+        $ui = New-MessageWindow 'x' 'x' $Buttons $Icon
+        $ui.Result | Should -Be $Esc
+        @($ui.Buttons.Values | Where-Object IsCancel)[0].Tag | Should -Be $Esc
+        @($ui.Buttons.Values | Where-Object IsDefault)[0].Tag | Should -Be $Enter
+        Invoke-Click $ui.Buttons[0]
+        $ui.Result | Should -Be @($ui.Buttons.Keys)[0]
+    }
+    It 'gives back the button pressed, whatever the owner is' {
+        $form = New-Object Windows.Forms.Form
+        $window = New-UiWindow
+        $script:owners = @()
+        Mock Show-UiWindow { $script:owners += , $Owner; $Ui.Result = 'Yes' }
+        try {
+            foreach ($o in $form, $window.Window, $window) { Show-Message @($o, 'Sure?', 'Title', 'YesNo', 'Question') | Should -Be 'Yes' }
+            Show-Message @($null, 'Sure?', 'Title', 'YesNo') | Should -Be 'Yes'
+            "$(Show-Message @('Sure?', 'Title', 'YesNo'))" | Should -Be 'Yes'
+            $script:owners[0] | Should -Be $form
+            $script:owners[1] | Should -Be $window.Window
+            $script:owners[3] | Should -BeNullOrEmpty
+        } finally { $form.Dispose(); $window.Window.Close() }
+    }
+}
+
+Describe 'List windows' {
+    BeforeEach {
+        $ui = New-UiListWindow -Title 'Unused apps' -TickBoxes -Noun 'app' -Empty 'None.' -Columns @(@{ Title = 'App'; Width = '*' }, @{ Title = 'Size'; Width = 90; Align = 'Right' })
+        $button = Add-UiBarButton $ui 'Uninstall...' -NeedsTicks
+        Set-UiRows $ui @((New-UiRow @('B', '9 MB') -Data 'b' -Sort @($null, 9)), (New-UiRow @('A', '10 MB') -Data 'a' -Sort @($null, 10)), (New-UiRow @('C', '1 MB') -Data 'c' -Sort @($null, 1) -NoTick))
+    }
+    AfterEach { $ui.Window.Close() }
+    It 'counts what is ticked, and has its buttons on only then' {
+        $ui.Count.Text | Should -Be '0 apps ticked'
+        $button.IsEnabled | Should -BeFalse
+        $ui.Rows[0].Ticked = $true
+        Update-UiCount $ui
+        $ui.Count.Text | Should -Be '1 app ticked'
+        $button.IsEnabled | Should -BeTrue
+        $ui.AllBox.IsChecked | Should -BeNullOrEmpty
+        @(Get-UiTicked $ui | ForEach-Object Data) | Should -Be @('b')
+        $ui.CountText = { param($Rows) "$($Rows.Count) picked" }
+        Update-UiCount $ui
+        $ui.Count.Text | Should -Be '1 picked'
+    }
+    It 'sorts by a column, and the other way when asked again' {
+        Set-UiSort $ui 1
+        @($ui.List.Items | ForEach-Object Data) | Should -Be @('c', 'b', 'a')
+        Set-UiSort $ui 1
+        @($ui.List.Items | ForEach-Object Data) | Should -Be @('a', 'b', 'c')
+        Set-UiSort $ui 0
+        @($ui.List.Items | ForEach-Object Data) | Should -Be @('a', 'b', 'c')
+    }
+    It 'says when there is nothing' {
+        "$($ui.Empty.Visibility)" | Should -Be 'Collapsed'
+        Set-UiRows $ui @()
+        "$($ui.Empty.Visibility)" | Should -Be 'Visible'
+        $ui.Count.Text | Should -Be ''
+    }
+    It 'puts rows under the headings of their groups' {
+        Set-UiRows $ui @((New-UiRow @('1') -Group 'x'), (New-UiRow @('2') -Group 'y'), (New-UiRow @('3') -Group 'x'))
+        @($ui.List.Items.Groups | ForEach-Object { "$($_.Name) $($_.ItemCount)" }) | Should -Be @('x 2', 'y 1')
+    }
+}
+
+Describe 'Pieces' {
+    It 'has a number box that stays within its limits' {
+        $n = New-UiNumberBox 9 0 10 'minutes'
+        Invoke-Click $n.Root.Children[2]; Invoke-Click $n.Root.Children[2]
+        $n.Box.Text | Should -Be '10'
+        $n.Box.Text = 'x'
+        Invoke-Click $n.Root.Children[1]
+        $n.Box.Text | Should -Be '0'
+    }
+    It 'has a button per day' {
+        $d = New-UiDays @('Sunday', 'Monday')
+        @($d.Buttons.Keys | Where-Object { $d.Buttons[$_].IsChecked }) | Should -Be @('Monday', 'Sunday')
+    }
+    It 'names what is on a card for screen readers' {
+        $card = New-UiCard -Icon 0xE713 -Title 'Scheduled runs' -Help 'By itself' -Switch
+        [Windows.Automation.AutomationProperties]::GetName($card.Button) | Should -Be 'Scheduled runs'
+    }
+    It 'writes an error in a handler to the log instead of ending the program' {
+        Mock Write-WindowError { }
+        $b = New-UiButton 'x'
+        Add-UiHandler $b 'Click' { throw 'oops' } 'Here'
+        { Invoke-Click $b } | Should -Not -Throw
+        Should -Invoke Write-WindowError -Times 1 -Exactly -ParameterFilter { $Where -eq 'Here' -and "$ErrorRecord" -eq 'oops' }
+    }
+}
+
+Describe 'Morning summary window' {
+    It 'shows each line, and a button for the report when there is one' {
+        $report = Join-Path $TestTemp 'r.html'
+        Set-Content $report 'x'
+        $ui = New-MorningSummaryWindow 'Updates: 1 step(s) failed' @('FAILED  pip: FAILED (x)', 'Warning  Backups', '', 'Updated (1):', '  Git: 1 -> 2') $report
+        $ui.Head.Text | Should -Be 'Updates: 1 step(s) failed'
+        $ui.Lines.Children.Count | Should -Be 4
+        $ui.Lines.Children[0].Children[1].Text | Should -Be 'pip: FAILED (x)'
+        $ui.Lines.Children[3].Text | Should -Be 'Git: 1 -> 2'
+        $ui.OpenButton.Tag | Should -Be $report
+        $ui.Window.Close()
+        $ui = New-MorningSummaryWindow 'T' @('All 3 steps OK.') (Join-Path $TestTemp 'no.html')
+        $ui.OpenButton | Should -BeNullOrEmpty
+        $ui.Window.Close()
+    }
+}

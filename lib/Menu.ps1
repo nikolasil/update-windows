@@ -1,78 +1,114 @@
-# The menu (menu.cmd, update.ps1 -Menu): a window with everything in one place, on tabs like the
-# settings window. It runs as administrator, so the runs it starts don't ask again; each opens in
-# a window of its own while the menu stays open and keeps its status up to date.
+# The menu (menu.cmd, update.ps1 -Menu): the main window, with everything in one place. Its pages are
+# at the left; Home says how the PC is (it's also the dashboard of the tray icon and of
+# update.ps1 -Window Dashboard). It runs as administrator, so the runs it starts don't ask again; each
+# opens in a window of its own while the menu stays open and keeps its status up to date.
 
-# The menu's entries: Tab, Label, Help, and what to do - Args for update.ps1 (Wait: keep its window
-# open at the end), or an Action name. The labels of switches say what a click will do.
+# The menu's entries: Label, Help, and what to do - Args for update.ps1 (Wait: keep its window open at
+# the end), or an Action name. The labels of switches say what a click will do.
+# Where the window shows them: Page, and as a card there: Group (the heading above it), Icon, Title and
+# at its right Button (that text; Accent: the page's main one), Switch, or else an arrow. The ones without
+# an icon have places of their own (New-MenuForm). Yes: the button that says yes to its question.
 # $CleanupTotal: how much space what the cleanup cleans takes up (Format-CleanupTotal).
 function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$CleanupTotal = 'Measuring how much space they take up...') {
     @(
-        @{ Key = 'update'; Tab = 'Update'; Label = 'Update everything'; Args = @()
+        @{ Key = 'update'; Page = 'Update'; Icon = 0xE895; Title = 'Update everything'; Button = 'Update everything'; Accent = $true
+           Label = 'Update everything'; Args = @()
            Help = 'Runs every step: Windows Update, apps, tools, health checks and cleanup. Takes 5-30 minutes.' }
-        @{ Key = 'check'; Tab = 'Update'; Label = 'Check what would update'; Args = @('-Check')
+        @{ Key = 'check'; Page = 'Update'; Icon = 0xE721; Title = 'Check what would update'; Button = 'Check'
+           Label = 'Check what would update'; Args = @('-Check')
            Help = 'Lists the updates that are waiting, installing nothing.' }
-        @{ Key = 'stop'; Tab = 'Update'; Label = 'Stop the run'; Action = 'Stop'
+        @{ Key = 'stop'; Page = 'Update'; Yes = 'Stop the run'
+           Label = 'Stop the run'; Action = 'Stop'
            Help = 'While a run is going on: stops the step running now, and the rest are not run. The report says what was done.' }
-        @{ Key = 'cleanup'; Tab = 'Update'; Label = 'Clean up now'; Args = @('-Only', 'Disk cleanup')
-           Help = "Runs the Disk cleanup step only (what it removes is on the Cleanup tab of the settings). $CleanupTotal" }
-        @{ Key = 'unused'; Tab = 'Update'; Label = 'Show the unused apps'; Action = 'UnusedApps'
-           Help = "Apps you haven't opened in a while and the space they take (as of the last run). Tick some to uninstall them, or to leave them out of the list." }
-        @{ Key = 'gaming'; Tab = 'Update'; Label = 'Repair Gaming Services'; Action = 'RepairGaming'
-           Help = 'Reinstalls Microsoft Gaming Services (Xbox app games and Game Pass): the usual fix when it keeps crashing, or games won''t install or start.' }
-        @{ Key = 'duplicates'; Tab = 'Update'; Label = 'Remove duplicate files'; Action = 'Duplicates'
-           Help = 'The files stored more than once that the last search found: tick the copies to send to the Recycle Bin.' }
-        @{ Key = 'biggest'; Tab = 'Update'; Label = 'Show the biggest files'; Action = 'Biggest'
-           Help = "A drive's 200 biggest files, with a button to show one in File Explorer." }
-        @{ Key = 'olddrivers'; Tab = 'Update'; Label = 'Remove old driver versions'; Action = 'OldDrivers'
-           Help = "Old versions of drivers Windows keeps after installing newer ones (graphics drivers leave a gigabyte or more each time). Tick the ones to remove." }
-        @{ Key = 'only'; Tab = 'Update'; Label = 'Update only the ticked steps'; Action = 'Only'
-           Help = 'Tick the steps to run below, then click. Point at a step for when it last ran and how it went.' }
-        @{ Key = 'skip'; Tab = 'Update'; Label = 'Update all but the ticked steps'; Action = 'Skip'
-           Help = 'Runs every step except the ones ticked above.' }
-        @{ Key = 'dashboard'; Tab = 'Reports'; Label = 'Show the dashboard'; Action = 'Dashboard'
-           Help = "The PC at a glance: its health score (security, drives, crashes, backups, space), the free space, the last run and the checks that need a look, with buttons for what you do most." }
-        @{ Key = 'report'; Tab = 'Reports'; Label = 'Open the last report'; Action = 'Report'
-           Help = "The last run's results, what changed, warnings, and how long each step took." }
-        @{ Key = 'history'; Tab = 'Reports'; Label = 'Open the history'; Action = 'History'
-           Help = 'Every run in one table, with charts of free space, crashes, startup time and drive health.' }
-        @{ Key = 'undo'; Tab = 'Reports'; Label = 'Go back to an older version'; Action = 'Undo'
-           Help = "What a run updated (winget, npm, pip, VS Code, Chocolatey, PowerShell modules). Pick one to put back the version from before, and keep it there if you like." }
-        @{ Key = 'compare'; Tab = 'Reports'; Label = 'Compare two runs'; Action = 'Compare'
-           Help = 'Pick two runs to see side by side how each step went, the measurements, and the apps and packages that differ.' }
-        @{ Key = 'logs'; Tab = 'Reports'; Label = "Open a step's log"; Action = 'Logs'
-           Help = "Every step's log, day by day, with a box to show only the lines with a word in them." }
-        @{ Key = 'cleanups'; Tab = 'Reports'; Label = 'Show what cleanup removed'; Action = 'CleanupRecords'
-           Help = 'The list of what the last Disk cleanup removed: each file, the Recycle Bin items and the caches, with their sizes. Older lists are in update-logs\Cleanup records.' }
-        @{ Key = 'support'; Tab = 'Reports'; Label = 'Make a support bundle'; Action = 'Support'
-           Help = "One zip to send to someone helping with a problem: the last run's report, transcript and summary, the logs of the steps that went wrong, and this PC's details. Never settings.local.psd1 or private values." }
-        @{ Key = 'restore'; Tab = 'Reports'; Label = 'Show the restore points'; Action = 'RestorePoints'
-           Help = 'The points System Restore can take Windows back to, and the space they use. The Restore point step makes one before a run (at most one a day).' }
-        @{ Key = 'clear'; Tab = 'Reports'; Label = 'Clear all runs and history'; Action = 'ClearHistory'
-           Help = "Moves every run's report and logs, the history and its charts to the Recycle Bin (asks first). The driver backups are kept." }
-        @{ Key = 'list'; Tab = 'Reports'; Label = 'Show the steps'; Args = @('-List'); Wait = $true
+        @{ Key = 'only'; Page = 'Update'
+           Label = 'Update only the ticked steps'; Action = 'Only'
+           Help = 'Runs the steps ticked on the Update page. Point at a step for when it last ran and how it went.' }
+        @{ Key = 'skip'; Page = 'Update'
+           Label = 'Update all but the ticked steps'; Action = 'Skip'
+           Help = 'Runs every step except the ones ticked on the Update page.' }
+        @{ Key = 'list'; Page = 'Update'
+           Label = 'Show the steps'; Args = @('-List'); Wait = $true
            Help = "Every step, whether it would run, and its time limit; and tools found that aren't updated yet." }
-        @{ Key = 'doctor'; Tab = 'Setup'; Label = 'Check this setup'; Args = @('-Doctor'); Wait = $true
-           Help = "Quick checks of what runs need: winget and its sources, the internet, the schedule, the settings, free space, the logs folder." }
-        @{ Key = 'settings'; Tab = 'Setup'; Label = 'Settings'; Args = @('-Settings')
-           Help = 'Change the settings in a window: schedule, restarting, checks, what gets updated, alerts.' }
-        @{ Key = 'startup'; Tab = 'Setup'; Label = 'Choose what starts with Windows'; Action = 'Startup'
-           Help = 'Everything that starts with Windows, each with a switch (like Task Manager > Startup apps).' }
-        @{ Key = 'reinstall'; Tab = 'Setup'; Label = "Install apps from a run's lists"; Action = 'Reinstall'
+
+        @{ Key = 'cleanup'; Page = 'Clean up'; Icon = 0xEA99; Title = 'Clean up now'; Button = 'Clean up now'; Accent = $true
+           Label = 'Clean up now'; Args = @('-Only', 'Disk cleanup')
+           Help = "Runs the Disk cleanup step only; what it removes is in the settings, under Cleanup. $CleanupTotal" }
+        @{ Key = 'unused'; Page = 'Clean up'; Group = "Find things you don't need"; Icon = 0xE71D; Title = 'Unused apps'
+           Label = 'Show the unused apps'; Action = 'UnusedApps'
+           Help = "Apps you haven't opened in a while and the space they take (as of the last run). Tick some to uninstall them, or to leave them out of the list." }
+        @{ Key = 'duplicates'; Page = 'Clean up'; Group = "Find things you don't need"; Icon = 0xE8C8; Title = 'Duplicate files'
+           Label = 'Remove duplicate files'; Action = 'Duplicates'
+           Help = 'The files stored more than once that the last search found: tick the copies to send to the Recycle Bin.' }
+        @{ Key = 'biggest'; Page = 'Clean up'; Group = "Find things you don't need"; Icon = 0xEDA2; Title = 'Biggest files'
+           Label = 'Show the biggest files'; Action = 'Biggest'
+           Help = "A drive's 200 biggest files, with a button to show one in File Explorer." }
+        @{ Key = 'olddrivers'; Page = 'Clean up'; Group = "Find things you don't need"; Icon = 0xE772; Title = 'Old driver versions'
+           Label = 'Remove old driver versions'; Action = 'OldDrivers'
+           Help = "Old versions of drivers Windows keeps after installing newer ones (graphics drivers leave a gigabyte or more each time). Tick the ones to remove." }
+        @{ Key = 'cleanups'; Page = 'Clean up'; Group = 'Afterwards'; Icon = 0xE8FD; Title = 'What cleanup removed'
+           Label = 'Show what cleanup removed'; Action = 'CleanupRecords'
+           Help = 'The list of what the last Disk cleanup removed: each file, the Recycle Bin items and the caches, with their sizes. Older lists are in update-logs\Cleanup records.' }
+
+        @{ Key = 'dashboard'; Page = 'Home'
+           Label = 'Show the dashboard'; Action = 'Dashboard'
+           Help = "The PC at a glance: its health score (security, drives, crashes, backups, space), the free space, the last run and the checks that need a look, with buttons for what you do most." }
+        @{ Key = 'report'; Page = 'Reports'; Icon = 0xE9F9; Title = 'The last report'
+           Label = 'Open the last report'; Action = 'Report'
+           Help = "The last run's results, what changed, warnings, and how long each step took." }
+        @{ Key = 'history'; Page = 'Reports'; Icon = 0xE81C; Title = 'History'
+           Label = 'Open the history'; Action = 'History'
+           Help = 'Every run in one table, with charts of free space, crashes, startup time and drive health.' }
+        @{ Key = 'compare'; Page = 'Reports'; Group = 'Look closer'; Icon = 0xE9D5; Title = 'Compare two runs'
+           Label = 'Compare two runs'; Action = 'Compare'
+           Help = 'Pick two runs to see side by side how each step went, the measurements, and the apps and packages that differ.' }
+        @{ Key = 'logs'; Page = 'Reports'; Group = 'Look closer'; Icon = 0xE8A5; Title = 'Step logs'
+           Label = "Open a step's log"; Action = 'Logs'
+           Help = "Every step's log, day by day, with a box to show only the lines with a word in them." }
+        @{ Key = 'support'; Page = 'Reports'; Group = 'Get help'; Icon = 0xE897; Title = 'Support bundle'; Button = 'Make a bundle'
+           Label = 'Make a support bundle'; Action = 'Support'
+           Help = "One zip to send to someone helping with a problem: the last run's report, transcript and summary, the logs of the steps that went wrong, and this PC's details. Never settings.local.psd1 or private values." }
+        @{ Key = 'clear'; Page = 'Reports'; Group = 'Clear'; Icon = 0xE74D; Title = 'Clear all runs and history'; Button = 'Clear...'; Yes = 'Move to the Recycle Bin'
+           Label = 'Clear all runs and history'; Action = 'ClearHistory'
+           Help = "Moves every run's report and logs, the history and its charts to the Recycle Bin (asks first). The driver backups are kept." }
+
+        @{ Key = 'undo'; Page = 'Fix and go back'; Icon = 0xE7A7; Title = 'Go back to an older version'
+           Label = 'Go back to an older version'; Action = 'Undo'
+           Help = "What a run updated (winget, npm, pip, VS Code, Chocolatey, PowerShell modules). Pick one to put back the version from before, and keep it there if you like." }
+        @{ Key = 'restore'; Page = 'Fix and go back'; Icon = 0xE777; Title = 'Restore points'
+           Label = 'Show the restore points'; Action = 'RestorePoints'
+           Help = 'The points System Restore can take Windows back to, and the space they use. The Restore point step makes one before a run (at most one a day).' }
+        @{ Key = 'reinstall'; Page = 'Fix and go back'; Icon = 0xE896; Title = "Install apps from a run's lists"
+           Label = "Install apps from a run's lists"; Action = 'Reinstall'
            Help = "Installs what was installed at a run (winget, Chocolatey, npm, pip, VS Code, PowerShell modules): for a new PC, or to get back what went missing." }
-        if ($Scheduled) { @{ Key = 'schedule'; Tab = 'Setup'; Label = 'Turn the scheduled runs off'; Args = @('-Unschedule')
-           Help = 'Stop updating by itself (the settings keep the schedule for later).' } }
-        else { @{ Key = 'schedule'; Tab = 'Setup'; Label = 'Turn the scheduled runs on'; Args = @('-Schedule')
-           Help = 'Update by itself on the days and time in the settings (Schedule tab).' } }
-        if ($Desktop) { @{ Key = 'desktop'; Tab = 'Setup'; Label = 'Remove the desktop shortcut'; Action = 'NoDesktop'
-           Help = "Takes 'Update Windows' off the desktop." } }
-        else { @{ Key = 'desktop'; Tab = 'Setup'; Label = 'Add a desktop shortcut'; Action = 'Desktop'
-           Help = "Puts 'Update Windows' on the desktop; it opens this menu." } }
-        if ($Tray) { @{ Key = 'tray'; Tab = 'Setup'; Label = 'Stop the tray icon at sign-in'; Action = 'NoTray'
-           Help = "The tray icon no longer starts when you sign in (close the running one from its right-click menu)." } }
-        else { @{ Key = 'tray'; Tab = 'Setup'; Label = 'Show the tray icon'; Action = 'Tray'
-           Help = 'A dot by the clock - green, yellow or red for the last run - now and whenever you sign in.' } }
-        @{ Key = 'uninstall'; Tab = 'Setup'; Label = 'Remove Update Windows from this PC'; Args = @('-Uninstall')
+        @{ Key = 'gaming'; Page = 'Fix and go back'; Group = 'Repair'; Icon = 0xE7FC; Title = 'Gaming Services'; Button = 'Repair...'; Yes = 'Reinstall'
+           Label = 'Repair Gaming Services'; Action = 'RepairGaming'
+           Help = 'Reinstalls Microsoft Gaming Services (Xbox app games and Game Pass): the usual fix when it keeps crashing, or games won''t install or start.' }
+
+        @{ Key = 'startup'; Page = 'This tool'; Group = 'Windows'; Icon = 0xE7E8; Title = 'What starts with Windows'
+           Label = 'Choose what starts with Windows'; Action = 'Startup'
+           Help = 'Everything that starts with Windows, each with a switch (like Task Manager > Startup apps).' }
+        @{ Key = 'schedule'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE787; Title = 'Scheduled runs'; Switch = $true } + $(
+            if ($Scheduled) { @{ Label = 'Turn the scheduled runs off'; Args = @('-Unschedule')
+                                 Help = 'Stop updating by itself (the settings keep the schedule for later).' } }
+            else { @{ Label = 'Turn the scheduled runs on'; Args = @('-Schedule')
+                      Help = 'Update by itself on the days and time in the settings (Schedule).' } })
+        @{ Key = 'desktop'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE8FC; Title = 'Desktop shortcut'; Switch = $true } + $(
+            if ($Desktop) { @{ Label = 'Remove the desktop shortcut'; Action = 'NoDesktop'; Help = "Takes 'Update Windows' off the desktop." } }
+            else { @{ Label = 'Add a desktop shortcut'; Action = 'Desktop'; Help = "Puts 'Update Windows' on the desktop; it opens this window." } })
+        @{ Key = 'tray'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xEA8F; Title = 'Tray icon at sign-in'; Switch = $true } + $(
+            if ($Tray) { @{ Label = 'Stop the tray icon at sign-in'; Action = 'NoTray'
+                            Help = "The tray icon no longer starts when you sign in (close the running one from its right-click menu)." } }
+            else { @{ Label = 'Show the tray icon'; Action = 'Tray'
+                      Help = 'A dot by the clock - green, yellow or red for the last run - now and whenever you sign in.' } })
+        @{ Key = 'doctor'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE95E; Title = 'Check this setup'; Button = 'Check'
+           Label = 'Check this setup'; Args = @('-Doctor'); Wait = $true
+           Help = "Quick checks of what runs need: winget and its sources, the internet, the schedule, the settings, free space, the logs folder." }
+        @{ Key = 'uninstall'; Page = 'This tool'; Group = 'Remove'; Icon = 0xE74D; Title = 'Remove Update Windows from this PC'; Button = 'Remove...'
+           Label = 'Remove Update Windows from this PC'; Args = @('-Uninstall')
            Help = 'Lists what it set up (the schedule, shortcuts, tray icon, Go back links, Event Log source) and removes it when you say so; the logs only if you want. Then you delete the folder.' }
+        @{ Key = 'settings'; Page = 'Settings'
+           Label = 'Settings'; Args = @('-Settings')
+           Help = 'Change the settings in a window: schedule, restarting, checks, what gets updated, alerts.' }
     )
 }
 
@@ -187,116 +223,681 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
     $null
 }
 
-# The window: @{ Form; Tabs; Status; LastRun; Buttons and Helps (Key -> button, label); Steps (the
-# list to tick steps in) }.
-# Update-MenuForm fills in the status and the switches' labels.
-function New-MenuForm([string]$Root) {
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    $font = New-Object Drawing.Font('Segoe UI', 9)
-    $bold = New-Object Drawing.Font($font, [Drawing.FontStyle]::Bold)
-    $form = New-Object Windows.Forms.Form -Property @{
-        Text = 'Update Windows'; Width = 720; Height = 580; StartPosition = 'CenterScreen'; Font = $font
-        MinimumSize = New-Object Drawing.Size(600, 420)
+# ----- The window -----
+
+# The window's pages, in order: Name, Icon, Lead (a line under the title). Home has no title of its
+# own: it says how the PC is.
+function Get-MenuPages {
+    @(
+        @{ Name = 'Home'; Icon = 0xE80F }
+        @{ Name = 'Update'; Icon = 0xE895 }
+        @{ Name = 'Clean up'; Icon = 0xEA99; Lead = 'Free some space on this PC.' }
+        @{ Name = 'Reports'; Icon = 0xE9F9; Lead = 'What the runs did, and what they found.' }
+        @{ Name = 'Fix and go back'; Icon = 0xE90F; Lead = 'When something stopped working, or an update did harm.' }
+        @{ Name = 'This tool'; Icon = 0xE7F8; Lead = 'When it runs, where it shows, and what starts with Windows.' }
+    )
+}
+
+# The steps in groups, by the number their file's name starts with: 800-899 are checks, later ones
+# cleanup, and the rest updates. Returns @{ Name; Steps }.
+function Get-StepGroups($Definitions) {
+    $groups = [ordered]@{ Updates = @(); Checks = @(); Cleanup = @() }
+    foreach ($d in $Definitions) {
+        $n = if ("$($d.File)" -match '^(\d+)') { [int]$Matches[1] } else { 0 }
+        $groups[$(if ($n -lt 800) { 'Updates' } elseif ($n -lt 900) { 'Checks' } else { 'Cleanup' })] += $d.Name
     }
+    @(foreach ($g in $groups.Keys) { if ($groups[$g].Count) { @{ Name = $g; Steps = $groups[$g] } } })
+}
 
-    # Top: how the last run went, and whether runs are scheduled.
-    $head = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Top'; FlowDirection = 'TopDown'; WrapContents = $false; AutoSize = $true; Padding = '12,10,12,6' }
-    $lastRun = New-Object Windows.Forms.Label -Property @{ AutoSize = $true; Font = (New-Object Drawing.Font('Segoe UI', 10, [Drawing.FontStyle]::Bold)); MaximumSize = New-Object Drawing.Size(660, 0) }
-    $status = New-Object Windows.Forms.Label -Property @{ AutoSize = $true; ForeColor = [Drawing.Color]::DimGray; MaximumSize = New-Object Drawing.Size(660, 0); Margin = '3,4,3,0' }
-    $head.Controls.AddRange(@($lastRun, $status))
+# A moment in words: 'today at 17:27', 'on Sunday at 03:00' (within a week), 'on 28 December at 17:27'.
+function Format-When([datetime]$When, [datetime]$Now = (Get-Date)) {
+    $en = [Globalization.CultureInfo]::InvariantCulture
+    $days = ($When.Date - $Now.Date).Days
+    $day = if ($days -eq 0) { 'today' } elseif ($days -eq -1) { 'yesterday' } elseif ($days -eq 1) { 'tomorrow' }
+           elseif ([math]::Abs($days) -lt 7) { "on $($When.ToString('dddd', $en))" }
+           elseif ($When.Year -eq $Now.Year) { "on $($When.ToString('d MMMM', $en))" } else { "on $($When.ToString('d MMMM yyyy', $en))" }
+    "$day at $($When.ToString('HH:mm', $en))"
+}
 
-    $tabs = New-Object Windows.Forms.TabControl -Property @{ Dock = 'Fill' }
-    $pages = [ordered]@{}
-    $buttons = @{}; $helps = @{}
-    $steps = New-Object Windows.Forms.CheckedListBox -Property @{ CheckOnClick = $true; Width = 320; Height = 190; Margin = '0,6,0,0' }
-    [void]$steps.Items.AddRange([object[]](Get-StepNames $Root))
-    # Point at a step: when it last ran, how it went and how long it usually takes (Update-MenuForm
-    # fills in the texts).
-    $stepTip = New-Object Windows.Forms.ToolTip -Property @{ AutoPopDelay = 20000; InitialDelay = 300 }
-    $tipState = @{ Tips = @{}; Index = -1 }
-    $steps.add_MouseMove({
-        param($list, $e)
-        $i = $list.IndexFromPoint($e.Location)
-        if ($i -eq $tipState.Index) { return }
-        $tipState.Index = $i
-        $text = if ($i -ge 0) { $t = $tipState.Tips["$($list.Items[$i])"]; if ($t) { $t } else { 'Not run yet.' } } else { '' }
-        $stepTip.SetToolTip($list, $text)
-    }.GetNewClosure())
-    foreach ($item in (Get-MenuItems $false $false $false)) {
-        if (-not $pages.Contains($item.Tab)) {
-            $page = New-Object Windows.Forms.TabPage -Property @{ Text = $item.Tab; Padding = '8,8,8,8' }
-            $grid = New-Object Windows.Forms.TableLayoutPanel -Property @{ Dock = 'Fill'; AutoScroll = $true; ColumnCount = 2 }
-            [void]$grid.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('AutoSize')))
-            [void]$grid.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent', 100)))
-            [void]$page.Controls.Add($grid); [void]$tabs.TabPages.Add($page)
-            $pages[$item.Tab] = $grid
+# The window: @{ Window; Page (the one shown); Pages (name -> panel); Nav (name -> button); Buttons (key
+# -> what to click: every entry has one); Helps and Facts (key -> texts on its card); Steps (name -> check
+# box); StepTips; Search; Headline, LastRun, Status, ...; Runners (what can't be clicked during a run) }.
+# Update-MenuForm fills in the status and the switches.
+function New-MenuForm([string]$Root, [switch]$Dark = (Test-DarkMode)) {
+    $theme = @{}; if ($PSBoundParameters.ContainsKey('Dark')) { $theme.Dark = $Dark }
+    $ui = New-UiWindow -Title 'Update Windows' -Width 1116 -Height 720 -MinWidth 860 -MinHeight 560 @theme -Xaml @'
+<Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition x:Name="NavColumn" Width="248"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <DockPanel x:Name="NavPanel" Margin="8,8,8,4" LastChildFill="False">
+    <Grid x:Name="SearchPlace" DockPanel.Dock="Top" Margin="4,0,4,12">
+      <Grid x:Name="SearchBox"><TextBox x:Name="Search" Tag="Find a task" Padding="8,0,28,0" AutomationProperties.Name="Find a task"/>
+        <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="12" Foreground="{DynamicResource Text2}" HorizontalAlignment="Right" Margin="0,0,11,0" IsHitTestVisible="False"/></Grid>
+    </Grid>
+    <StackPanel x:Name="NavTop" DockPanel.Dock="Top"/>
+    <StackPanel x:Name="NavBottom" DockPanel.Dock="Bottom"/>
+  </DockPanel>
+  <Grid Grid.Column="1">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid x:Name="SearchTop" Margin="24,8,32,4"/>
+    <ScrollViewer x:Name="Scroll" Grid.Row="1" Style="{StaticResource PageScroll}">
+      <Grid Margin="24,8,32,24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="1000"/></Grid.ColumnDefinitions><Grid x:Name="PageHost"/></Grid>
+    </ScrollViewer>
+    <Border x:Name="Bar" Grid.Row="2" Style="{StaticResource BarBorder}" Visibility="Collapsed"><DockPanel Margin="24,0,32,0">
+      <StackPanel x:Name="BarButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"/>
+      <TextBlock x:Name="Ticked" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+      <Button x:Name="ClearTicks" Style="{StaticResource LinkButton}" Content="Clear" Margin="16,0,0,0" HorizontalAlignment="Left"/>
+    </DockPanel></Border>
+  </Grid>
+</Grid>
+'@
+    foreach ($n in 'NavColumn', 'NavPanel', 'SearchPlace', 'SearchBox', 'Search', 'SearchTop', 'NavTop', 'NavBottom', 'Scroll', 'PageHost', 'Bar', 'BarButtons', 'Ticked', 'ClearTicks') { $ui[$n] = $ui.Window.FindName($n) }
+    $ui.Root = $Root; $ui.Page = 'Home'; $ui.Compact = $null
+    $ui.Pages = @{}; $ui.Nav = @{}; $ui.NavWords = @(); $ui.Buttons = @{}; $ui.Helps = @{}; $ui.Facts = @{}; $ui.Steps = [ordered]@{}; $ui.StepGrids = @()
+    $ui.Runners = @(); $ui.RunCards = @(); $ui.StepTips = @{}; $ui.Pending = @{}; $ui.Cache = @{}; $ui.HomeShown = $null; $ui.AllProblems = $false
+    $ui.Cleanup = @{ Job = $null; Total = $null; Free = $null; Due = $true }   # see Update-MenuCleanup
+    $items = @(Get-MenuItems $false $false $false)
+
+    # Left: the pages, and at the bottom this tool's own things.
+    foreach ($p in Get-MenuPages) {
+        $b = New-Object Windows.Controls.RadioButton
+        $b.Style = Get-UiStyle 'NavItem'
+        $b.GroupName = 'Pages'; $b.Tag = $p.Name
+        Set-MenuNavContent $ui $b $p.Icon $p.Name
+        Add-UiHandler $b 'Click' { param($Source) $ui = Get-UiRoot $Source; $ui.Search.Text = ''; Set-MenuPage $ui $Source.Tag } 'Menu'
+        $ui.Nav[$p.Name] = $b
+        [void]$(if ($p.Name -eq 'This tool') { $ui.NavBottom } else { $ui.NavTop }).Children.Add($b)
+        $page = New-Object Windows.Controls.StackPanel
+        $page.Visibility = 'Collapsed'
+        if ($p.Name -ne 'Home') {
+            $title = New-UiText $p.Name 'Title'
+            [void]$page.Children.Add($title)
+            if ($p.Lead) { [void]$page.Children.Add((New-UiText $p.Lead 'Lead')) }
+            $gap = New-Object Windows.Controls.Border; $gap.Height = 14
+            [void]$page.Children.Add($gap)
         }
-        $grid = $pages[$item.Tab]
-        # Left: the button. Right: what it does, like the help text in the settings window.
-        $button = New-Object Windows.Forms.Button -Property @{ Text = $item.Label; Width = 230; Height = 30; Margin = '0,0,12,14'; Tag = $item.Key }
-        $buttons[$item.Key] = $button
-        $cell = New-Object Windows.Forms.FlowLayoutPanel -Property @{ FlowDirection = 'TopDown'; WrapContents = $false; AutoSize = $true; Margin = '0,0,0,14' }
-        $helps[$item.Key] = New-Object Windows.Forms.Label -Property @{ Text = $item.Help; AutoSize = $true; MaximumSize = New-Object Drawing.Size(400, 0); ForeColor = [Drawing.Color]::DimGray; Padding = '0,7,0,0' }
-        [void]$cell.Controls.Add($helps[$item.Key])
-        if ($item.Key -eq 'only') { [void]$cell.Controls.Add($steps) }
-        $row = $grid.RowCount
-        $grid.RowCount = $row + 1
-        [void]$grid.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
-        $grid.Controls.Add($button, 0, $row)
-        $grid.Controls.Add($cell, 1, $row)
+        $ui.Pages[$p.Name] = $page
+        [void]$ui.PageHost.Children.Add($page)
     }
+    $ui.Buttons['dashboard'] = $ui.Nav['Home']
+    $settings = New-Object Windows.Controls.Button
+    $settings.Style = Get-UiStyle 'NavButton'
+    Set-MenuNavContent $ui $settings 0xE713 'Settings'
+    Connect-MenuEntry $ui $settings 'settings'
+    [void]$ui.NavBottom.Children.Add($settings)
+    # What the search finds, instead of a page.
+    $ui.Found = New-Object Windows.Controls.StackPanel
+    $ui.Found.Visibility = 'Collapsed'
+    [void]$ui.PageHost.Children.Add($ui.Found)
 
-    $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Bottom'; FlowDirection = 'RightToLeft'; Height = 44; Padding = '8,6,8,6' }
-    $close = New-Object Windows.Forms.Button -Property @{ Text = 'Close'; Width = 90; DialogResult = 'Cancel' }
-    $note = New-Object Windows.Forms.Label -Property @{ Text = 'Runs open in a window of their own; this menu stays open.'; AutoSize = $true; Padding = '0,7,12,0'; ForeColor = [Drawing.Color]::DimGray }
-    $bar.Controls.AddRange(@($close, $note))
-    # Docked controls are laid out in reverse order of adding: the tabs fill what the others leave.
-    $form.Controls.Add($tabs); $form.Controls.Add($head); $form.Controls.Add($bar)
-    $form.CancelButton = $close
+    Add-MenuHome $ui
 
+    # The cards of the other pages.
+    foreach ($p in 'Update', 'Clean up', 'Reports', 'Fix and go back', 'This tool') {
+        $page = $ui.Pages[$p]
+        if ($p -eq 'Update') { [void]$page.Children.Add((Add-MenuRunCard $ui)) }
+        $group = ''; $cards = 0
+        foreach ($i in @($items | Where-Object { $_.Page -eq $p -and $_.Icon })) {
+            if ($i.Group -and $i.Group -ne $group) {
+                $group = $i.Group
+                $head = New-UiHeading $group
+                [void]$page.Children.Add($head)
+                if (-not $cards) { $head.Margin = '0,4,0,8' }
+            }
+            $card = New-MenuCard $i
+            $ui.Helps[$i.Key] = $card.Help; $ui.Facts[$i.Key] = $card.Fact
+            Connect-MenuEntry $ui $card.Button $i.Key
+            [void]$page.Children.Add($card.Root)
+            $cards++
+        }
+    }
+    # The status line of the schedule, and of the driver backups.
+    $ui.Status = $ui.Helps['schedule']
+    $ui.Backups = New-UiText '' 'Caption'
+    $ui.Backups.Margin = '0,12,0,0'
+    [void]$ui.Pages['Fix and go back'].Children.Add($ui.Backups)
+    Add-MenuSteps $ui
+
+    # At the bottom, once steps are ticked.
+    foreach ($b in @(@('skip', 'Update all but these'), @('only', 'Update only these'))) {
+        $button = New-UiButton $b[1]
+        $button.Margin = '8,0,0,0'
+        Connect-MenuEntry $ui $button $b[0]
+        [void]$ui.BarButtons.Children.Add($button)
+    }
+    Add-UiHandler $ui.ClearTicks 'Click' { param($Source) $ui = Get-UiRoot $Source; foreach ($s in $ui.Steps.Values) { $s.IsChecked = $false }; Update-MenuTicks $ui } 'Menu'
+
+    Add-UiHandler $ui.Search 'TextChanged' { param($Source) Set-MenuSearch (Get-UiRoot $Source) $Source.Text } 'Menu search'
+    Add-UiHandler $ui.Window 'PreviewKeyDown' {
+        param($Source, $E)
+        $ui = $Source.Tag
+        # Ctrl+F searches; Enter there opens the first result, Esc ends the search, or else closes the window.
+        switch ("$($E.Key)") {
+            'F' { if ("$([Windows.Input.Keyboard]::Modifiers)" -eq 'Control') { [void]$ui.Search.Focus(); $E.Handled = $true } }
+            'Escape' { if ($ui.Search.Text) { $ui.Search.Text = '' } else { $Source.Close() }; $E.Handled = $true }
+            'Return' {
+                $first = @($ui.Found.Children | Where-Object { $_ -is [Windows.Controls.Button] })[0]
+                if ($ui.Search.IsKeyboardFocused -and $first) { $E.Handled = $true; Open-MenuResult $ui $first.Tag }
+            }
+        }
+    } 'Menu'
+    Add-UiHandler $ui.Window 'SizeChanged' { param($Source) Set-MenuLayout $Source.Tag $Source.ActualWidth } 'Menu'
+    Set-MenuLayout $ui $ui.Window.Width
+    Set-MenuPage $ui 'Home'
+    $ui
+}
+
+# An icon and a word, for a button at the left.
+function Set-MenuNavContent($Ui, $Button, [int]$Icon, [string]$Text) {
+    $row = New-Object Windows.Controls.StackPanel
+    $row.Orientation = 'Horizontal'
+    [void]$row.Children.Add((New-UiText ([string][char]$Icon) 'Icon'))
+    $word = New-UiText $Text
+    $word.Margin = '14,0,0,0'
+    [void]$row.Children.Add($word)
+    $Button.Content = $row
+    $Ui.NavWords += @{ Word = $word; Button = $Button; Text = $Text }
+    [Windows.Automation.AutomationProperties]::SetName($Button, $Text)
+}
+
+# Makes a control do what the menu entry $Key does when it's clicked. The first one is Buttons[$Key].
+function Connect-MenuEntry($Ui, $Button, [string]$Key) {
+    $Button.Tag = $Key
+    Add-UiHandler $Button 'Click' { param($Source) Invoke-MenuKey (Get-UiRoot $Source) $Source.Tag } 'Menu'
+    if (-not $Ui.Buttons[$Key]) { $Ui.Buttons[$Key] = $Button }
+    if ($Key -in 'update', 'check', 'cleanup', 'only', 'skip') { $Ui.Runners += $Button }
+}
+
+# The card of a menu entry (New-UiCard).
+function New-MenuCard($Item, [string]$Fact) {
+    $end = if ($Item.Button) { @{ ButtonText = $Item.Button; Accent = [bool]$Item.Accent } } elseif ($Item.Switch) { @{ Switch = $true } } else { @{ Chevron = $true } }
+    New-UiCard -Icon $Item.Icon -Title $Item.Title -Help $Item.Help -Fact $Fact @end
+}
+
+# The card that says how far a run is, with the button to stop it. (Hidden while there is none.)
+function Add-MenuRunCard($Ui) {
+    $card = ConvertFrom-UiXaml @'
+<Border Visibility="Collapsed" Margin="0,0,0,4"><DockPanel Margin="16,14">
+  <Button x:Name="Stop" DockPanel.Dock="Right" Margin="16,0,0,0" VerticalAlignment="Center" Content="Stop the run"/>
+  <StackPanel VerticalAlignment="Center"><TextBlock x:Name="Text" Margin="0,0,0,8" TextWrapping="Wrap"/><ProgressBar x:Name="Progress" AutomationProperties.Name="Steps done"/></StackPanel>
+</DockPanel></Border>
+'@
+    $card.Style = Get-UiStyle 'CardBorder'
+    $stop = $card.FindName('Stop')
+    Connect-MenuEntry $Ui $stop 'stop'
+    $Ui.RunCards += @{ Root = $card; Text = $card.FindName('Text'); Progress = $card.FindName('Progress'); Stop = $stop }
+    $card
+}
+
+# Home: a headline, the last run, the two buttons (or the run going on), and below them what
+# Set-MenuHome makes.
+function Add-MenuHome($Ui) {
+    $page = $Ui.Pages['Home']
+    $Ui.Headline = New-UiText '' 'Title'
+    [Windows.Automation.AutomationProperties]::SetLiveSetting($Ui.Headline, 'Polite')
+    $Ui.LastRun = New-UiText '' 'Lead'
+    $Ui.LastRun.HorizontalAlignment = 'Left'
+    $Ui.HomeActions = New-Object Windows.Controls.WrapPanel
+    $Ui.HomeActions.Margin = '0,14,0,8'
+    $update = New-UiButton 'Update everything' 'AccentButton' 0xE895
+    $check = New-UiButton 'Check what would update'
+    foreach ($b in @(@($update, 'update'), @($check, 'check'))) {
+        $b[0].Margin = '0,0,8,8'
+        Connect-MenuEntry $Ui $b[0] $b[1]
+        [void]$Ui.HomeActions.Children.Add($b[0])
+    }
+    $note = New-UiText 'Takes 5-30 minutes, in a window of its own.' 'Caption'
+    $note.VerticalAlignment = 'Center'; $note.Margin = '8,0,0,8'
+    [void]$Ui.HomeActions.Children.Add($note)
+    $run = Add-MenuRunCard $Ui
+    $run.Margin = '0,14,0,16'
+    $Ui.HomeBody = New-Object Windows.Controls.StackPanel
+    foreach ($c in $Ui.Headline, $Ui.LastRun, $Ui.HomeActions, $run, $Ui.HomeBody) { [void]$page.Children.Add($c) }
+}
+
+# The steps to tick, on the Update page.
+function Add-MenuSteps($Ui) {
+    $page = $Ui.Pages['Update']
+    $top = New-Object Windows.Controls.DockPanel
+    $top.Margin = '0,20,0,8'
+    $link = New-UiButton 'Show the steps and their time limits' 'LinkButton'
+    [Windows.Controls.DockPanel]::SetDock($link, 'Right')
+    Connect-MenuEntry $Ui $link 'list'
+    $head = New-UiHeading 'Choose steps'
+    $head.Margin = '0'
+    [void]$top.Children.Add($link); [void]$top.Children.Add($head)
+    $card = New-Object Windows.Controls.Border
+    $card.Style = Get-UiStyle 'CardBorder'; $card.Padding = '16,4,16,12'
+    $all = New-Object Windows.Controls.StackPanel
+    $card.Child = $all
+    foreach ($g in Get-StepGroups (Get-StepDefinitions (Join-Path $Ui.Root 'steps'))) {
+        $name = New-UiText $g.Name 'Caption'
+        $name.FontWeight = 'SemiBold'; $name.Margin = '0,10,0,4'
+        [void]$all.Children.Add($name)
+        $grid = New-Object Windows.Controls.Primitives.UniformGrid
+        $Ui.StepGrids += $grid
+        foreach ($s in $g.Steps) {
+            $box = New-Object Windows.Controls.CheckBox
+            $word = New-UiText $s
+            $word.TextTrimming = 'CharacterEllipsis'
+            $box.Content = $word
+            $box.Height = 28; $box.Tag = $s
+            [Windows.Automation.AutomationProperties]::SetName($box, $s)
+            # When it last ran, how it went and how long it usually takes (Set-MenuView).
+            $box.ToolTip = 'Not run yet.'
+            [Windows.Controls.ToolTipService]::SetInitialShowDelay($box, 300); [Windows.Controls.ToolTipService]::SetShowDuration($box, 20000)
+            Add-UiHandler $box 'Click' { param($Source) Update-MenuTicks (Get-UiRoot $Source) } 'Menu'
+            $Ui.Steps[$s] = $box
+            [void]$grid.Children.Add($box)
+        }
+        [void]$all.Children.Add($grid)
+    }
+    [void]$page.Children.Add($top); [void]$page.Children.Add($card)
+}
+
+# The names of the steps ticked.
+function Get-MenuTicks($Ui) { [string[]]@($Ui.Steps.Keys | Where-Object { $Ui.Steps[$_].IsChecked }) }
+
+# The bar at the bottom: there on the Update page while steps are ticked.
+function Update-MenuTicks($Ui) {
+    $n = @(Get-MenuTicks $Ui).Count
+    $Ui.Ticked.Text = "$n step$(if ($n -ne 1) { 's' }) ticked"
+    $Ui.Bar.Visibility = if ($n -and $Ui.Page -eq 'Update' -and -not $Ui.Search.Text.Trim()) { 'Visible' } else { 'Collapsed' }
+}
+
+# Shows a page.
+function Set-MenuPage($Ui, [string]$Page) {
+    $Ui.Page = $Page
+    foreach ($p in $Ui.Pages.Keys) { $Ui.Pages[$p].Visibility = if ($p -eq $Page) { 'Visible' } else { 'Collapsed' } }
+    $Ui.Found.Visibility = 'Collapsed'
+    $Ui.Nav[$Page].IsChecked = $true
+    $Ui.Scroll.ScrollToTop()
+    Update-MenuTicks $Ui
+}
+
+# Narrow windows: only the icons at the left, the search above the page, and two columns of steps.
+function Set-MenuLayout($Ui, [double]$Width) {
+    $columns = if ($Width -lt 1000) { 2 } else { 3 }
+    foreach ($g in $Ui.StepGrids) { $g.Columns = $columns }
+    $compact = $Width -lt 960
+    if ($Ui.Compact -eq $compact) { return }
+    $Ui.Compact = $compact
+    $Ui.NavColumn.Width = New-Object Windows.GridLength $(if ($compact) { 48 } else { 248 })
+    $Ui.NavPanel.Margin = if ($compact) { '4,8,4,4' } else { '8,8,8,4' }
+    foreach ($w in $Ui.NavWords) {
+        $w.Word.Visibility = if ($compact) { 'Collapsed' } else { 'Visible' }
+        $w.Button.ToolTip = if ($compact) { $w.Text } else { $null }
+    }
+    $from, $to = if ($compact) { $Ui.SearchPlace, $Ui.SearchTop } else { $Ui.SearchTop, $Ui.SearchPlace }
+    if ($from.Children.Contains($Ui.SearchBox)) { $from.Children.Remove($Ui.SearchBox) }
+    if (-not $to.Children.Contains($Ui.SearchBox)) { [void]$to.Children.Add($Ui.SearchBox) }
+    $Ui.SearchPlace.Visibility = if ($compact) { 'Collapsed' } else { 'Visible' }
+    $Ui.SearchTop.Visibility = if ($compact) { 'Visible' } else { 'Collapsed' }
+}
+
+# The menu entries with all the words of $Text in their title, label, help or page.
+function Find-MenuItems([string]$Text) {
+    $words = @($Text -split '\s+' | Where-Object { $_ })
+    if (-not $words.Count) { return @() }
+    @(Get-MenuItems $false | Where-Object {
+        $all = "$($_.Title) $($_.Label) $($_.Help) $($_.Page)"
+        -not @($words | Where-Object { $all.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count
+    })
+}
+
+# Shows the entries found instead of the page, or with nothing to look for, the page again.
+function Set-MenuSearch($Ui, [string]$Text) {
+    if (-not $Text.Trim()) { if ($Ui.Found.Visibility -eq 'Visible') { Set-MenuPage $Ui $Ui.Page }; return }
+    foreach ($p in $Ui.Pages.Values) { $p.Visibility = 'Collapsed' }
+    foreach ($n in $Ui.Nav.Values) { $n.IsChecked = $false }
+    $found = @(Find-MenuItems $Text)
+    $Ui.Found.Children.Clear()
+    $title = New-UiText $(if ($found.Count) { "$($found.Count) found" } else { 'Nothing found' }) 'Title'
+    $title.Margin = '0,0,0,14'
+    [void]$Ui.Found.Children.Add($title)
+    if (-not $found.Count) { [void]$Ui.Found.Children.Add((New-UiText 'Try another word. The settings have a search of their own, in their window.' 'Lead')) }
+    foreach ($i in $found) {
+        $icon = if ($i.Icon) { $i.Icon } elseif ($i.Key -eq 'settings') { 0xE713 } elseif ($i.Key -eq 'dashboard') { 0xE80F } else { 0xE895 }
+        $card = New-UiCard -Icon $icon -Title $(if ($i.Title) { $i.Title } else { $i.Label }) -Help $i.Help -Fact $(if ($i.Page -ne 'Settings') { $i.Page }) -Chevron
+        $card.Root.Tag = $i.Key
+        Add-UiHandler $card.Root 'Click' { param($Source) Open-MenuResult (Get-UiRoot $Source) $Source.Tag } 'Menu search'
+        [void]$Ui.Found.Children.Add($card.Root)
+    }
+    $Ui.Found.Visibility = 'Visible'
+    $Ui.Scroll.ScrollToTop()
+    Update-MenuTicks $Ui
+}
+
+# Opens a search result: its window, or for what a click would start or switch, the page it's on.
+function Open-MenuResult($Ui, [string]$Key) {
+    $item = Get-MenuItems $false | Where-Object { $_.Key -eq $Key }
+    $Ui.Search.Text = ''
+    if ($Key -eq 'settings' -or ($item.Icon -and -not $item.Button -and -not $item.Switch)) { Invoke-MenuKey $Ui $Key; return }
+    Set-MenuPage $Ui $item.Page
+    $target = if ($Key -in 'only', 'skip', 'stop') { @($Ui.Steps.Values)[0] } elseif ($Key -in 'update', 'check') { @($Ui.Runners | Where-Object { $_.Tag -eq $Key })[-1] } else { $Ui.Buttons[$Key] }
+    if ($target) { Update-UiNow; $target.BringIntoView(); [void]$target.Focus() }
+}
+
+# ----- What the window shows -----
+
+# What Clean up's cards say at the right, from what runs saved: key -> text (none when not known).
+function Get-MenuFacts([string]$LogRoot) {
+    $facts = @{}
+    try {
+        $s = Read-UnusedAppsState $LogRoot
+        $apps = @(if ($s) { (Select-StillInstalledApps $s).Apps })
+        if ($apps.Count) { $facts.unused = "$($apps.Count) app$(if ($apps.Count -ne 1) { 's' }), $(Format-Size ($apps | Measure-Object Bytes -Sum).Sum)" }
+    } catch { }
+    try {
+        $groups = @((Get-StepState 'duplicate-files').Groups | Where-Object { $_ })
+        $extra = ($groups | ForEach-Object { @($_.Paths).Count - 1 } | Measure-Object -Sum).Sum
+        if ($extra) { $facts.duplicates = "$extra extra cop$(if ($extra -eq 1) { 'y' } else { 'ies' }), $(Format-Size ($groups | Measure-Object Wasted -Sum).Sum)" }
+    } catch { }
+    try {
+        $last = @(Get-CleanupRecords $LogRoot)[0]
+        if ($last) { $facts.cleanups = $last.When.ToString($(if ($last.When.Year -eq (Get-Date).Year) { 'd MMMM' } else { 'd MMMM yyyy' }), [Globalization.CultureInfo]::InvariantCulture) }
+    } catch { }
+    $facts
+}
+
+# Everything Set-MenuView shows: Scheduled, Desktop, Tray (whether they're on), Status (the schedule),
+# NextRun (a date, or $null), Backups (the driver backups' line), Running, Progress (Get-RunProgress),
+# LastRunText (Get-LastRunText), LastSteps and LastUpdates (how many in the last run; $null: not known),
+# Tips (Get-StepTips), Facts (Get-MenuFacts), Dashboard (Get-DashboardData).
+# What comes from the runs' files is read again only when history.csv changed ($Ui.Cache), or
+# $Ui.Cache.Stamp was cleared; the drives' free space every minute.
+function Get-MenuData($Ui) {
+    $c = $Ui.Cache
+    $file = Get-Item -LiteralPath (Get-HistoryPath) -ErrorAction SilentlyContinue
+    $stamp = if ($file) { "$($file.LastWriteTimeUtc.Ticks) $($file.Length) $((Get-Date).Date.Ticks)" }
+    $new = -not $stamp -or $c.Stamp -ne $stamp
+    if ($new) {
+        $c.Stamp = $stamp
+        $c.History = @(Get-RunHistory)
+        $c.Tips = Get-StepTips $c.History
+        $c.LastRunText = Get-LastRunText $c.History
+        $c.Facts = Get-MenuFacts $Run.LogRoot
+        $last = if ($c.History.Count) { ($c.History | Sort-Object Run | Select-Object -Last 1).Run }
+        $c.LastSteps = @($c.History | Where-Object { $_.Run -eq $last }).Count
+        $c.LastUpdates = $null
+        try {
+            $row = @(Get-TrendRows | Where-Object { $_.Run -eq $last -and $_.Measure -eq 'Apps updated' })[-1]
+            if ($row) { $c.LastUpdates = [int][double]::Parse($row.Value, [Globalization.CultureInfo]::InvariantCulture) }
+        } catch { }
+    }
+    if (-not $c.DrivesAt -or ((Get-Date) - $c.DrivesAt).TotalSeconds -ge 60) {
+        $c.Drives = @(try { Get-DiskSpace } catch { })
+        $c.DrivesAt = Get-Date
+        $new = $true
+    }
+    if ($new) { $c.Dashboard = Get-DashboardData $Run.LogRoot $c.History $c.Drives $Run.Settings }
+    $running = Test-RunInProgress
+    $status = "$(Get-UpdateTaskStatus)"
     @{
-        Form = $form; Tabs = $tabs; LastRun = $lastRun; Status = $status; Buttons = $buttons; Helps = $helps; Steps = $steps; Root = $Root; StepTips = $tipState
-        Cleanup = @{ Job = $null; Total = $null; Due = $true }   # see Update-MenuCleanup
+        Scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+        Desktop = Test-Shortcut 'Desktop'; Tray = Test-Shortcut 'Tray'
+        Status = $status
+        NextRun = $(if ($status -match 'next run \S+ (\d{4}-\d\d-\d\d \d\d:\d\d)') { [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) })
+        Backups = "$(Get-DriverBackupsText $Run.LogRoot)"
+        Running = $running; Progress = $(if ($running) { Get-RunProgress $Run.LogRoot })
+        LastRunText = $c.LastRunText; LastSteps = $c.LastSteps; LastUpdates = $c.LastUpdates
+        Tips = $c.Tips; Facts = $c.Facts; Dashboard = $c.Dashboard
     }
 }
 
-# The cleanup entry's help text, with how much space what it cleans takes up. Measured in the
-# background (it takes a few seconds): when the menu opens, and again after each run ($Running: a
-# run is going on now). Call it again to pick up the result.
+# Home's headline, from Get-DashboardData.
+function Get-MenuHeadline($Dashboard) {
+    if (-not $Dashboard.LastRun) { return 'No runs yet' }
+    $problems = @($Dashboard.Problems)
+    $failed = @($problems | Where-Object { "$($_.Status)" -like 'FAILED*' }).Count
+    if ($failed) { "$failed step$(if ($failed -ne 1) { 's' }) failed" }
+    elseif ($problems.Count) { "Nothing failed, $($problems.Count) thing$(if ($problems.Count -eq 1) { ' needs' } else { 's need' }) a look" }
+    elseif ([datetime]$Dashboard.LastRun -lt (Get-Date).AddDays(-30)) { 'No run in the last 30 days' }
+    else { 'Everything is fine' }
+}
+
+# Shows $Data (Get-MenuData) in the window.
+function Set-MenuView($Ui, [hashtable]$Data) {
+    # The switches: on or off, and as tooltip what a click will do. One just clicked waits for its
+    # window to do the work, instead of jumping back meanwhile.
+    foreach ($i in (Get-MenuItems $Data.Scheduled $Data.Desktop $Data.Tray | Where-Object { $_.Switch })) {
+        $on = switch ($i.Key) { 'schedule' { $Data.Scheduled } 'desktop' { $Data.Desktop } 'tray' { $Data.Tray } }
+        $wait = $Ui.Pending[$i.Key]
+        if ($wait -and ($wait.On -eq $on -or (Get-Date) -ge $wait.Until)) { $Ui.Pending.Remove($i.Key); $wait = $null }
+        $Ui.Buttons[$i.Key].IsChecked = if ($wait) { $wait.On } else { [bool]$on }
+        $Ui.Buttons[$i.Key].ToolTip = "$($i.Label). $($i.Help)"
+    }
+    $Ui.Status.Text = $Data.Status
+    $Ui.Backups.Text = $Data.Backups
+    foreach ($k in 'unused', 'duplicates', 'cleanups') { $Ui.Facts[$k].Text = "$($Data.Facts[$k])" }
+    foreach ($s in $Ui.Steps.Keys) { $Ui.Steps[$s].ToolTip = if ($Data.Tips[$s]) { $Data.Tips[$s] } else { 'Not run yet.' } }
+
+    # A run going on: how far it is instead of the buttons, and nothing that would start another.
+    $running = [bool]$Data.Running
+    $p = $Data.Progress
+    foreach ($card in $Ui.RunCards) {
+        $card.Root.Visibility = if ($running) { 'Visible' } else { 'Collapsed' }
+        $text = if ($p) { Format-RunProgress $p } else { 'It says how far it is in its own window.' }
+        $card.Text.Text = $text.Substring(0, 1).ToUpper() + $text.Substring(1)
+        $card.Progress.Visibility = if ($p) { 'Visible' } else { 'Collapsed' }
+        if ($p) { $card.Progress.Maximum = [math]::Max(1, [int]$p.Total); $card.Progress.Value = [int]$p.Number }
+        $card.Stop.IsEnabled = $running
+    }
+    foreach ($b in $Ui.Runners) {
+        $b.IsEnabled = -not $running
+        $b.ToolTip = if ($running) { 'A run is going on. This works again once it has finished.' } else { $null }
+    }
+    $Ui.HomeActions.Visibility = if ($running) { 'Collapsed' } else { 'Visible' }
+    $d = $Data.Dashboard
+    $Ui.Headline.Text = if ($p) { "Running: $($p.Step)" } elseif ($running) { 'A run is going on' } else { Get-MenuHeadline $d }
+    $Ui.LastRun.Text = if ($d.LastRun) {
+        "Last run $(Format-When ([datetime]$d.LastRun)). $($Data.LastSteps) step$(if ($Data.LastSteps -ne 1) { 's' })" +
+        $(if ($null -ne $Data.LastUpdates) { ", $($Data.LastUpdates) update$(if ($Data.LastUpdates -ne 1) { 's' }) installed" }) + '.'
+    } else { 'Update everything to see here how the PC is doing.' }
+    $Ui.LastRun.ToolTip = if ($d.LastRun) { $Data.LastRunText }
+
+    # The rest of Home is made again only when it changed, so the keyboard's place in it isn't lost.
+    $Ui.HomeData = $Data
+    $shown = "$(ConvertTo-Json @($d.Health, $d.Fresh, $d.LastRun, $d.Problems, $d.Drives) -Depth 5 -Compress) $($Data.NextRun) $($Data.Scheduled) $($Ui.AllProblems) $((Get-Date).Date.Ticks)"
+    if ($shown -ne $Ui.HomeShown) { $Ui.HomeShown = $shown; Set-MenuHome $Ui $Data }
+}
+
+# The health card, what needs a look, the drives and the next run.
+function Set-MenuHome($Ui, [hashtable]$Data) {
+    $d = $Data.Dashboard
+    $body = $Ui.HomeBody
+    $body.Children.Clear()
+    [void]$body.Children.Add((New-MenuHealthCard $Ui $d))
+
+    [void]$body.Children.Add((New-UiHeading 'Needs a look'))
+    $problems = @($d.Problems | Where-Object { $_ } | Sort-Object { "$($_.Status)" -notlike 'FAILED*' }, Step)
+    if ($problems.Count) {
+        $few = -not $Ui.AllProblems -and $problems.Count -gt 6
+        $rows = New-UiRowCard @(foreach ($p in $(if ($few) { $problems | Select-Object -First 5 } else { $problems })) {
+            $bad = "$($p.Status)" -like 'FAILED*'
+            $title = if ($p.Note) { "$($p.Note)" } elseif ($bad) { "$($p.Status)" -creplace '^FAILED', 'Failed' } else { 'Finished with warnings' }
+            @{ Icon = $(if ($bad) { 0xEA39 } else { 0xE7BA }); Tone = $(if ($bad) { 'Bad' } else { 'Warning' }); Tag = $p.Step
+               Title = $title.Substring(0, 1).ToUpper() + $title.Substring(1); Help = "$($p.Step)$(if ($bad) { ', failed' })" }
+        })
+        foreach ($b in $rows.Buttons) { $b.ToolTip = "Open its log"; Add-UiHandler $b 'Click' { param($Source) Open-MenuLog (Get-UiRoot $Source) $Source.Tag } 'Menu' }
+        [void]$body.Children.Add($rows.Root)
+        if ($few) {
+            $all = New-UiButton "Show all $($problems.Count)" 'LinkButton'
+            $all.HorizontalAlignment = 'Left'; $all.Margin = '0,10,0,0'
+            Add-UiHandler $all 'Click' { param($Source) $ui = Get-UiRoot $Source; $ui.AllProblems = $true; Set-MenuView $ui $ui.HomeData } 'Menu'
+            [void]$body.Children.Add($all)
+        }
+    } else {
+        $none = if ($d.LastRun) { @{ Icon = 0xEC61; Tone = 'Good'; Title = 'Nothing needs a look' } } else { @{ Icon = 0xE946; Tone = 'Text2'; Title = 'What the first run finds is listed here' } }
+        [void]$body.Children.Add((New-UiRowCard @($none + @{ Static = $true })).Root)
+    }
+
+    # Two cards to a row, 8 between them.
+    $grid = New-Object Windows.Controls.Primitives.UniformGrid
+    $grid.Columns = 2; $grid.Margin = '-4,8,-4,0'
+    foreach ($drive in @($d.Drives | Where-Object { $_ })) { [void]$grid.Children.Add((New-MenuDriveCard $drive)) }
+    $next = if ($Data.NextRun) {
+        $when = Format-When $Data.NextRun
+        New-UiCard -Icon 0xE787 -Title "Next run $($when -replace '^on ', '')" -Help 'Change when in the settings' -Chevron
+    } elseif ($Data.Scheduled) { New-UiCard -Icon 0xE787 -Title 'Runs are scheduled' -Help 'Change when in the settings' -Chevron }
+    else { New-UiCard -Icon 0xE787 -Title 'No scheduled runs' -Help 'Switch them on to update by itself' -Chevron }
+    $next.Root.Margin = '4'
+    $next.Root.Tag = if ($Data.Scheduled -or $Data.NextRun) { 'settings' } else { 'This tool' }
+    Add-UiHandler $next.Root 'Click' { param($Source) $ui = Get-UiRoot $Source; if ($Source.Tag -eq 'settings') { Invoke-MenuKey $ui 'settings' } else { Set-MenuPage $ui $Source.Tag } } 'Menu'
+    [void]$grid.Children.Add($next.Root)
+    [void]$body.Children.Add($grid)
+}
+
+# How a share of something is: its colour and its icon.
+function Get-MenuTone([double]$Points, [double]$Of) {
+    if ($Points -ge $Of) { @{ Tone = 'Good'; Icon = 0xEC61 } } elseif ($Points -ge $Of / 2) { @{ Tone = 'Warning'; Icon = 0xE7BA } } else { @{ Tone = 'Bad'; Icon = 0xEA39 } }
+}
+
+# The health score, and a bar per area: as wide as the points it's worth, and as full as the ones it got.
+function New-MenuHealthCard($Ui, $Dashboard) {
+    $h = if ($Dashboard.Health) { $Dashboard.Health } else { $Dashboard.Fresh }
+    $card = ConvertFrom-UiXaml @'
+<Border><StackPanel Margin="16,14">
+  <DockPanel>
+    <ContentControl x:Name="Link" DockPanel.Dock="Right" Focusable="False" VerticalAlignment="Center" Margin="16,0,0,0"/>
+    <TextBlock x:Name="Score" FontSize="28" FontWeight="SemiBold" Margin="0,0,14,0" VerticalAlignment="Center" TextOptions.TextFormattingMode="Ideal"/>
+    <StackPanel VerticalAlignment="Center"><TextBlock x:Name="Head" FontWeight="SemiBold" LineHeight="20"/><TextBlock x:Name="Why"/></StackPanel>
+  </DockPanel>
+  <Grid x:Name="Areas" Margin="-2,12,-2,0"/>
+</StackPanel></Border>
+'@
+    $card.Style = Get-UiStyle 'CardBorder'
+    $card.FindName('Score').FontFamily = (Get-UiStyleSet)['TitleFont']
+    $why = $card.FindName('Why'); $why.Style = Get-UiStyle 'Caption'
+    $Ui.Score = $card.FindName('Score'); $Ui.HealthWhy = $why
+    $areas = $card.FindName('Areas')
+    if ($Dashboard.LastRun) {
+        $link = New-UiButton 'Open the last report' 'LinkButton'
+        Connect-MenuEntry $Ui $link 'report'
+        $card.FindName('Link').Content = $link
+    }
+    if (-not $h) {
+        $card.FindName('Score').Text = '?'
+        $card.FindName('Head').Text = 'PC health'
+        $why.Text = 'Not known yet: it comes with the first run.'
+        $areas.Visibility = 'Collapsed'
+        return $card
+    }
+    $card.FindName('Score').Text = "$($h.Score)"
+    $card.FindName('Head').Text = 'PC health, out of 100'
+    $parts = @($h.Parts | Where-Object { $_ })
+    $lost = 100 - [int]$h.Score
+    $reasons = @($parts | Where-Object { $_.Why } | ForEach-Object { $_.Why }) -join '; '
+    $why.Text = $(if ($lost -and $reasons) { "$lost point$(if ($lost -ne 1) { 's' }) lost: $reasons." } elseif ($lost) { "$lost points lost." } else { 'No points lost.' }) +
+                $(if (-not $Dashboard.LastRun) { ' The other areas come with the first run.' } elseif ($Dashboard.Health -and $h.When) { " Worked out $(try { Format-When ([datetime]$h.When) } catch { "at the run of $($h.When)" })." })
+    foreach ($a in $parts) {
+        $tone = Get-MenuTone $a.Points $a.Of
+        $column = New-Object Windows.Controls.ColumnDefinition
+        $column.Width = New-Object Windows.GridLength ([math]::Max(1, [double]$a.Of)), 'Star'
+        $areas.ColumnDefinitions.Add($column)
+        $area = New-Object Windows.Controls.StackPanel
+        [void]$area.Children.Add((New-UiMeter $a.Points $a.Of $tone.Tone 8))
+        $name = New-Object Windows.Controls.StackPanel
+        $name.Orientation = 'Horizontal'; $name.Margin = '0,8,0,0'
+        $mark = New-UiText ([string][char]$tone.Icon) 'Icon' $tone.Tone
+        $mark.FontSize = 12; $mark.Width = 18
+        $word = New-UiText $a.Name 'Caption' 'Text'
+        [void]$name.Children.Add($mark); [void]$name.Children.Add($word)
+        [void]$area.Children.Add($name)
+        $points = New-UiText "$($a.Points) of $($a.Of)" 'Caption'
+        $points.Margin = '18,0,0,0'
+        [void]$area.Children.Add($points)
+        # An area that lost points opens the log of the step that took them (the space: Clean up).
+        $step = if ("$($a.Why)" -match '^warnings from (.+)$') { ($Matches[1] -split ', ')[0] }
+        if ($step -or ($a.Name -eq 'Space' -and $a.Why)) {
+            $b = New-Object Windows.Controls.Button
+            $b.Style = Get-UiStyle 'LinkButton'
+            $b.HorizontalContentAlignment = 'Stretch'
+            $b.Content = $area; $b.Tag = "$step"; $b.ToolTip = "$($a.Why.Substring(0, 1).ToUpper())$($a.Why.Substring(1)). $(if ($step) { 'Open the log' } else { 'Clean up' })"
+            Add-UiHandler $b 'Click' { param($Source) $ui = Get-UiRoot $Source; if ($Source.Tag) { Open-MenuLog $ui $Source.Tag } else { Set-MenuPage $ui 'Clean up' } } 'Menu'
+            $area = $b
+        }
+        $area.VerticalAlignment = 'Top'; $area.Margin = '2,0'
+        [Windows.Automation.AutomationProperties]::SetName($area, "$($a.Name): $($a.Points) of $($a.Of) points")
+        [Windows.Controls.Grid]::SetColumn($area, $areas.ColumnDefinitions.Count - 1)
+        [void]$areas.Children.Add($area)
+    }
+    $card
+}
+
+# A drive's free space (Get-DiskSpace), with a mark when it's running out.
+function New-MenuDriveCard($Drive) {
+    $free = $Drive.FreeGB / [math]::Max(1, $Drive.SizeGB)
+    $tone = if ($free -lt 0.1) { 'Bad' } elseif ($free -lt 0.2) { 'Warning' } else { 'Accent' }
+    $card = New-Object Windows.Controls.Border
+    $card.Style = Get-UiStyle 'CardBorder'; $card.Margin = '4'; $card.MinHeight = 64
+    $all = New-Object Windows.Controls.StackPanel
+    $all.Margin = '16,0'; $all.VerticalAlignment = 'Center'
+    $line = New-Object Windows.Controls.DockPanel
+    $space = New-UiText "$([math]::Round($Drive.FreeGB)) GB free of $([math]::Round($Drive.SizeGB)) GB" '' 'Text2'
+    [Windows.Controls.DockPanel]::SetDock($space, 'Right')
+    [void]$line.Children.Add($space)
+    if ($tone -ne 'Accent') {
+        $mark = New-UiText ([string][char]$(if ($tone -eq 'Bad') { 0xEA39 } else { 0xE7BA })) 'Icon' $tone
+        $mark.FontSize = 14; $mark.Margin = '0,0,8,0'
+        [void]$line.Children.Add($mark)
+    }
+    $name = New-UiText "$($Drive.Drive) $($Drive.Label)".Trim()
+    $name.TextTrimming = 'CharacterEllipsis'; $name.Margin = '0,0,12,0'
+    [void]$line.Children.Add($name)
+    $bar = New-UiMeter ($Drive.SizeGB - $Drive.FreeGB) $Drive.SizeGB $tone
+    $bar.Margin = '0,10,0,0'
+    [Windows.Automation.AutomationProperties]::SetName($bar, "$($Drive.Drive) used")
+    [void]$all.Children.Add($line); [void]$all.Children.Add($bar)
+    $card.Child = $all
+    $card
+}
+
+# The cleanup card's text, with how much space what it cleans takes up, and at the right how much it
+# would free. Measured in the background (it takes a few seconds): when the menu opens, and again
+# after each run ($Running: a run is going on now). Call it again to pick up the result.
 function Update-MenuCleanup($Ui, [bool]$Running) {
     $c = $Ui.Cleanup
     if ($c.Job) {
         $sizes = Receive-CleanupSizes $c.Job
-        if ($null -ne $sizes) { $c.Job = $null; $c.Total = Format-CleanupTotal $sizes }
+        if ($null -ne $sizes) { $c.Job = $null; $c.Total = Format-CleanupTotal $sizes; $c.Free = Format-Size ($sizes | Measure-Object Freeable -Sum).Sum }
     } elseif ($c.Due -and -not $Running) {
         $settings = Read-Settings (Join-Path $Ui.Root 'settings.psd1') (Join-Path $Ui.Root 'settings.local.psd1')
         $c.Job = Start-CleanupSizes $settings
         $c.Due = $false
     }
     if ($Running) { $c.Due = $true }
-    $total = if ($c.Total) { $c.Total } else { 'Measuring how much space they take up...' }
+    $total = if ($c.Total) { $c.Total -replace '; the cleanup would free about .*$', '.' } else { 'Measuring how much space they take up...' }
     $Ui.Helps['cleanup'].Text = (Get-MenuItems $false $false $false $total | Where-Object { $_.Key -eq 'cleanup' }).Help
+    $Ui.Facts['cleanup'].Text = if ($c.Free) { "Frees about $($c.Free)" } else { 'Measuring...' }
 }
 
-# Re-reads the status into the window ($Ui from New-MenuForm) and relabels the switches (the
-# schedule, the shortcuts), with their help text.
+# Re-reads the status into the window ($Ui from New-MenuForm).
 function Update-MenuForm($Ui) {
+    $data = Get-MenuData $Ui
+    Set-MenuView $Ui $data
+    Update-MenuCleanup $Ui $data.Running
+    Update-UiTheme $Ui
+}
+
+# Opens the log window at a step.
+function Open-MenuLog($Ui, [string]$Step) {
+    try { $message = Show-LogWindow $Step } catch { $message = "That didn't work: $_" }
+    if ($message) { [void](Show-Message @($Ui.Window, $message, 'Update Windows', 'OK', 'Information')) }
+}
+
+# Does what the menu entry $Key says (a click on it), and shows what came of it.
+function Invoke-MenuKey($Ui, [string]$Key) {
+    if ($Key -eq 'dashboard') { Set-MenuPage $Ui 'Home'; return }
     $scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
-    foreach ($i in (Get-MenuItems $scheduled (Test-Shortcut 'Desktop') (Test-Shortcut 'Tray'))) { $Ui.Buttons[$i.Key].Text = $i.Label; $Ui.Helps[$i.Key].Text = $i.Help }
-    $history = @(Get-RunHistory)
-    $tray = Get-TrayStatus $history (Test-RunInProgress)
-    $running = $tray.Color -eq 'blue'
-    $progress = if ($running) { Get-RunProgress $Run.LogRoot }
-    $Ui.LastRun.Text = if ($progress) { "A run is going on: $(Format-RunProgress $progress)." } elseif ($running) { 'A run is going on...' } else { Get-LastRunText $history }
-    $Ui.Buttons['stop'].Enabled = $running
-    $Ui.StepTips.Tips = Get-StepTips $history
-    $Ui.LastRun.ForeColor = Get-ThemeColor $(switch ($tray.Color) {
-        'green' { [Drawing.Color]::FromArgb(26, 127, 55) } 'yellow' { [Drawing.Color]::FromArgb(154, 103, 0) }
-        'red' { [Drawing.Color]::FromArgb(209, 36, 47) } 'blue' { [Drawing.Color]::FromArgb(9, 105, 218) }
-        default { [Drawing.SystemColors]::ControlText }
-    })
-    $Ui.Status.Text = (@(Get-UpdateTaskStatus) + @(Get-DriverBackupsText $Run.LogRoot) | Where-Object { $_ }) -join "`n"
-    Update-MenuCleanup $Ui ($tray.Color -eq 'blue')
+    $desktop = Test-Shortcut 'Desktop'; $tray = Test-Shortcut 'Tray'
+    $item = Get-MenuItems $scheduled $desktop $tray | Where-Object { $_.Key -eq $Key }
+    if ($Key -eq 'schedule') { $Ui.Pending[$Key] = @{ On = -not $scheduled; Until = (Get-Date).AddSeconds(15) } }
+    $ask = { param($Question) (Show-Message @($Ui.Window, $Question, 'Update Windows', 'YesNo', 'Warning') -Labels @{ Yes = $item.Yes }) -eq 'Yes' }
+    try { $message = Invoke-MenuItem $item $Ui.Root (Get-MenuTicks $Ui) $ask }
+    catch { $message = "That didn't work: $_" }
+    if ($message) { [void](Show-Message @($Ui.Window, $message, 'Update Windows', 'OK', 'Information')) }
+    $Ui.Cache.Stamp = $null   # it may have changed what the pages say
+    Update-MenuForm $Ui
 }
 
 # ----- Restore points -----
@@ -412,7 +1013,7 @@ function Show-RestorePoints {
     try { [void]$ui.Form.ShowDialog() } finally { $ui.Form.Dispose() }
 }
 
-# What the menu shows when you point at a step in its list, from history.csv rows: step name ->
+# What the menu shows when you point at a step to tick, from history.csv rows: step name ->
 # when it last ran, how it went, its note, and how long it usually takes.
 function Get-StepTips($History) {
     $tips = @{}
@@ -441,34 +1042,23 @@ function Set-ConsoleVisible([bool]$Visible) {
     } catch { }
 }
 
-function Show-Menu([string]$Root) {
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# Shows the menu until it's closed. $Page: the page it opens at.
+function Show-Menu([string]$Root, [string]$Page = 'Home') {
+    Initialize-Ui
     [Windows.Forms.Application]::EnableVisualStyles()
     $ui = New-MenuForm $Root
-    $form = $ui.Form; $steps = $ui.Steps
-    # No GetNewClosure: the handlers run inside this function (during ShowDialog), so they see these
-    # variables and the script's functions.
-    foreach ($b in $ui.Buttons.Values) {
-        $b.add_Click({
-            param($button)
-            $scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
-            $item = Get-MenuItems $scheduled (Test-Shortcut 'Desktop') (Test-Shortcut 'Tray') | Where-Object { $_.Key -eq $button.Tag }
-            $ask = { param($Question) (Show-Message @($form, $Question, 'Update Windows', 'YesNo', 'Warning')) -eq 'Yes' }
-            try { $message = Invoke-MenuItem $item $Root ([string[]]@($steps.CheckedItems | ForEach-Object { "$_" })) $ask }
-            catch { $message = "That didn't work: $_" }
-            if ($message) { [void](Show-Message @($form, $message, 'Update Windows', 'OK', 'Information')) }
-            Update-MenuForm $ui
-        })
-    }
-    # A run may start or finish meanwhile, from here or elsewhere: keep the status current.
-    $timer = New-Object Windows.Forms.Timer -Property @{ Interval = 5000 }
-    $timer.add_Tick({ try { Update-MenuForm $ui } catch { Write-WindowError 'Menu' $_ } })
+    Set-MenuPage $ui $Page
+    # A run may start or finish meanwhile, from here or elsewhere: keep the status current. (The timers
+    # carry $ui in their Tag: a window opened from the menu has a $ui of its own, which they'd see.)
+    $timer = New-Object Windows.Threading.DispatcherTimer
+    $timer.Interval = [timespan]::FromSeconds(5); $timer.Tag = $ui
+    Add-UiHandler $timer 'Tick' { param($Source) Update-MenuForm $Source.Tag } 'Menu'
     # The space the cleanup would free shows up as soon as it's measured.
-    $soon = New-Object Windows.Forms.Timer -Property @{ Interval = 1000 }
-    $soon.add_Tick({ try { if ($ui.Cleanup.Job) { Update-MenuCleanup $ui $false } } catch { $soon.Stop(); Write-WindowError 'Menu (cleanup size)' $_ } })
+    $soon = New-Object Windows.Threading.DispatcherTimer
+    $soon.Interval = [timespan]::FromSeconds(1); $soon.Tag = $ui
+    Add-UiHandler $soon 'Tick' { param($Source) if ($Source.Tag.Cleanup.Job) { Update-MenuCleanup $Source.Tag $false } } 'Menu (cleanup size)'
     Update-MenuForm $ui
     $timer.Start(); $soon.Start()
     Set-ConsoleVisible $false
-    Set-WindowTheme $form
-    try { [void]$form.ShowDialog() } finally { $timer.Dispose(); $soon.Dispose(); Set-ConsoleVisible $true }
+    try { [void](Show-UiWindow $ui) } finally { $timer.Stop(); $soon.Stop(); Set-ConsoleVisible $true }
 }
