@@ -63,6 +63,7 @@
 #   New-UiNumberBox 120 0 600 'minutes'   @{ Root; Box (its Text is the number) }
 #   New-UiDays @('Sunday')     @{ Root; Buttons (English day name -> ToggleButton, IsChecked) }
 #   New-UiMeter 40 100 -Tone Accent       a bar 40% full
+#   New-UiSpinner 16           a ring that turns while something goes on
 #   New-UiText 'Text' 'Caption' ['Text2']      a TextBlock in a style (and colour)
 #   Set-UiColor $textBlock 'Foreground' 'Good'     a colour that follows the theme
 
@@ -652,11 +653,43 @@ function Show-UiWindow($Ui, $Owner) {
     $show = ${function:Show-HiddenUiWindow}
     $later = [Action]{ & $show $window }.GetNewClosure()
     $window.add_Loaded({ param($w) [void]$w.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background, $later) }.GetNewClosure())
+    # Last, after the window's own: those may ask something and keep it open.
+    if (-not $Ui.IsMessage) { Add-UiHandler $window 'Closing' { param($Source, $E) if (-not $E.Cancel) { $E.Cancel = -not (Show-UiFarewell $Source.Tag) } } 'Window (closing)' }
     $script:UiOpen.Add($window)
     try { $window.ShowDialog() } finally { [void]$script:UiOpen.Remove($window) }
 }
 
+# A closing window says so at once, for a moment, with a spinner. True: it can go. (Closing it once more meanwhile
+# changes nothing.) Not when animations are off in Windows' settings.
+function Show-UiFarewell($Ui) {
+    if ($Ui.Leaving) { return $false }
+    $Ui.Leaving = $true
+    $w = $Ui.Window
+    if (-not $w.IsVisible -or "$($w.WindowState)" -eq 'Minimized' -or -not [Windows.SystemParameters]::ClientAreaAnimation) { return $true }
+    $box = New-Object Windows.Controls.StackPanel
+    $box.HorizontalAlignment = 'Center'; $box.VerticalAlignment = 'Center'
+    [void]$box.Children.Add((New-UiSpinner 48))
+    $text = New-UiText 'Closing...'
+    $text.HorizontalAlignment = 'Center'; $text.Margin = '0,18,0,0'
+    [void]$box.Children.Add($text)
+    $w.Content = $box
+    $frame = New-Object Windows.Threading.DispatcherFrame
+    $timer = New-Object Windows.Threading.DispatcherTimer
+    $timer.Interval = [timespan]::FromMilliseconds(400); $timer.Tag = $frame
+    $timer.add_Tick({ param($Source) $Source.Stop(); $Source.Tag.Continue = $false })
+    $timer.Start()
+    [Windows.Threading.Dispatcher]::PushFrame($frame)
+    $true
+}
+
+# The busy mouse pointer, while something takes a moment.
+function Set-UiWait([bool]$On) {
+    Initialize-Ui
+    [Windows.Input.Mouse]::OverrideCursor = if ($On) { [Windows.Input.Cursors]::Wait } else { $null }
+}
+
 function Show-HiddenUiWindow($Window) {
+    Close-Splash
     try {
         $handle = (New-Object Windows.Interop.WindowInteropHelper $Window).Handle
         if ([UpdateWindows.DarkTheme]::IsWindowVisible($handle)) { return }
@@ -664,6 +697,15 @@ function Show-HiddenUiWindow($Window) {
         [void][UpdateWindows.DarkTheme]::SetForegroundWindow($handle)
         [void]$Window.Activate()
     } catch { }
+}
+
+# "Update Windows.exe" shows a window with a spinner while this loads: with the first window on the screen, that one
+# goes ($SplashName: the event it waits for, from -Splash).
+$SplashName = ''
+function Close-Splash {
+    if (-not $script:SplashName) { return }
+    try { $ready = [Threading.EventWaitHandle]::OpenExisting("Local\$($script:SplashName)"); [void]$ready.Set(); $ready.Dispose() } catch { }
+    $script:SplashName = ''
 }
 
 # Runs $Do on an event, as { param($Source, $E) ... }; an error is written to window-errors.log
@@ -708,6 +750,21 @@ function New-UiText([string]$Text, [string]$Style, [string]$Color) {
     $t
 }
 
+# A ring that turns while something goes on.
+function New-UiSpinner([double]$Size = 16) {
+    $box = ConvertFrom-UiXaml @'
+<Viewbox VerticalAlignment="Center" AutomationProperties.Name="Working"><Grid Width="16" Height="16" RenderTransformOrigin="0.5,0.5">
+  <Grid.RenderTransform><RotateTransform/></Grid.RenderTransform>
+  <Grid.Triggers><EventTrigger RoutedEvent="FrameworkElement.Loaded"><BeginStoryboard><Storyboard>
+    <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)" From="0" To="360" Duration="0:0:1" RepeatBehavior="Forever"/>
+  </Storyboard></BeginStoryboard></EventTrigger></Grid.Triggers>
+  <Ellipse StrokeThickness="1.6" Margin="0.8" Stroke="{DynamicResource Track}"/>
+  <Path StrokeThickness="1.6" Stroke="{DynamicResource Accent}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 8,1.6 A 6.4,6.4 0 0 1 14.4,8"/>
+</Grid></Viewbox>
+'@
+    $box.Width = $Size; $box.Height = $Size
+    $box
+}
 function New-UiHeading([string]$Text) { New-UiText $Text 'Heading' }
 
 # A button: $Style 'AccentButton', 'LinkButton', ... or nothing for the standard one. $Icon: a character code.
@@ -1187,6 +1244,7 @@ function Show-Message([object[]]$Parts, [switch]$Dark = (Test-DarkMode), [hashta
     $buttons = if ($p.Count -gt 2) { "$($p[2])" } else { 'OK' }
     $icon = if ($p.Count -gt 3) { "$($p[3])" } else { 'None' }
     $ui = New-MessageWindow "$($p[0])" $title $buttons $icon $Labels -Dark:$Dark
+    $ui.IsMessage = $true
     [void](Show-UiWindow $ui $owner)
     [Windows.Forms.DialogResult]$ui.Result
 }

@@ -426,12 +426,12 @@ Describe 'Settings window' {
 
 Describe 'Menu' {
     It 'offers to turn the schedule <Word> when it is <State>' -ForEach @(
-        @{ Scheduled = $true;  State = 'on';  Word = 'off'; Arg = '-Unschedule' }
-        @{ Scheduled = $false; State = 'off'; Word = 'on';  Arg = '-Schedule' }
+        @{ Scheduled = $true;  State = 'on';  Word = 'off'; Action = 'Unschedule' }
+        @{ Scheduled = $false; State = 'off'; Word = 'on';  Action = 'Schedule' }
     ) {
         $item = Get-MenuItems $Scheduled | Where-Object Key -eq 'schedule'
         $item.Label | Should -BeLike "*$Word"
-        $item.Args | Should -Be @($Arg)
+        $item.Action | Should -Be $Action
     }
     It 'offers to <Desktop> the desktop shortcut and <Tray> the tray icon' -ForEach @(
         @{ HasDesktop = $true; HasTray = $false; Desktop = 'Remove'; Tray = 'Show'; Actions = @('NoDesktop', 'Tray') }
@@ -465,7 +465,7 @@ Describe 'Menu' {
     }
     Context 'the window' {
         BeforeAll {
-            Mock Get-ScheduledTask { }
+            Mock Get-UpdateTask { }
             Mock Get-UpdateTaskStatus { 'Not scheduled.' }
             Mock Test-Shortcut { $false }
             Mock Test-RunInProgress { $false }
@@ -511,7 +511,7 @@ Describe 'Menu' {
             $ui.Buttons['tray'].ToolTip | Should -BeLike 'Show the tray icon. *'
         }
         It 'turns a switch, with what a click does next, when its state changes' {
-            Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = 'x' } }
+            Mock Get-UpdateTask { @{ State = 'Ready' } }
             Update-MenuForm $ui
             $ui.Buttons['schedule'].IsChecked | Should -BeTrue
             $ui.Buttons['schedule'].ToolTip | Should -BeLike 'Turn the scheduled runs off. Stop updating by itself*'
@@ -528,7 +528,7 @@ Describe 'Menu' {
         It 'keeps the schedule''s switch where it was clicked to until the schedule changed' {
             Mock Invoke-MenuItem { }
             Invoke-Click $ui.Buttons['schedule']
-            Should -Invoke Invoke-MenuItem -Times 1 -Exactly -ParameterFilter { $Item.Key -eq 'schedule' -and $Item.Args -eq '-Schedule' }
+            Should -Invoke Invoke-MenuItem -Times 1 -Exactly -ParameterFilter { $Item.Key -eq 'schedule' -and $Item.Action -eq 'Schedule' }
             $ui.Buttons['schedule'].IsChecked | Should -BeTrue
             $ui.Pending['schedule'].Until = (Get-Date).AddSeconds(-1)   # it didn't happen
             Update-MenuForm $ui
@@ -562,7 +562,7 @@ Describe 'Menu' {
             foreach ($c in $ui.RunCards) {
                 "$($c.Root.Visibility)" | Should -Be 'Visible'
                 $c.Text.Text | Should -Be 'Step 7 of 41, winget apps (just started)'
-                $c.Note.Text | Should -BeLike "This step: your installed apps*leave that open."
+                $c.Note.Text | Should -BeLike "This step: your installed apps*Show the run says more."
                 $c.Progress.Value | Should -Be 7
                 $c.Stop.IsEnabled | Should -BeTrue
             }
@@ -624,6 +624,7 @@ Describe 'Menu' {
     Context 'what the buttons do' {
         BeforeAll {
             Mock Start-Process { }
+            Mock Start-App { }
             Mock Set-Shortcut { }
             $Run = @{ LogRoot = Join-Path $TestTemp 'menu-logs' }
             New-Item -ItemType File -Force -Path (Join-Path $Run.LogRoot 'Report\2026-12\r.html') | Out-Null
@@ -631,7 +632,7 @@ Describe 'Menu' {
         }
         It '"Clean up now" runs only the Disk cleanup step' {
             [void](Invoke-MenuItem (Get-TestMenuItem 'cleanup') $RepoRoot @())
-            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ' ') -like "*update.ps1' -Only 'Disk cleanup'" }
+            Should -Invoke Start-App -Times 1 -Exactly -ParameterFilter { ($Options -join '|') -eq '-Window|Run|-Only|Disk cleanup' }
         }
         It '"Clear all runs and history" asks first, then moves the runs to the Recycle Bin' {
             Mock Test-RunInProgress { $false }
@@ -652,7 +653,7 @@ Describe 'Menu' {
         It '"Run all but the ticked steps" needs a ticked step, and leaves those out' {
             Invoke-MenuItem (Get-TestMenuItem 'skip') $RepoRoot @() | Should -BeLike 'Tick the steps to leave out*'
             [void](Invoke-MenuItem (Get-TestMenuItem 'skip') $RepoRoot @('Docker cleanup', 'WSL'))
-            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ' ') -like "*update.ps1' -Skip 'Docker cleanup,WSL'" }
+            Should -Invoke Start-App -Times 1 -Exactly -ParameterFilter { ($Options -join '|') -eq '-Window|Run|-Skip|Docker cleanup,WSL' }
         }
         It '"Stop the run" asks first, then asks the run to stop' {
             $Run = @{ LogRoot = Join-Path $TestTemp 'stop-logs'; Started = Get-Date }
@@ -676,28 +677,46 @@ Describe 'Menu' {
         }
         It 'runs update.ps1 with the entry''s options, in a window of its own' {
             Invoke-MenuItem (Get-TestMenuItem 'check') $RepoRoot '' | Should -BeNullOrEmpty
-            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'powershell.exe' -and ($ArgumentList -join ' ') -like "*update.ps1' -Check" }
+            Should -Invoke Start-App -Times 1 -Exactly -ParameterFilter { ($Options -join '|') -eq '-Window|Run|-Check' }
         }
         It 'passes the options the way update.ps1 reads them' {
             # Run the command the menu builds, with update.ps1 replaced by a script that echoes what it gets.
             $echo = Join-Path $TestTemp 'echo args.ps1'
             Set-Content -LiteralPath $echo -Value 'param([string[]]$Only, [switch]$List) "List=$List Only=$($Only -join ''|'')"'
-            Mock Start-Process { $global:menuCommand = $ArgumentList[-1] }
-            Start-UpdateScript $echo @('-List') $false
-            & ([scriptblock]::Create($global:menuCommand)) | Should -Be 'List=True Only='
-            Start-UpdateScript $echo @('-Only', "winget,it's") $false
-            & ([scriptblock]::Create($global:menuCommand)) | Should -Be "List=False Only=winget,it's"
-            Remove-Variable menuCommand -Scope Global
+            $run = { param($Options) & cmd.exe /d /c "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$echo`" $(ConvertTo-OptionText $Options)" }
+            & $run @('-List') | Should -Be 'List=True Only='
+            & $run @('-Only', "winget,it's") | Should -Be "List=False Only=winget,it's"
         }
-        It 'keeps the window of "Show the steps" open' {
-            [void](Invoke-MenuItem (Get-TestMenuItem 'list') $RepoRoot '')
-            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ' ') -like "*update.ps1' -List; Read-Host*" }
+        It 'shows the steps and the setup check in a window' {
+            Mock Show-CommandWindow { $true }
+            Invoke-MenuItem (Get-TestMenuItem 'list') $RepoRoot '' | Should -BeNullOrEmpty
+            Invoke-MenuItem (Get-TestMenuItem 'doctor') $RepoRoot '' | Should -BeNullOrEmpty
+            Should -Invoke Show-CommandWindow -Times 1 -Exactly -ParameterFilter { $Command -like "*update.ps1' -List" }
+            Should -Invoke Show-CommandWindow -Times 1 -Exactly -ParameterFilter { $Command -like "*update.ps1' -Doctor" }
+        }
+        It 'turns the schedule on and off without a terminal' {
+            Mock Register-UpdateTask { }
+            Mock Unregister-UpdateTask { $true }
+            Invoke-MenuItem (Get-TestMenuItem 'schedule') $RepoRoot '' | Should -BeNullOrEmpty
+            Should -Invoke Register-UpdateTask -Times 1 -Exactly
+            Invoke-MenuItem (Get-MenuItems $true | Where-Object Key -eq 'schedule') $RepoRoot '' | Should -BeNullOrEmpty
+            Should -Invoke Unregister-UpdateTask -Times 1 -Exactly
+        }
+        It 'removes what was set up only after a yes' {
+            Mock Test-RunInProgress { $false }
+            Mock Get-UninstallItems { [pscustomobject]@{ Kind = 'Task'; Label = 'The scheduled runs'; Target = 'x' } }
+            Mock Remove-UninstallItem { }
+            $copy = Join-Path $TestTemp 'a-copy'
+            Invoke-MenuItem (Get-TestMenuItem 'uninstall') $copy @() { $false } | Should -BeNullOrEmpty
+            Should -Invoke Remove-UninstallItem -Times 0 -Exactly
+            Invoke-MenuItem (Get-TestMenuItem 'uninstall') $copy @() { $true } | Should -BeLike "Removed. To finish, delete its folder: $copy*"
+            Should -Invoke Remove-UninstallItem -Times 1 -Exactly
         }
         It '"Run only the ticked steps" needs a ticked step, and runs those steps' {
             Invoke-MenuItem (Get-TestMenuItem 'only') $RepoRoot @() | Should -BeLike 'Tick the steps*'
-            Should -Invoke Start-Process -Times 0 -Exactly
+            Should -Invoke Start-App -Times 0 -Exactly
             [void](Invoke-MenuItem (Get-TestMenuItem 'only') $RepoRoot @('winget apps', 'Node.js'))
-            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { ($ArgumentList -join ' ') -like "*update.ps1' -Only 'winget apps,Node.js'" }
+            Should -Invoke Start-App -Times 1 -Exactly -ParameterFilter { ($Options -join '|') -eq '-Window|Run|-Only|winget apps,Node.js' }
         }
         It 'opens the last report, or says there is none' {
             [void](Invoke-MenuItem (Get-TestMenuItem 'report') $RepoRoot '')
@@ -746,7 +765,7 @@ Describe 'Menu' {
             $ui.Window.Close()
             Remove-Item -Path $key -Force
         }
-        It 'shows what a run changed, the ones that can go back first, and runs the command in its own window' {
+        It 'shows what a run changed, the ones that can go back first' {
             $logs = Join-Path $TestTemp 'undo-logs'
             $dir = Join-Path $logs 'App lists\2026-12\2026-12-04_030000'
             New-Item -ItemType Directory -Force -Path "$dir\before", "$dir\after" | Out-Null
@@ -767,11 +786,6 @@ Describe 'Menu' {
             Select-UndoApp $ui 'App'
             $ui.GoButton.IsEnabled | Should -BeFalse
             $ui.Window.Close()
-            Mock Start-Process { $global:undoArgs = $ArgumentList }
-            Start-CommandWindow 'py -3.12 -m pip install "requests==2.31.0"'
-            $script = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($global:undoArgs[-1]))
-            $script | Should -BeLike "*; py -3.12 -m pip install `"requests==2.31.0`"`n*Read-Host*"
-            Remove-Variable undoArgs -Scope Global
         }
         It 'offers the runs to compare, the last two picked' {
             $ui = New-CompareForm @('2026-12-04 03:00', '2026-12-03 03:00', '2026-12-01 03:00')
@@ -1285,7 +1299,7 @@ Describe 'Acting on what is ticked' {
         Set-Content "$dir\before\npm-global.json" '{"dependencies":{"aa":{"version":"1.0.0"},"bb":{"version":"2.0.0"},"cc":{"version":"3.0.0"}}}'
         Set-Content "$dir\after\npm-global.json" '{"dependencies":{"aa":{"version":"1.1.0"},"bb":{"version":"2.1.0"},"cc":{"version":"3.1.0"}}}'
         $Run = @{ LogRoot = $logs }
-        Mock Start-CommandWindow { $script:did += "run: $Command" }
+        Mock Show-CommandWindow { $script:did += "run: $Command"; $true }
         Mock Add-LocalSettingItems { $script:did += "$Name + $Items" }
         Mock Show-UiWindow {
             $script:shown += $Ui.List.SelectedItem.Cells[0]   # picked by the link from the report
@@ -1299,7 +1313,7 @@ Describe 'Acting on what is ticked' {
         }
         Show-UndoWindow $RepoRoot '2026-12-04 03:00' 'bb' | Should -BeNullOrEmpty
         $script:shown | Should -Be @('bb', 'bb')
-        $script:asked[0] | Should -Be "Put bb back to 2.0.0?`n`nThis runs, in a window of its own:`nnpm install -g bb@2.0.0`n`nLater runs then keep it at that version."
+        $script:asked[0] | Should -Be "Put bb back to 2.0.0?`n`nThis runs:`nnpm install -g bb@2.0.0`n`nLater runs then keep it at that version."
         @($script:did | Where-Object { $_ -notlike 'says*' }) | Should -Be @('restore point: going back to bb 2.0.0', 'run: npm install -g bb@2.0.0', 'KeepPackages + bb', 'restore point: going back to cc 3.0.0', 'run: npm install -g cc@3.0.0')
     }
     It 'installs from the ticked lists of the run picked, after asking' {
@@ -1311,7 +1325,7 @@ Describe 'Acting on what is ticked' {
             Set-Content "$dir\pip-3.12.txt" 'requests==2.31.0'
         }
         $Run = @{ LogRoot = $logs }
-        Mock Start-CommandWindow { $script:did += $Command }
+        Mock Show-CommandWindow { $script:did += $Command; $true }
         Mock Show-UiWindow {
             $Ui.RunBox.SelectedIndex = 1
             $Ui.SameBox.IsChecked = $true; Invoke-Click $Ui.SameBox
@@ -1514,13 +1528,13 @@ Describe 'Settings search, Gaming Services and safety restore points' {
     It 'asks before repairing Gaming Services, and makes a restore point first' {
         Mock Get-AppxPackage { [pscustomobject]@{ Name = 'Microsoft.GamingServices' } }
         Mock New-SafetyRestorePoint { 'made' }
-        Mock Start-CommandWindow { }
+        Mock Show-CommandWindow { $true }
         $item = Get-MenuItems $false | Where-Object Action -eq 'RepairGaming'
         Invoke-MenuItem $item $RepoRoot @() { $false } | Should -BeNullOrEmpty
-        Should -Invoke Start-CommandWindow -Times 0 -Exactly
-        Invoke-MenuItem $item $RepoRoot @() { $true } | Should -BeLike 'Reinstalling Gaming Services*'
+        Should -Invoke Show-CommandWindow -Times 0 -Exactly
+        Invoke-MenuItem $item $RepoRoot @() { $true } | Should -BeNullOrEmpty   # its window said it
         Should -Invoke New-SafetyRestorePoint -Times 1 -Exactly
-        Should -Invoke Start-CommandWindow -Times 1 -Exactly
+        Should -Invoke Show-CommandWindow -Times 1 -Exactly
     }
     It 'makes a safety restore point only when RestorePointBeforeChanges is on' {
         Mock Enable-ComputerRestore { }

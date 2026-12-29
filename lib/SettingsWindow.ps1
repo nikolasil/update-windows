@@ -509,7 +509,7 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
         Add-SettingSlot $ui @{
             Name = ''; Section = 'Cleanup'; Title = 'Clean up now'; Text = 'clean up now cleanup disk'
             Help = 'Runs "Disk cleanup" now with the settings above, and clears old Windows components. What it deletes is gone for good. ' +
-                   'It opens a window of its own; Windows may ask for admin rights.'
+                   'A window shows how it goes; Windows may ask for admin rights.'
         }
     }
 
@@ -795,7 +795,7 @@ function Save-SettingsForm($Ui) {
 
 # Whether the window may close: with unsaved changes it asks what to do with them.
 function Confirm-SettingsClose($Ui) {
-    if ($Ui.Close -or -not $Ui.UnsavedCount) { return $true }
+    if ($Ui.Close -or $Ui.Leaving -or -not $Ui.UnsavedCount) { return $true }
     $n = $Ui.UnsavedCount
     $answer = Show-Message @($Ui.Window, "Save your changes?`n`n$n setting$(if ($n -ne 1) { 's' }) changed and not saved yet.", 'Settings', 'YesNoCancel', 'Question') -Labels @{ Yes = 'Save'; No = "Don't save" }
     if ($answer -eq 'Yes') { return Save-SettingsForm $Ui }
@@ -840,7 +840,7 @@ function Start-SettingsCleanup($Ui) {
         if ($answer -eq 'Cancel') { return }
         if ($answer -eq 'Yes' -and -not (Save-SettingsForm $Ui)) { return }
     }
-    Start-UpdateScript (Join-Path $Ui.Root 'update.ps1') @('-Only', 'Disk cleanup') $false
+    Start-App $Ui.Root @('-Window', 'Run', '-Only', 'Disk cleanup')
 }
 
 # How much space what the cleanup cleans takes up, measured in the background (a few seconds).
@@ -886,8 +886,7 @@ function Show-SettingsWindow([string]$Root) {
                 else { 'Scheduled runs are off. Turn them on with this schedule now? (Windows asks for admin rights.)' }
     if ((Show-Message @($question, 'Settings', 'YesNo', 'Question')) -eq 'Yes') {
         $script = Join-Path $Root 'update.ps1'
-        if (Test-IsAdmin) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Schedule }
-        else { Restart-Elevated $script @{ Schedule = $true } }
+        if (Test-IsAdmin) { Register-UpdateTask $script (Read-Settings $mainPath $localPath) } else { Restart-Elevated $script @{ Schedule = $true; Windowed = $true } }
     } else {
         Write-Host 'The new schedule applies after enable-schedule.cmd runs.'
     }

@@ -12,3 +12,4 @@ tests/test-results*.xml
 
 # Built by installer\Build.ps1.
 dist/
+/Update Windows.exe

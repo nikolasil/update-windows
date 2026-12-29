@@ -27,6 +27,7 @@ MinVersion=10.0.17763
 ; The lock a run holds (Enter-SingleRun): not in the middle of a run.
 AppMutex=Global\UpdateWindowsScript
 CloseApplications=no
+; (Update Windows.exe may be running: see PrepareToInstall.)
 SetupIconFile=..\lib\app.ico
 UninstallDisplayIcon={app}\lib\app.ico
 UninstallDisplayName=Update Windows
@@ -45,13 +46,18 @@ Name: desktop; Description: "A shortcut on the desktop"; Flags: unchecked
 
 [InstallDelete]
 ; Files a newer version no longer has.
+Type: files; Name: "{app}\*.cmd"
+Type: files; Name: "{app}\Update Windows.old.exe"
 Type: filesandordirs; Name: "{app}\lib"
 Type: filesandordirs; Name: "{app}\steps"
 
 [Files]
 Source: "..\lib\*"; DestDir: "{app}\lib"; Flags: recursesubdirs ignoreversion
 Source: "..\steps\*"; DestDir: "{app}\steps"; Flags: recursesubdirs ignoreversion
-Source: "..\*.cmd"; DestDir: "{app}"; Excludes: "uninstall.cmd"; Flags: ignoreversion
+Source: "..\Update Windows.exe"; DestDir: "{app}"; Flags: ignoreversion
+; menu.cmd: a desktop shortcut from 1.0.0 opens it. update.cmd: for the terminal.
+Source: "..\menu.cmd"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\update.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\update.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\settings.psd1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -62,20 +68,43 @@ Source: "installed.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\VERSION"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Update Windows"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\update.ps1"" -Window Dashboard"; WorkingDir: "{app}"; IconFilename: "{app}\lib\app.ico"; Comment: "Update everything, check, reports, settings"; Flags: runminimized
-Name: "{autodesktop}\Update Windows"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\update.ps1"" -Window Dashboard"; WorkingDir: "{app}"; IconFilename: "{app}\lib\app.ico"; Comment: "Update everything, check, reports, settings"; Flags: runminimized; Tasks: desktop
+Name: "{autoprograms}\Update Windows"; Filename: "{app}\Update Windows.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lib\app.ico"; Comment: "Update everything, check, reports, settings"
+Name: "{autodesktop}\Update Windows"; Filename: "{app}\Update Windows.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lib\app.ico"; Comment: "Update everything, check, reports, settings"; Tasks: desktop
 
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\update.ps1"" -Window Dashboard"; Description: "Open Update Windows"; Flags: postinstall nowait skipifsilent runasoriginaluser runhidden
+; The schedule and shortcuts an older version made start it the new way.
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\update.ps1"" -AfterInstall"; Flags: runhidden waituntilterminated
+; /OPENAFTER=1: from the main window's "Check for a new version".
+Filename: "{app}\Update Windows.exe"; Flags: nowait; Check: OpenAfter
+Filename: "{app}\Update Windows.exe"; Description: "Open Update Windows"; Flags: postinstall nowait skipifsilent runasoriginaluser
 
 [UninstallRun]
 ; The schedule, the tray icon, its shortcuts, the reports' links and the Event Log source.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\update.ps1"" -Uninstall -Quiet"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveSetUp"
 
 [UninstallDelete]
+Type: files; Name: "{app}\Update Windows.old.exe"
 Type: filesandordirs; Name: "{app}\updates"
 
 [Code]
+function OpenAfter: Boolean;
+begin
+  Result := ExpandConstant('{param:OPENAFTER|0}') = '1';
+end;
+
+{ A running program can't be overwritten but can be renamed: a scheduled run waits in Update Windows.exe while
+  it starts this installer. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe, Old: String;
+begin
+  Result := '';
+  Exe := ExpandConstant('{app}\Update Windows.exe');
+  Old := ExpandConstant('{app}\Update Windows.old.exe');
+  DeleteFile(Old);
+  if FileExists(Exe) then RenameFile(Exe, Old);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Data: String;

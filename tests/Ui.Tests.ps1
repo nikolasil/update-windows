@@ -145,6 +145,47 @@ Describe 'Pieces' {
     }
 }
 
+Describe 'Closing a window' {
+    BeforeEach {
+        $ui = New-UiWindow -Title 'T' -Width 700 -Height 500 -Xaml '<Grid/>'
+        $ui.Window.WindowStartupLocation = 'Manual'; $ui.Window.Left = -3000; $ui.Window.ShowActivated = $false
+        # Closes it when it's on the screen, and looks at it while it goes.
+        $script:seen = @(); $script:tries = 0
+        $timer = New-Object Windows.Threading.DispatcherTimer
+        $timer.Interval = [timespan]::FromMilliseconds(100); $timer.Tag = $ui
+        $timer.add_Tick({
+            param($Source)
+            $w = $Source.Tag.Window
+            if (-not $w.IsVisible) { return }
+            $script:tries++
+            $w.Close()
+        })
+        # One of its own: the first is busy while the window closes.
+        $watch = New-Object Windows.Threading.DispatcherTimer
+        $watch.Interval = $timer.Interval; $watch.Tag = $ui
+        $watch.add_Tick({ param($Source) if ($Source.Tag.Leaving) { $script:seen += "$($Source.Tag.Window.Content.Children[1].Text)" } })
+        $watch.Start()
+    }
+    AfterEach { $timer.Stop(); $watch.Stop() }
+    It 'says so with a spinner, and is gone in a moment' -Skip:(-not [bool]((Add-Type -AssemblyName PresentationFramework -PassThru) -and [Windows.SystemParameters]::ClientAreaAnimation)) {
+        $timer.Start()
+        [void](Show-UiWindow $ui)
+        $script:seen | Should -Contain 'Closing...'
+        $ui.Window.IsVisible | Should -BeFalse
+    }
+    It 'stays, without saying so, when it has a reason to' {
+        $ui.Window.add_Closing({ $_.Cancel = $script:tries -lt 3 })
+        $timer.Start()
+        [void](Show-UiWindow $ui)
+        $script:tries | Should -Be 3
+    }
+    It 'cannot be closed twice' {
+        $ui.Leaving = $true
+        Show-UiFarewell $ui | Should -BeFalse
+        $ui.Window.Close()
+    }
+}
+
 Describe 'Morning summary window' {
     It 'shows each line, and a button for the report when there is one' {
         $report = Join-Path $TestTemp 'r.html'

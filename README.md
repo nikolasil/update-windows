@@ -31,7 +31,7 @@ that folder.
 
 | Double-click | What it does |
 |---|---|
-| `update.cmd` | Update everything now. Asks for admin rights once, shows a summary and a notification (click it for the report). |
+| `update.cmd` | Update everything now. Asks for admin rights once, shows each step in a window, and a notification at the end (click it for the report). |
 | `menu.cmd` | A window with everything: runs, reports, cleanup tools, settings. |
 | `settings.cmd` | Change the settings in a window. |
 | `enable-schedule.cmd` / `disable-schedule.cmd` | Switch the scheduled runs on or off (Sunday 03:00 by default). |
@@ -118,7 +118,9 @@ the menu's **What cleanup removed** (on Clean up) opens the last one.
 ## The menu
 
 `menu.cmd` opens a window with its pages at the left, and a box to find a task by its words. Runs
-open in a window of their own; the menu stays open and keeps its status up to date.
+open in a window of their own that shows each step, and what it prints under **Show details**. You can
+close it: the run goes on, and **Show the run** opens it again. No terminal shows; only `update.cmd` with
+options runs in one, because it was typed there.
 
 **Home** (also **Open Update Windows** in the tray icon's panel) says in words how the PC is: how the last run went, the
 health score with a bar for each area, what it looks at and what took points off, the checks that need
@@ -305,6 +307,7 @@ say so, with the line of its output that most likely says why.
 .\update.cmd -Menu                    # the menu (menu.cmd)
 .\update.cmd -Settings                # the settings window (settings.cmd)
 .\update.cmd -Window Biggest          # one of the menu's windows by itself
+.\update.cmd -Window Run -Only winget # a run in its window instead of here
 .\update.cmd -Schedule                # run on a schedule (enable-schedule.cmd)
 .\update.cmd -Unschedule              # stop the scheduled runs (disable-schedule.cmd)
 .\update.cmd -Uninstall               # remove what it set up on this PC (uninstall.cmd)
@@ -340,6 +343,8 @@ Setup 6).
 | `lib\Session.ps1` | Admin rights, settings, lock, keep-awake, checks before the run, scheduling, restarts, notifications. |
 | `lib\Settings.ps1`, `lib\SettingsWindow.ps1` | Checking and saving settings; the settings window. |
 | `lib\Menu.ps1`, `lib\MenuWindows.ps1` | The menu, and its windows. |
+| `lib\RunWindow.ps1` | The window that shows a run, and the one that shows a command's output. |
+| `launcher\` | `Update Windows.exe`: starts it without a terminal and shows a spinner at once. `installer\Build-Launcher.ps1` builds it; a git copy works without it, but a terminal then shows for a moment. |
 | `lib\Ui.ps1` | The windows' look: colours, control styles, messages, and helpers to build a window with (how to use them is at its top). |
 | `lib\Theme.ps1` | Whether Windows uses the dark theme. |
 | `lib\Tray.ps1` | The tray icon, and the desktop and sign-in shortcuts. |

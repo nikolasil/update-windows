@@ -13,11 +13,11 @@ function Test-FirstStart([string]$Root) {
 function Get-OtherCopy([string]$Root) {
     $commands = @()
     $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-    if ($task) { $commands += @($task.Actions | ForEach-Object { "$($_.Arguments)" }) }
+    if ($task) { $commands += @($task.Actions | ForEach-Object { "`"$($_.Execute)`" $($_.Arguments)" }) }
     $tray = (Get-ShortcutPaths).Tray
-    if (Test-Path -LiteralPath $tray) { try { $commands += (New-Object -ComObject WScript.Shell).CreateShortcut($tray).Arguments } catch { } }
+    if (Test-Path -LiteralPath $tray) { try { $l = (New-Object -ComObject WScript.Shell).CreateShortcut($tray); $commands += "`"$($l.TargetPath)`" $($l.Arguments)" } catch { } }
     foreach ($c in $commands) {
-        if ($c -notmatch '-File "([^"]+)\\update\.ps1"') { continue }
+        if ($c -notmatch '"([^"]+)\\(update\.ps1|Update Windows\.exe)"') { continue }
         $folder = $Matches[1]
         if ($folder -ne $Root.TrimEnd('\') -and (Test-Path -LiteralPath (Join-Path $folder 'update-logs'))) { return $folder }
     }

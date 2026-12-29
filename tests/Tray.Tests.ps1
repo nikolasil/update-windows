@@ -143,16 +143,18 @@ Describe 'Tray panel' {
         "$($ui.Tools.Visibility)" | Should -Be 'Collapsed'
         Should -Invoke Start-Process -Times 0 -Exactly
     }
-    It 'starts <File> <With> for <Key>' -ForEach @(
-        @{ Key = 'update'; File = 'update.cmd'; With = '' }
-        @{ Key = 'check'; File = 'update.cmd'; With = '-Check' }
-        @{ Key = 'settings'; File = 'settings.cmd'; With = '' }
-        @{ Key = 'home'; File = 'powershell.exe'; With = '-Window Dashboard' }
-        @{ Key = 'AllReports'; File = 'powershell.exe'; With = '-Window AllReports' }
-        @{ Key = 'Logs'; File = 'powershell.exe'; With = '-Window Logs' }
+    It 'starts <With> for <Key>' -ForEach @(
+        @{ Key = 'update'; With = '-Window|Run' }
+        @{ Key = 'check'; With = '-Window|Run|-Check' }
+        @{ Key = 'progress'; With = '-Window|Progress' }
+        @{ Key = 'settings'; With = '-Settings' }
+        @{ Key = 'home'; With = '-Window|Dashboard' }
+        @{ Key = 'AllReports'; With = '-Window|AllReports' }
+        @{ Key = 'Logs'; With = '-Window|Logs' }
     ) {
+        Mock Start-App { }
         Invoke-TrayAction $ui $Key $RepoRoot
-        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { "$FilePath" -like "*$File" -and "$ArgumentList" -like "*$With" }
+        Should -Invoke Start-App -Times 1 -Exactly -ParameterFilter { ($Options -join '|') -eq $With }
     }
     It 'says so when a page is missing, and when something fails' {
         Mock Get-LastReportPath { $null }
@@ -241,7 +243,8 @@ Describe 'Shortcuts' {
         Mock Get-ShortcutPaths { @{ Desktop = Join-Path $dir 'd.lnk'; Tray = Join-Path $dir 't.lnk' } }
         Mock Start-Process { }
         Mock Write-Host { }
-        Set-Shortcut 'Desktop' $RepoRoot
+        $copy = Join-Path $dir 'copy'; New-Item -ItemType Directory -Force $copy | Out-Null
+        Set-Shortcut 'Desktop' $copy
         Test-Shortcut 'Desktop' | Should -BeTrue
         Test-Shortcut 'Tray' | Should -BeFalse
         Should -Invoke Start-Process -Times 0 -Exactly
@@ -249,7 +252,22 @@ Describe 'Shortcuts' {
         Test-Shortcut 'Tray' | Should -BeTrue
         Should -Invoke Start-Process -Times 1 -Exactly   # the tray icon starts right away
         $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Get-ShortcutPaths).Desktop)
-        $lnk.TargetPath | Should -Be (Join-Path $RepoRoot 'menu.cmd')
+        $lnk.TargetPath | Should -BeLike '*\powershell.exe'
+        $lnk.Arguments | Should -BeLike "*-WindowStyle Hidden*$copy\update.ps1*-Window Dashboard"
+        # With the launcher there (an update from 1.0.0), they start that; what isn't there isn't added.
+        Set-Content (Join-Path $copy $LauncherName) 'x'
+        Mock Get-ScheduledTask { [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = 'powershell.exe'; Arguments = "-File `"$copy\update.ps1`" -Unattended" }) } }
+        Mock Register-UpdateTask { }
+        Remove-Item (Get-ShortcutPaths).Tray
+        Update-OwnSetup $copy (Get-DefaultSettings)
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Get-ShortcutPaths).Desktop)
+        $lnk.TargetPath | Should -Be (Join-Path $copy $LauncherName)
+        Test-Shortcut 'Tray' | Should -BeFalse
+        Should -Invoke Register-UpdateTask -Times 1 -Exactly
+        Set-Shortcut 'Tray' $copy -NoStart
+        # Another copy's stay as they are.
+        Update-OwnSetup (Join-Path $dir 'other') (Get-DefaultSettings)
+        Should -Invoke Register-UpdateTask -Times 1 -Exactly
         Set-Shortcut 'Desktop' $RepoRoot -Remove
         Test-Shortcut 'Desktop' | Should -BeFalse
         Test-Shortcut 'Tray' | Should -BeTrue

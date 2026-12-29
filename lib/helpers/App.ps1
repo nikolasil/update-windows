@@ -67,9 +67,11 @@ function Get-WaitingUpdate([string]$Root = $AppRoot) {
 }
 
 # Starts the downloaded installer, without questions. At the very end of a run: it replaces the program's files.
-function Install-WaitingUpdate([string]$Root = $AppRoot) {
+# -Open: the installer opens the main window when it's done (the menu's Check for a new version).
+function Install-WaitingUpdate([string]$Root = $AppRoot, [switch]$Open) {
     $file = Get-WaitingUpdate $Root
     if (-not $file) { return }
     Write-Host "Installing the new version of Update Windows ($(Split-Path $file -Leaf))..."
-    Start-Process $file -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+    $options = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') + $(if ($Open) { '/OPENAFTER=1' })
+    Start-Process $file -ArgumentList $options
 }

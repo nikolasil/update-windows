@@ -236,9 +236,9 @@ function New-TrayPanel([switch]$Dark = (Test-DarkMode)) {
     $w.WindowStartupLocation = 'Manual'; $ui.Panel.FocusVisualStyle = $null
     $ui.Buttons = [ordered]@{}; $ui.Helps = @{}; $ui.HiddenAt = [datetime]::MinValue
 
-    foreach ($b in @(@('update', 'Update everything', 'AccentButton', 0xE895, $ui.Start), @('check', 'Check what would update', '', 0xE721, $ui.Start), @('stop', 'Stop the run', '', 0, $ui.Going))) {
+    foreach ($b in @(@('update', 'Update everything', 'AccentButton', 0xE895, $ui.Start), @('check', 'Check what would update', '', 0xE721, $ui.Start), @('progress', 'Show the run', '', 0, $ui.Going), @('stop', 'Stop the run', '', 0, $ui.Going))) {
         $button = New-UiButton $b[1] $b[2] $b[3]
-        if ($b[0] -eq 'check') { $button.Margin = '0,8,0,0' }
+        if ($b[0] -in 'check', 'stop') { $button.Margin = '0,8,0,0' }
         Connect-TrayButton $ui $button $b[0]
         [void]$b[4].Children.Add($button)
     }
@@ -337,7 +337,7 @@ function Set-TrayPanel($Ui, [hashtable]$Data) {
     $ask = if ($Data.Admin) { '' } else { ' Both ask for admin rights.' }
     $Ui.StartNote.Text = "Updating takes 5-30 minutes; checking only lists what is waiting.$ask"
     $p = $Data.Progress
-    $step = if ($p) { Format-RunProgress $p } else { 'It says how far it is in its own window.' }
+    $step = if ($p) { Format-RunProgress $p } else { 'It is getting ready.' }
     $Ui.Step.Text = $step.Substring(0, 1).ToUpper() + $step.Substring(1)
     $Ui.Progress.Visibility = if ($p) { 'Visible' } else { 'Hidden' }
     if ($p) { $Ui.Progress.Maximum = [math]::Max(1, [int]$p.Total); $Ui.Progress.Value = [int]$p.Number }
@@ -469,7 +469,7 @@ function Show-TrayTip([string]$Text) { if ($script:TrayState) { $script:TrayStat
 
 # One of the menu's windows by itself (it asks for admin rights, like the menu).
 function Start-TrayWindow([string]$Root, [string]$Action) {
-    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $Root 'update.ps1')`"", '-Window', $Action
+    Start-App $Root @('-Window', $Action)
 }
 
 function Open-TrayPage([string]$Path, [string]$Missing) { if ($Path -and (Test-Path -LiteralPath $Path)) { Start-Process $Path } else { Show-TrayTip $Missing } }
@@ -483,9 +483,10 @@ function Invoke-TrayAction($Ui, [string]$Key, [string]$Root = $script:TrayState.
             'home' { Start-TrayWindow $Root 'Dashboard' }
             'report' { Open-TrayPage (Get-LastReportPath $Run.LogRoot) 'No reports yet.' }
             'history' { Open-TrayPage (Join-Path $Run.LogRoot 'History.html') 'No runs recorded yet.' }
-            'settings' { Start-Process (Join-Path $Root 'settings.cmd') }
-            'update' { Start-Process (Join-Path $Root 'update.cmd') }
-            'check' { Start-Process (Join-Path $Root 'update.cmd') -ArgumentList '-Check' }
+            'settings' { Start-App $Root @('-Settings') }
+            'update' { Start-App $Root @('-Window', 'Run') }
+            'check' { Start-App $Root @('-Window', 'Run', '-Check') }
+            'progress' { Start-TrayWindow $Root 'Progress' }
             'stop' {
                 $item = Get-MenuItems $false | Where-Object { $_.Key -eq 'stop' }
                 $message = Invoke-MenuItem $item $Root @() { param($Question) (Show-Message @($Question, 'Update Windows', 'YesNo', 'Warning') -Labels @{ Yes = $item.Yes }) -eq 'Yes' }
@@ -630,8 +631,8 @@ function Get-ShortcutPaths {
 function Test-Shortcut([ValidateSet('Desktop', 'Tray')][string]$Which) { Test-Path -LiteralPath (Get-ShortcutPaths)[$Which] }
 
 # Adds (or with -Remove, removes) one shortcut: 'Desktop' opens the menu; 'Tray' starts the tray icon
-# when you sign in, and adding it starts the tray icon now too.
-function Set-Shortcut([ValidateSet('Desktop', 'Tray')][string]$Which, [string]$Root, [switch]$Remove) {
+# when you sign in, and adding it starts the tray icon now too (not with -NoStart).
+function Set-Shortcut([ValidateSet('Desktop', 'Tray')][string]$Which, [string]$Root, [switch]$Remove, [switch]$NoStart) {
     $path = (Get-ShortcutPaths)[$Which]
     $what = if ($Which -eq 'Desktop') { "the 'Update Windows' shortcut on the desktop" } else { 'the tray icon at sign-in' }
     if ($Remove) {
@@ -643,15 +644,16 @@ function Set-Shortcut([ValidateSet('Desktop', 'Tray')][string]$Which, [string]$R
     $lnk.WorkingDirectory = $Root
     $lnk.IconLocation = Join-Path $Root 'lib\app.ico'
     if ($Which -eq 'Desktop') {
-        $lnk.TargetPath = Join-Path $Root 'menu.cmd'
+        $app = Get-AppCommand $Root '-Window Dashboard'
         $lnk.Description = 'Update Windows: update everything, check, reports, settings'
     } else {
-        $lnk.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-        $lnk.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$(Join-Path $Root 'update.ps1')`" -Tray"
-        $lnk.WindowStyle = 7   # minimized
+        $app = Get-AppCommand $Root '-Tray'
         $lnk.Description = 'Update Windows tray icon'
     }
+    $lnk.TargetPath = $app.File; $lnk.Arguments = $app.Arguments
+    $lnk.WindowStyle = if ($app.File -like '*powershell.exe') { 7 } else { 1 }   # minimized: the terminal of a copy without the launcher
     $lnk.Save()
+    if ($NoStart) { return }
     if ($Which -eq 'Tray') { Start-Process $path }   # only one tray icon runs, so this is safe if it's already there
     Write-Host "Added $what.$(if ($Which -eq 'Tray') { " It's running now." })" -ForegroundColor Green
 }

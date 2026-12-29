@@ -106,7 +106,8 @@ Describe 'Scheduling' {
             "$($t.Principal.LogonType)" | Should -Be 'Interactive'
         }
         It 'runs update.ps1 unattended, from its folder' {
-            $t.Action.Execute | Should -Be 'powershell.exe'
+            $t.Action.Execute | Should -BeLike '*\powershell.exe'
+            $t.Action.Arguments | Should -BeLike '*-WindowStyle Hidden*'
             $t.Action.Arguments | Should -BeLike '*-File "C:\tools\update-windows\update.ps1" -Unattended'
             $t.Action.WorkingDirectory | Should -Be 'C:\tools\update-windows'
         }
@@ -131,8 +132,17 @@ Describe 'Scheduling' {
         Should -Invoke Unregister-ScheduledTask -Times 1 -Exactly
     }
     It 'says when nothing is scheduled' {
-        Mock Get-ScheduledTask { $null }
+        Mock Get-UpdateTask { $null }
         Get-UpdateTaskStatus | Should -BeLike 'Not scheduled*'
+    }
+    It 'says when the task runs' {
+        Mock Get-UpdateTask { @{ State = 'Ready'; Next = [datetime]'2026-12-06 03:00'; Last = [datetime]'2026-12-05 03:00'; Result = 0 } }
+        Get-UpdateTaskStatus | Should -BeLike 'Scheduled: Ready, next run * 2026-12-06 03:00, last run 2026-12-05 03:00 (result 0)'
+        Mock Get-UpdateTask { @{ State = 'Disabled'; Next = [datetime]'1899-12-30'; Last = [datetime]'1999-11-30'; Result = 267011 } }
+        Get-UpdateTaskStatus | Should -Be 'Scheduled: Disabled'
+    }
+    It 'finds the task of any name, and none that is not there' {
+        Get-UpdateTask "No such task $(Get-Random)" | Should -BeNullOrEmpty
     }
 }
 

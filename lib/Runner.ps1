@@ -337,6 +337,7 @@ function Save-StepResult([hashtable]$X, [datetime]$Start, [int]$Attempt) {
     # A side-by-side check is recorded after its whole group, so its own end time is kept in $X.End.
     $end = if ($X.End) { $X.End } else { Get-Date }
     $mins = [math]::Round(($end - $Start).TotalMinutes, 1)
+    Set-RunViewStep $name $status $note
     $Run.Minutes[$name] = $mins
     if ($note) { $Run.Notes[$name] = $note; Write-Log $X.Log "Note: $note" }
     if ($null -ne $Run.Trends) { foreach ($t in $X.Trends) { $Run.Trends.Add($t) } }
@@ -439,6 +440,7 @@ function Invoke-StepGroup([hashtable[]]$Steps, [int]$MaxAtOnce = 4, [scriptblock
             $x.End = Get-Date
             [void]$running.Remove($x)
             $done[$x.Name] = $x
+            if (-not $x.Retry) { Set-RunViewStep $x.Name $x.Status "$($x.Note)" }
             # Its output in one piece, as if it had run alone.
             Write-Host ""
             Write-Host "=== $($x.Name) ===" -ForegroundColor Cyan
@@ -452,7 +454,7 @@ function Invoke-StepGroup([hashtable[]]$Steps, [int]$MaxAtOnce = 4, [scriptblock
     # Recorded in the steps' order; the ones that didn't start (stopped) aren't run at all.
     foreach ($s in $Steps) {
         $x = $done[$s.Name]
-        if (-not $x) { $Run.Skipped[$s.Name] = 'stopped by you'; continue }
+        if (-not $x) { $Run.Skipped[$s.Name] = 'stopped by you'; Set-RunViewStep $s.Name 'skipped' 'stopped by you'; continue }
         if ($x.Retry) {
             Write-Log $x.Log "----- $($x.Status); looks like a network problem, trying again on its own -----"
             Start-Sleep -Seconds ([int]$Run.Settings.NetworkRetryDelaySeconds)
