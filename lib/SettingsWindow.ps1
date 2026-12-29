@@ -1,6 +1,119 @@
-# The settings window (settings.cmd, update.ps1 -Settings): every setting on tabs by section, with
-# its help text from settings.psd1. Saving writes the settings that differ from settings.psd1 to
+# The settings window (settings.cmd, update.ps1 -Settings): the sections of settings.psd1 at the left,
+# a card for each setting with its help. Saving writes the settings that differ from settings.psd1 to
 # settings.local.psd1 and, when the schedule changed, offers to apply it.
+#
+# Each setting has an editor, a hashtable: Name, Section, Kind (Get-SettingKind), Slot (its place on the
+# page) and Value. Its card is made when it's first shown (so the window opens quickly); from then on the
+# value is what its control holds. Read-SettingEditor and Set-SettingEditor work either way.
+
+# The sections' icons.
+$SettingSectionIcons = @{
+    'Schedule' = 0xE787; 'Restarting' = 0xE777; 'Checks before the run' = 0xE73E; 'What gets updated' = 0xE895; 'Cleanup' = 0xEA99
+    'Health checks' = 0xE95E; 'Time limits' = 0xE916; 'Reports and alerts' = 0xEA8F; 'Suggestions' = 0xEA80
+}
+
+# How a setting looks on its card: icon, title, unit (numbers), and help for where the comment in
+# settings.psd1 is about the file ('...' words, $true) or about several settings. All of it is optional:
+# a setting that isn't here gets its name in words and its comment.
+$SettingCards = @{
+    ScheduleDays              = 0xE787, 'Days', '', 'When the unattended run starts. If the PC was off, it runs as soon as possible afterwards.'
+    ScheduleTime              = 0xE823, 'Time', '', "It runs while you're signed in, and doesn't start on battery."
+    ScheduleWakePC            = 0xE7E8, 'Wake the PC'
+    WaitWhileInUse            = 0xE7F4, 'Wait while the PC is in use', '', 'Keyboard or mouse used in the last 10 minutes, a full-screen app, game or presentation, or the microphone in use.'
+    WaitWhileInUseMinutes     = 0xE916, 'Wait at most', 'minutes', 'After this long, the scheduled run starts anyway.'
+    MorningSummary            = 0xE706, 'Morning summary', '', "When you weren't at the PC as a scheduled run finished, show its results the next time you use it. Changes are updates and problems."
+    QuietHours                = 0xE708, 'Quiet hours', '', "No notifications (on the PC or pushed to your phone) from scheduled runs between these times; the results are shown when you're back at the PC after them instead."
+
+    RestartWhenNeeded         = 0xE777, 'When updates need a restart', '', 'Asking is at the end of the run; scheduled runs just say so. By itself is after the delay below; "shutdown /a" cancels it.'
+    RestartDelayMinutes       = 0xE916, 'Delay before restarting', 'minutes', 'How long it waits before the PC restarts by itself.'
+
+    MinFreeSpaceGB            = 0xEDA2, 'Free space needed on C:', 'GB', 'The run is cancelled if C: has less free space than this.'
+    RequireACPower            = 0xE83E, 'Only when plugged in', '', 'Laptops: cancel when not plugged in at all. Off: only when the battery is below the percentage further down.'
+    LightRunOnBattery         = 0xE945, 'Lighter run on battery'
+    RestorePointBeforeChanges = 0xE81C, 'Restore point before changes'
+    MinBatteryPercent         = 0xE83F, 'Battery needed', '%', 'Laptops on battery: the run is cancelled when the battery is below this.'
+    AllowMeteredConnection    = 0xE701, 'Run on a metered connection', '', 'A phone hotspot or a capped plan. Updates can download several GB.'
+    CancelIfRestartPending    = 0xE777, 'Cancel when a restart is pending', '', 'From earlier updates. Off: just warn.'
+
+    DisabledSteps             = 0xE8FD, 'Steps to never run', '', 'The ticked steps are left out of every run.'
+    WindowsUpdateSkipDrivers  = 0xE950, 'Leave out driver updates', '', 'Windows Update: for instance when it keeps offering an old graphics driver.'
+    WindowsUpdateSkipKBs      = 0xE711, 'Leave out particular updates', '', 'Windows Update: by KB number, e.g. KB5034441.'
+    DriverBackupsToKeep       = 0xE74E, 'Driver backups to keep', '', 'The installed drivers are backed up before Windows Update, when they changed since the last backup. 0 = no backups.'
+    DriverBackupsMaxGB        = 0xEDA2, 'Space for driver backups', 'GB', 'The oldest go first; the newest is always kept. 0 = no limit.'
+    DriverBackupsCompress     = 0xF012, 'Zip the driver backups'
+    DriverBackupsSkipGraphics = 0xE7F4, 'Leave graphics drivers out of the backups'
+    RemoveOldDrivers          = 0xE74D, 'Remove old driver versions', '', 'The ones Windows keeps after installing newer ones, except the two newest of each. Off: only list them; "Old driver versions" in the menu removes the ones you tick.'
+    WingetExclude             = 0xE718, 'winget apps to leave alone', '', 'The IDs of winget packages to leave on their current version, e.g. Microsoft.VisualStudio.2022.Community. They are pinned only while the run upgrades; any pins of your own are left as they are.'
+    CheckInstallerSigners     = 0xEA18, 'Check who signed new installers'
+    WingetFailStreak          = 0xE7BA, 'Warn after failed updates', 'runs'
+    KeepPackages              = 0xE718, 'Packages to keep on their version', '', 'Of any kind: winget IDs, npm, pip, Chocolatey and PowerShell Gallery package names, VS Code extension IDs, e.g. typescript. "Go back to an older version" in the menu can add one when it puts an older version back.'
+    UpdateBrowsers            = 0xE774, 'Update Chrome and Edge', '', "Start their own updaters when one is behind (they update without opening; the new version is used once the browser restarts). Off: only say it's behind."
+    UpgradeAllPipPackages     = 0xE7B8, 'Upgrade all pip packages'
+    DockerPruneAll            = 0xE7BA, 'Docker: also remove stopped containers', '', 'And unused networks (docker system prune): a stopped database container loses its data. Off: only dangling images and unused build cache.'
+    UpgradeNodeToLts          = 0xE74A, 'Move Node.js to the newest LTS'
+    SelfUpdate                = 0xE896, 'Newer versions of this script', '', "When it's a git clone: from GitHub, only when you changed none of its files, and used from the run after."
+
+    TempFileAgeDays           = 0xE7C3, 'Temp files older than', 'days', 'Temp files, Windows Update downloads and crash dumps older than this are deleted by "Disk cleanup".'
+    RecycleBinAgeDays         = 0xE74D, 'Recycle Bin items older than', 'days', 'Items deleted longer ago than this are emptied by "Disk cleanup". 0 = leave the Recycle Bin alone.'
+    ClearPackageCaches        = 0xE7B8, 'Clear package caches'
+    RestorePointMaxGB         = 0xE81C, 'Space for System Restore', 'GB', 'The most it may use on C:. 0 = skip the restore point.'
+
+    SystemFileCheckEveryDays  = 0xE9D9, 'System file check every', 'days', 'DISM and SFC, 10-30 minutes. 0 = never.'
+    MaxDaysWithoutRestart     = 0xE777, 'Warn without a restart for', 'days', "When Windows hasn't restarted in this many days. 0 = don't check."
+    LargeFolderReportBelowGB  = 0xE8B7, 'List the biggest folders below', 'GB', 'When C: has less than this much free. 0 = never.'
+    TrackFolderGrowth         = 0xE8B7, 'Track how folders grow', '', 'Measure the folders on every drive each run (a minute or two) and list those that grew since the last one; a drop in free space then names them.'
+    FolderGrowthMinGB         = 0xE8B7, 'Growth to list', 'GB', 'Folders that grew by this much or more since the last run are listed.'
+    DiskDropWarnGB            = 0xEDA2, 'Warn when free space drops by', 'GB', "Since the last run, on any drive. 0 = don't check."
+    DiskForecastDays          = 0xE9D2, 'Warn when a drive fills up within', 'days', "When, at the rate of the last 30 days, a drive will be below the free space needed for a run. 0 = don't check."
+    UnusedAppDays             = 0xE71D, 'Apps not used for', 'days', "Listed, biggest first (from the times Windows last started their programs). 0 = don't check."
+    UnusedAppsIgnore          = 0xE71D, 'Apps to leave out of that list', '', "Whole names or parts, e.g. 7-Zip. Runtimes, shell extensions and anti-cheat services are always left out. The menu's list can add them."
+    DownloadsOldDays          = 0xE896, 'Old downloads after', 'days', "List the installers in Downloads for apps that are installed now, and files of 100 MB or more there not changed for this long. 0 = don't check."
+    DuplicateFilesEveryDays   = 0xE8C8, 'Look for duplicate files every', 'days', 'Files of 100 MB or more stored more than once on your drives. 0 = never.'
+    BackupMaxAgeDays          = 0xE753, 'Backups no older than', 'days', "Warn when nothing backs up your documents: OneDrive folder backup, File History, or a system image newer than this. 0 = don't check."
+    ListOptionalUpdates       = 0xE895, 'List optional updates'
+    DefenderScanEveryDays     = 0xE83D, 'Defender quick scan every', 'days', '0 = never.'
+    CheckTasksAndServices     = 0xE713, 'New scheduled tasks and services'
+    CheckHostsAndDns          = 0xE774, 'Hosts file, DNS and proxy'
+    CheckWindowsFeatures      = 0xE782, 'Windows features'
+    LeftoversMinMB            = 0xE74D, 'Leftovers of uninstalled apps', 'MB', "List the folders of this size or more that they left behind. 0 = don't look."
+    CheckBrowserExtensions    = 0xEA86, 'Browser extensions'
+    CheckNetwork              = 0xE701, 'Network'
+    CheckTemperatures         = 0xE9CA, 'Temperatures'
+    CheckSleepWake            = 0xE708, 'Sleep and waking up'
+    CertificateWarnDays       = 0xEB95, 'Certificates that expire within', 'days', "Warn about yours. 0 = don't check."
+    GraphicsDriverMaxAgeDays  = 0xE7F4, 'Graphics driver older than', 'days', "Warn, with where to get a new one. 0 = don't check."
+    BiosMaxAgeDays            = 0xE950, 'BIOS older than', 'days', "Warn, with where to look for a newer one. 0 = don't check."
+    BoardDriverMaxAgeDays     = 0xE950, 'Motherboard drivers older than', 'days', "Chipset, network and sound: warn, with the board maker's download page. 0 = don't check."
+    StoreWaitWarnDays         = 0xE719, 'Store apps waiting for', 'days', 'Warn when one has waited this long for the Store to update it (winget can''t update some; the "Store apps, second look" step checks them). 0 = never warn.'
+
+    StepTimeoutMinutes        = 0xE916, 'Limit for a step', 'minutes', 'A step is stopped if it runs longer than this, unless it sets its own limit (Windows Update: 180, Disk cleanup: 90).'
+    StepTimeouts              = 0xE8FD, 'Your own limits for particular steps', '', 'They count instead of the limit above and of the ones steps set themselves.'
+    RetryOnNetworkError       = 0xE72C, 'Try again after a network problem', '', "A step that fails with what looks like one (no connection, a timeout, a server that didn't answer) is tried once more."
+    NetworkRetryDelaySeconds  = 0xE916, 'Wait before trying again', 'seconds', 'So the network can recover first.'
+    ParallelChecks            = 0xE8A9, 'Checks at the same time', '', 'Checks that only look (security, drives, network, startup apps, ...) run this many side by side, which makes a run shorter. 1 = one after another, as the other steps.'
+
+    LogRetentionMonths        = 0xE81C, 'Keep logs for', 'months', 'Older log folders (and run history) are deleted.'
+    CompressLogsAfterMonths   = 0xF012, 'Zip logs after', 'months', "They then take about a tenth of the space. The menu's log window shows the months not zipped yet. 0 = never zip."
+    SaveAppLists              = 0xE8FD, 'Save lists of installed apps'
+    Notifications             = 0xEA8F, 'Windows notification'
+    WriteEventLog             = 0xE7C3, 'Windows Event Log'
+    PushNotifyUrl             = 0xE8EA, 'Push notifications to your phone', '', "The address to send them to:`nntfy: https://ntfy.sh/<a long random topic name> (then subscribe to it in the ntfy app)`nDiscord: a channel webhook URL`nSlack: an incoming webhook URL`nTelegram: https://api.telegram.org/bot<token>/sendMessage?chat_id=<your chat id>"
+    PushNotifyWhen            = 0xE8BD, 'When to send one', '', 'A problem is a step that failed or a run that was cancelled.'
+    WeeklyDigest              = 0xE787, 'Weekly summary', '', 'Runs, apps updated, free space, crashes and startup time of the past week, on the first run on or after this day: a Windows notification, and a push notification when an address is set.'
+    HealthDropAlert           = 0xE95E, 'Warn when the health score drops by', 'points', 'Or more since the last run, with what took the points: a notification, and a push notification when an address is set. 0 = never.'
+
+    SuggestNewSteps           = 0xEA80, 'Suggest new steps'
+    IgnoredSuggestions        = 0xE711, "Suggestions you don't want", '', 'By name (parts work too), e.g. Azure CLI.'
+}
+
+# What the choices are called (else the word itself).
+$SettingChoiceTexts = @{
+    RestartWhenNeeded = @{ never = 'Just say so'; ask = 'Ask at the end'; auto = 'Restart by itself' }
+    PushNotifyWhen    = @{ problems = 'When there is a problem'; always = 'Always'; never = 'Never' }
+    MorningSummary    = @{ changes = 'When something changed'; always = 'Always'; never = 'Never' }
+    WeeklyDigest      = @{ never = 'Never' }
+    SelfUpdate        = @{ pull = 'Get them at each run'; tell = 'Only say there is one'; never = "Don't check" }
+}
 
 # "MinFreeSpaceGB" -> "Min free space GB"
 function Get-SettingLabel([string]$Name) {
@@ -9,280 +122,113 @@ function Get-SettingLabel([string]$Name) {
     $text.Substring(0, 1).ToUpper() + $text.Substring(1)
 }
 
-# One control for a setting, plus how to read and set its value: @{ Control; Get; Set }.
-# $StepNames: the steps to pick from for DisabledSteps and StepTimeouts.
-function New-SettingEditor([string]$Name, [string[]]$StepNames = @()) {
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    $names = @($StepNames)
-    if ($Name -eq 'DisabledSteps') {
-        # Tick the steps. A name from before that isn't a step's whole name (a part of one, or a
-        # step since removed) stays in the list, ticked, so saving doesn't drop it.
-        $c = New-Object Windows.Forms.CheckedListBox -Property @{ CheckOnClick = $true; Width = 320; Height = 170 }
-        return @{
-            Control = $c
-            Get     = { [string[]]@($c.CheckedItems | ForEach-Object { "$_" }) }.GetNewClosure()
-            Set     = {
-                param($v)
-                $picked = @($v | Where-Object { $_ })
-                $c.Items.Clear()
-                foreach ($n in @($names) + @($picked | Where-Object { $names -notcontains $_ })) { [void]$c.Items.Add($n, ($picked -contains $n)) }
-            }.GetNewClosure()
-        }
-    }
-    if ($Name -eq 'StepTimeouts') {
-        # A table: pick a step in the first column, type its minutes in the second. A number that
-        # isn't one keeps its text as the value, so Test-SettingValue reports it.
-        $c = New-Object Windows.Forms.DataGridView -Property @{
-            Width = 420; Height = 150; RowHeadersVisible = $false; AutoSizeColumnsMode = 'Fill'
-            BackgroundColor = [Drawing.SystemColors]::Window; SelectionMode = 'FullRowSelect'; EditMode = 'EditOnEnter'
-        }
-        $stepColumn = New-Object Windows.Forms.DataGridViewComboBoxColumn -Property @{ HeaderText = 'Step'; FillWeight = 75; FlatStyle = 'Flat' }
-        [void]$stepColumn.Items.AddRange([object[]]$names)
-        $minutesColumn = New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ HeaderText = 'Minutes'; FillWeight = 25 }
-        [void]$c.Columns.Add($stepColumn); [void]$c.Columns.Add($minutesColumn)
-        return @{
-            Control = $c
-            Get     = {
-                $map = @{}
-                foreach ($row in $c.Rows) {
-                    if ($row.IsNewRow) { continue }
-                    $step = "$($row.Cells[0].Value)".Trim(); $minutes = "$($row.Cells[1].Value)".Trim()
-                    if (-not $step -and -not $minutes) { continue }
-                    $map[$step] = $(if ($minutes -match '^\d+$') { [int]$minutes } else { $minutes })
-                }
-                $map
-            }.GetNewClosure()
-            Set     = {
-                param($v)
-                $c.Rows.Clear()
-                foreach ($k in @($v.Keys | Sort-Object)) {
-                    # A name that isn't a step's (yet) still has to be one of the column's choices.
-                    if (-not $c.Columns[0].Items.Contains($k)) { [void]$c.Columns[0].Items.Add($k) }
-                    [void]$c.Rows.Add($k, "$($v[$k])")
-                }
-            }.GetNewClosure()
-        }
-    }
-    switch (Get-SettingKind $Name) {
-        'bool' {
-            $c = New-Object Windows.Forms.CheckBox -Property @{ Text = 'Yes'; AutoSize = $true }
-            return @{ Control = $c; Get = { [bool]$c.Checked }.GetNewClosure(); Set = { param($v) $c.Checked = [bool]$v }.GetNewClosure() }
-        }
-        'int' {
-            $max = if ($SettingRanges.ContainsKey($Name)) { $SettingRanges[$Name][1] } else { 100000 }
-            $c = New-Object Windows.Forms.NumericUpDown -Property @{ Minimum = 0; Maximum = $max; Width = 90 }
-            return @{ Control = $c; Get = { [int]$c.Value }.GetNewClosure(); Set = { param($v) $c.Value = [math]::Min([decimal]$v, $c.Maximum) }.GetNewClosure() }
-        }
-        'choice' {
-            $c = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle = 'DropDownList'; Width = 140 }
-            [void]$c.Items.AddRange([object[]]$SettingChoices[$Name])
-            return @{ Control = $c; Get = { [string]$c.SelectedItem }.GetNewClosure(); Set = { param($v) $c.SelectedItem = [string]$v }.GetNewClosure() }
-        }
-        'days' {
-            $c = New-Object Windows.Forms.FlowLayoutPanel -Property @{ AutoSize = $true; WrapContents = $false }
-            $boxes = @{}
-            foreach ($d in $DayNames) {
-                $box = New-Object Windows.Forms.CheckBox -Property @{ Text = $d.Substring(0, 3); AutoSize = $true }
-                $boxes[$d] = $box; [void]$c.Controls.Add($box)
-            }
-            $all = New-Object Windows.Forms.LinkLabel -Property @{ Text = 'every day'; AutoSize = $true; Padding = '6,4,0,0' }
-            $all.add_LinkClicked({ foreach ($b in $boxes.Values) { $b.Checked = $true } }.GetNewClosure())
-            [void]$c.Controls.Add($all)
-            $names = $DayNames
-            return @{
-                Control = $c
-                Get     = { @($names | Where-Object { $boxes[$_].Checked }) }.GetNewClosure()
-                Set     = { param($v) foreach ($d in $names) { $boxes[$d].Checked = @($v) -contains $d } }.GetNewClosure()
-            }
-        }
-        'time' {
-            $c = New-Object Windows.Forms.DateTimePicker -Property @{ Format = 'Custom'; CustomFormat = 'HH:mm'; ShowUpDown = $true; Width = 80 }
-            return @{
-                Control = $c
-                Get     = { $c.Value.ToString('HH:mm') }.GetNewClosure()
-                Set     = { param($v) $c.Value = [datetime]::Today.Add([timespan]::Parse("$v")) }.GetNewClosure()
-            }
-        }
+# What a setting is called in the window.
+function Get-SettingTitle([string]$Name) { if ($SettingCards[$Name]) { $SettingCards[$Name][1] } else { Get-SettingLabel $Name } }
+
+# ----- Values -----
+
+# A value the way its control gives it back: days from Monday on, times as HH:mm, lists as string
+# arrays without empty lines, numbers as [int]. What isn't a number or a time stays the text it is, so
+# Test-SettingValue reports it.
+function ConvertTo-EditorValue([string]$Name, [string]$Kind, $Value, [string[]]$StepNames = @()) {
+    $number = { param($v) $n = 0; if ("$v" -match '^\s*-?\d+\s*$' -and [int]::TryParse("$v".Trim(), [ref]$n)) { $n } else { "$v".Trim() } }
+    switch ($Kind) {
+        'bool' { return [bool]$Value }
+        'int' { return & $number $Value }
+        'choice' { $all = $SettingChoices[$Name]; $at = [array]::FindIndex([string[]]$all, [Predicate[string]] { param($c) $c -eq "$Value" }); return $(if ($at -ge 0) { $all[$at] } else { "$Value" }) }
+        'days' { return , [string[]]@($DayNames | Where-Object { @($Value) -contains $_ }) }
+        'time' { return $(if ("$Value".Trim() -match '^(\d{1,2}):(\d\d)$') { '{0:00}:{1}' -f [int]$Matches[1], $Matches[2] } else { "$Value".Trim() }) }
         'list' {
-            $c = New-Object Windows.Forms.TextBox -Property @{ Multiline = $true; ScrollBars = 'Vertical'; Width = 300; Height = 64 }
-            return @{
-                Control = $c
-                Get     = { [string[]]@($c.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }.GetNewClosure()
-                Set     = { param($v) $c.Lines = [string[]]@($v) }.GetNewClosure()
-            }
+            $list = @($Value | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+            # The steps in the order they run, and then names that aren't a step's whole name (a part of
+            # one, or a step since removed), so saving doesn't drop them.
+            if ($Name -eq 'DisabledSteps') { $list = @($StepNames | Where-Object { $list -contains $_ }) + @($list | Where-Object { $StepNames -notcontains $_ }) }
+            return , [string[]]$list
         }
         'map' {
-            # "step name = minutes", one per line. A line that isn't a number of minutes keeps its text
-            # as the value, so Test-SettingValue reports it.
-            $c = New-Object Windows.Forms.TextBox -Property @{ Multiline = $true; ScrollBars = 'Vertical'; Width = 300; Height = 64 }
-            return @{
-                Control = $c
-                Get     = {
-                    $map = @{}
-                    foreach ($line in $c.Lines) {
-                        if ($line -match '^\s*(.+?)\s*=\s*(.*?)\s*$') {
-                            $step = $Matches[1]; $minutes = $Matches[2]
-                            $map[$step] = $(if ($minutes -match '^\d+$') { [int]$minutes } else { $minutes })
-                        }
-                        elseif ($line.Trim()) { $map[$line.Trim()] = '' }
-                    }
-                    $map
-                }.GetNewClosure()
-                Set     = { param($v) $c.Lines = [string[]]@($v.Keys | Sort-Object | ForEach-Object { "$_ = $($v[$_])" }) }.GetNewClosure()
+            $map = @{}
+            if ($Value) { foreach ($k in $Value.Keys) { $map["$k".Trim()] = & $number $Value[$k] } }
+            return $map
+        }
+        default { return "$Value".Trim() }
+    }
+}
+
+# The value a setting has in the window.
+function Read-SettingEditor($Editor) {
+    $c = $Editor.Control
+    if (-not $c) { return , $Editor.Value }
+    $value = switch ($Editor.Kind) {
+        'bool' { [bool]$c.IsChecked }
+        'int' { $c.Text }
+        'time' { $c.Text }
+        'choice' { if ($c.SelectedIndex -ge 0) { $SettingChoices[$Editor.Name][$c.SelectedIndex] } else { '' } }
+        'days' { @($c.Keys | Where-Object { $c[$_].IsChecked }) }
+        'list' { if ($Editor.Name -eq 'DisabledSteps') { @($c.Children | Where-Object { $_.IsChecked } | ForEach-Object { $_.Tag }) } else { @($c.Text -split '\r?\n') } }
+        'map' {
+            $map = @{}
+            foreach ($row in $c.Children) {
+                $step = "$($row.Tag.Step.SelectedItem)".Trim(); $minutes = $row.Tag.Minutes.Text.Trim()
+                if ($step -or $minutes) { $map[$step] = $minutes }
             }
+            $map
         }
         default {
-            $c = New-Object Windows.Forms.TextBox -Property @{ Width = 420 }
-            return @{ Control = $c; Get = { $c.Text.Trim() }.GetNewClosure(); Set = { param($v) $c.Text = "$v" }.GetNewClosure() }
+            if ($Editor.Name -ne 'QuietHours') { $c.Text }
+            elseif ($Editor.Switch.IsChecked) { "$($c.Text.Trim())-$($Editor.Until.Text.Trim())" } else { '' }
+        }
+    }
+    , (ConvertTo-EditorValue $Editor.Name $Editor.Kind $value $Editor.Steps)
+}
+
+# Gives a setting a value in the window. (Afterwards: Update-SettingsView.)
+function Set-SettingEditor($Editor, $Value) {
+    $Value = ConvertTo-EditorValue $Editor.Name $Editor.Kind $Value $Editor.Steps
+    $Editor.Value = $Value
+    $c = $Editor.Control
+    if (-not $c) { return }
+    switch ($Editor.Kind) {
+        'bool' { $c.IsChecked = $Value }
+        'int' { $c.Text = "$Value" }
+        'time' { $c.Text = $Value }
+        'choice' { $c.SelectedIndex = [array]::IndexOf($SettingChoices[$Editor.Name], $Value) }
+        'days' { foreach ($d in $c.Keys) { $c[$d].IsChecked = $Value -contains $d } }
+        'list' {
+            if ($Editor.Name -ne 'DisabledSteps') { $c.Text = $Value -join "`r`n"; return }
+            $c.Children.Clear()
+            foreach ($n in @($Editor.Steps) + @($Value | Where-Object { $Editor.Steps -notcontains $_ })) {
+                $box = New-Object Windows.Controls.CheckBox
+                $word = New-UiText $n
+                $word.TextTrimming = 'CharacterEllipsis'
+                $box.Content = $word; $box.Height = 28; $box.Margin = '0,0,12,0'; $box.Tag = $n; $box.IsChecked = $Value -contains $n
+                [Windows.Automation.AutomationProperties]::SetName($box, $n)
+                [void]$c.Children.Add($box)
+            }
+        }
+        'map' { $c.Children.Clear(); foreach ($k in @($Value.Keys | Sort-Object)) { Add-TimeoutRow $Editor $k "$($Value[$k])" } }
+        default {
+            if ($Editor.Name -ne 'QuietHours') { $c.Text = $Value; return }
+            $Editor.Switch.IsChecked = [bool]$Value
+            # Off, it keeps showing the times it would have (greyed out).
+            if ($Value) { $c.Text, $Editor.Until.Text = $Value -split '-', 2 }
         }
     }
 }
 
-# Builds the window, filled with $Current; Reset puts a setting back to $Base (settings.psd1).
-# Returns @{ Form; Editors (name -> editor); SaveButton }; Show-SettingsWindow shows it.
-function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[]]$StepNames = @()) {
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    $font = New-Object Drawing.Font('Segoe UI', 9)
-    $form = New-Object Windows.Forms.Form -Property @{
-        Text = 'Update Windows - settings'; Width = 860; Height = 680; StartPosition = 'CenterScreen'; Font = $font
-        MinimumSize = New-Object Drawing.Size(700, 400)
-    }
-    $tabs = New-Object Windows.Forms.TabControl -Property @{ Dock = 'Fill' }
-    $tip = New-Object Windows.Forms.ToolTip
-    $editors = [ordered]@{}
-    $pages = [ordered]@{}
-    $rows = New-Object Collections.Generic.List[object]   # for the search box
-
-    foreach ($name in $Help.Keys) {
-        $section = $Help[$name].Section
-        if (-not $pages.Contains($section)) {
-            $page = New-Object Windows.Forms.TabPage -Property @{ Text = $section; Padding = '8,8,8,8' }
-            $grid = New-Object Windows.Forms.TableLayoutPanel -Property @{ Dock = 'Fill'; AutoScroll = $true; ColumnCount = 2 }
-            [void]$grid.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent', 100)))
-            [void]$grid.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('AutoSize')))
-            [void]$page.Controls.Add($grid); [void]$tabs.TabPages.Add($page)
-            $pages[$section] = $grid
-        }
-        $grid = $pages[$section]
-
-        $editor = New-SettingEditor $name $StepNames
-        $editors[$name] = $editor
-        & $editor.Set $Current[$name]
-
-        # Left: name, help text and the control. Right: a link back to settings.psd1's value.
-        $cell = New-Object Windows.Forms.FlowLayoutPanel -Property @{ FlowDirection = 'TopDown'; WrapContents = $false; AutoSize = $true; Margin = '0,0,0,14' }
-        $title = New-Object Windows.Forms.Label -Property @{ Text = Get-SettingLabel $name; AutoSize = $true; Font = (New-Object Drawing.Font($font, [Drawing.FontStyle]::Bold)) }
-        $tip.SetToolTip($title, "$name in settings.psd1")
-        [void]$cell.Controls.Add($title)
-        $text = $Help[$name].Help
-        $how = switch ($name) {
-            'DisabledSteps' { ' Tick the steps.' }
-            'StepTimeouts' { ' Pick a step in the last row and type its minutes; to remove one, select its row and press Delete.' }
-            default { if ((Get-SettingKind $name) -eq 'list') { ' One per line.' } elseif ((Get-SettingKind $name) -eq 'map') { " One 'name = value' per line." } }
-        }
-        $text = ($text + $how).Trim()
-        if ($text) {
-            [void]$cell.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text = $text; AutoSize = $true; MaximumSize = New-Object Drawing.Size(640, 0); ForeColor = [Drawing.Color]::DimGray }))
-        }
-        [void]$cell.Controls.Add($editor.Control)
-
-        $reset = New-Object Windows.Forms.LinkLabel -Property @{ Text = 'default'; AutoSize = $true }
-        $tip.SetToolTip($reset, "Back to $(ConvertTo-SettingText $Base[$name]) (settings.psd1)")
-        $set = $editor.Set; $value = $Base[$name]
-        $reset.add_LinkClicked({ & $set $value }.GetNewClosure())
-
-        $row = $grid.RowCount
-        $grid.RowCount = $row + 1
-        [void]$grid.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
-        $grid.Controls.Add($cell, 0, $row)
-        $grid.Controls.Add($reset, 1, $row)
-        $rows.Add([pscustomobject]@{ Name = $name; Text = "$name $(Get-SettingLabel $name) $text"; Section = $section; Controls = @($cell, $reset) })
-    }
-
-    # At the end of the Cleanup tab: run the cleanup now (Show-SettingsWindow handles the click).
-    $cleanup = $null; $cleanupTotal = $null
-    if ($pages.Contains('Cleanup')) {
-        $grid = $pages['Cleanup']
-        $cell = New-Object Windows.Forms.FlowLayoutPanel -Property @{ FlowDirection = 'TopDown'; WrapContents = $false; AutoSize = $true; Margin = '0,6,0,14' }
-        $cleanup = New-Object Windows.Forms.Button -Property @{ Text = 'Clean up now'; Width = 140; Height = 30 }
-        $about = New-Object Windows.Forms.Label -Property @{
-            Text = 'Runs the "Disk cleanup" step now, with the settings above: old temp files and Windows Update downloads, ' +
-                   'crash dumps, old Recycle Bin items, package caches and old Windows components. It opens in a window of its own.'
-            AutoSize = $true; MaximumSize = New-Object Drawing.Size(640, 0); ForeColor = [Drawing.Color]::DimGray; Margin = '3,6,3,0'
-        }
-        $cleanupTotal = New-Object Windows.Forms.Label -Property @{
-            Text = 'Measuring how much space they take up...'; AutoSize = $true; MaximumSize = New-Object Drawing.Size(640, 0); Margin = '3,6,3,0'
-            Font = New-Object Drawing.Font($font, [Drawing.FontStyle]::Bold)
-        }
-        $cell.Controls.AddRange(@($cleanup, $about, $cleanupTotal))
-        $row = $grid.RowCount
-        $grid.RowCount = $row + 1
-        [void]$grid.RowStyles.Add((New-Object Windows.Forms.RowStyle('AutoSize')))
-        $grid.Controls.Add($cell, 0, $row)
-        $rows.Add([pscustomobject]@{ Name = ''; Text = 'clean up now cleanup disk'; Section = 'Cleanup'; Controls = @($cell) })
-    }
-
-    # A search box above the tabs: only the settings whose name or help has the words stay.
-    $searchBar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Top'; Height = 34; Padding = '6,5,6,0' }
-    $search = New-Object Windows.Forms.TextBox -Property @{ Width = 260 }
-    $found = New-Object Windows.Forms.Label -Property @{ AutoSize = $true; Padding = '8,4,0,0'; ForeColor = [Drawing.Color]::DimGray }
-    $searchBar.Controls.AddRange(@((New-Object Windows.Forms.Label -Property @{ Text = 'Find a setting:'; AutoSize = $true; Padding = '0,4,0,0' }), $search, $found))
-
-    # The bottom bar: the defaults, import and export on the left; Cancel, Save and a note on the right.
-    $bottom = New-Object Windows.Forms.Panel -Property @{ Dock = 'Bottom'; Height = 44 }
-    $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Fill'; FlowDirection = 'RightToLeft'; Padding = '0,6,8,6' }
-    $left = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Left'; FlowDirection = 'LeftToRight'; AutoSize = $true; WrapContents = $false; Padding = '8,6,0,6' }
-    $cancel = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Width = 90; DialogResult = 'Cancel' }
-    $save = New-Object Windows.Forms.Button -Property @{ Text = 'Save'; Width = 90 }
-    $note = New-Object Windows.Forms.Label -Property @{ Text = 'Saved to settings.local.psd1 (this PC only).'; AutoSize = $true; Padding = '0,7,12,0'; ForeColor = [Drawing.Color]::DimGray }
-    # Every setting back to settings.psd1's value, in the window only: Save keeps it, Cancel doesn't.
-    $defaults = New-Object Windows.Forms.Button -Property @{ Text = 'Restore all defaults'; Width = 150 }
-    $all = $editors; $baseValues = $Base
-    # (Worked out here: the handler below can't call this file's functions.)
-    $amber = ConvertTo-ThemeColor ([Drawing.Color]::FromArgb(154, 103, 0)) -Dark:(Test-DarkMode)
-    $restoreDefaults = {
-        foreach ($n in @($all.Keys)) { & $all[$n].Set $baseValues[$n] }
-        $note.Text = 'Defaults set: Save keeps them.'
-        $note.ForeColor = $amber
-    }.GetNewClosure()
-    $defaults.add_Click($restoreDefaults)
-    # Export: the settings in the window that differ from settings.psd1, to a file; Import: a file
-    # like that into the window (Save keeps it). Show-SettingsWindow handles the clicks.
-    $import = New-Object Windows.Forms.Button -Property @{ Text = 'Import...'; Width = 80 }
-    $export = New-Object Windows.Forms.Button -Property @{ Text = 'Export...'; Width = 80 }
-    $tip.SetToolTip($import, 'Load settings from a file exported on this or another PC. Save keeps them.')
-    $tip.SetToolTip($export, 'Save the settings in this window that differ from the defaults to a file, to use on another PC.')
-    $bar.Controls.AddRange(@($cancel, $save, $note))
-    $left.Controls.AddRange(@($defaults, $import, $export))
-    $bottom.Controls.Add($bar); $bottom.Controls.Add($left)
-    $form.Controls.Add($tabs); $form.Controls.Add($searchBar); $form.Controls.Add($bottom)
-    $form.AcceptButton = $save; $form.CancelButton = $cancel
-
-    @{ Form = $form; Editors = $editors; SaveButton = $save; CleanupButton = $cleanup; CleanupTotal = $cleanupTotal
-       DefaultsButton = $defaults; RestoreDefaults = $restoreDefaults; Note = $note; ImportButton = $import; ExportButton = $export
-       Tabs = $tabs; Rows = $rows; Search = $search; Found = $found }
+# The settings whose values in the window ($Values) differ from $Saved.
+function Get-ChangedSettings($Values, [hashtable]$Saved) {
+    @($Values.Keys | Where-Object { (ConvertTo-SettingText $Values[$_]) -cne (ConvertTo-SettingText $Saved[$_]) })
 }
 
-# Shows only the settings whose name or help has every word of $Text (all with none), says how many
-# on each tab, and goes to the first tab with any. Returns the names shown.
-function Set-SettingsFilter($Ui, [string]$Text) {
-    $words = @("$Text".Trim() -split '\s+' | Where-Object { $_ })
-    $shown = @(); $perTab = @{}
-    foreach ($r in $Ui.Rows) {
-        $hit = -not @($words | Where-Object { $r.Text.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count
-        foreach ($c in $r.Controls) { $c.Visible = $hit }
-        if ($hit) { $perTab[$r.Section] = 1 + [int]$perTab[$r.Section]; if ($r.Name) { $shown += $r.Name } }
+# The values in the window, and what's wrong with them (name -> reason).
+function Get-SettingsFormValues($Editors) {
+    $values = [ordered]@{}; $problems = [ordered]@{}
+    foreach ($name in $Editors.Keys) {
+        $values[$name] = Read-SettingEditor $Editors[$name]
+        if ($why = Test-SettingValue $name $values[$name]) { $problems[$name] = $why }
+        elseif ($values[$name] -is [hashtable] -and $values[$name].ContainsKey('')) { $problems[$name] = 'has minutes without a step' }
     }
-    $first = $null
-    foreach ($page in $Ui.Tabs.TabPages) {
-        if (-not $page.Tag) { $page.Tag = $page.Text }
-        $n = [int]$perTab[$page.Tag]
-        $page.Text = if ($words.Count) { "$($page.Tag) ($n)" } else { $page.Tag }
-        if ($n -and -not $first) { $first = $page }
-    }
-    if ($words.Count -and $first) { $Ui.Tabs.SelectedTab = $first }
-    $Ui.Found.Text = if (-not $words.Count) { '' } elseif ($shown.Count) { "$($shown.Count) found" } else { 'none found' }
-    $shown
+    @{ Values = $values; Problems = $problems }
 }
 
 # Reads an exported settings file over settings.psd1 ($MainPath): @{ Values; Problems } (Problems:
@@ -292,126 +238,614 @@ function Import-SettingsFile([string]$Path, [string]$MainPath) {
     @{ Values = $values; Problems = @($script:SettingProblems) }
 }
 
-# The settings whose values in the window ($Values) differ from $Saved.
-function Get-ChangedSettings($Values, [hashtable]$Saved) {
-    @($Values.Keys | Where-Object { (ConvertTo-SettingText $Values[$_]) -ne (ConvertTo-SettingText $Saved[$_]) })
+# ----- Controls -----
+
+# A box for a time (HH:mm), with a list of half hours to pick from: @{ Root; Box }.
+function New-SettingTimeBox([string]$Name) {
+    $root = ConvertFrom-UiXaml @'
+<Grid Width="112">
+  <ComboBox x:Name="List" MinWidth="0" IsTabStop="False" MaxDropDownHeight="300"/>
+  <TextBox x:Name="Box" Padding="8,0,32,0" MaxLength="5"/>
+  <Button x:Name="Open" Width="30" MinHeight="0" Margin="0,2,2,2" HorizontalAlignment="Right" IsTabStop="False" Content="&#xE70D;" ToolTip="Pick a time" AutomationProperties.Name="Pick a time"/>
+</Grid>
+'@
+    $box = $root.FindName('Box'); $list = $root.FindName('List'); $open = $root.FindName('Open')
+    $open.Style = Get-UiStyle 'IconButton'; $open.MinHeight = 0
+    Set-UiColor $open 'Foreground' 'Text2'
+    [Windows.Automation.AutomationProperties]::SetName($box, $Name)
+    [Windows.Automation.AutomationProperties]::SetName($list, $Name)
+    Add-UiHandler $open 'Click' {
+        param($Source)
+        $grid = $Source.Parent
+        $list = $grid.Children[0]
+        if (-not $list.Items.Count) { foreach ($h in 0..23) { foreach ($m in '00', '30') { [void]$list.Items.Add(('{0:00}:{1}' -f $h, $m)) } } }
+        $list.SelectedItem = $grid.Children[1].Text
+        $list.IsDropDownOpen = $true
+    } 'Time box'
+    Add-UiHandler $list 'DropDownClosed' {
+        param($Source)
+        if ($Source.SelectedItem) { $Source.Parent.Children[1].Text = $Source.SelectedItem }
+        [void]$Source.Parent.Children[1].Focus()
+    } 'Time box'
+    # Up and down on the keyboard: half an hour.
+    Add-UiHandler $box 'PreviewKeyDown' {
+        param($Source, $E)
+        if ("$($E.Key)" -notin 'Up', 'Down') { return }
+        $E.Handled = $true
+        $at = [timespan]::Zero
+        if ([timespan]::TryParse($Source.Text, [ref]$at)) { $Source.Text = ([datetime]::Today + $at).AddMinutes($(if ("$($E.Key)" -eq 'Up') { 30 } else { -30 })).ToString('HH:mm') }
+    } 'Time box'
+    @{ Root = $root; Box = $box }
 }
 
-# The values in the window, and what's wrong with them (name -> reason).
-function Get-SettingsFormValues($Editors) {
-    $values = [ordered]@{}; $problems = [ordered]@{}
-    foreach ($name in $Editors.Keys) {
-        # @() keeps an empty or one-item list a list: PowerShell unrolls what a block returns (and what
-        # an if statement returns, so the assignment is inside each branch).
-        if ((Get-SettingKind $name) -in 'list', 'days') { $values[$name] = [string[]]@(& $Editors[$name].Get) }
-        else { $values[$name] = & $Editors[$name].Get }
-        if ($why = Test-SettingValue $name $values[$name]) { $problems[$name] = $why }
+# A row of the step limits: the step, its minutes, and a button to take it out.
+function Add-TimeoutRow($Editor, [string]$Step, [string]$Minutes) {
+    $row = ConvertFrom-UiXaml @'
+<DockPanel Margin="0,0,0,8" MaxWidth="620" HorizontalAlignment="Stretch">
+  <Button x:Name="Remove" DockPanel.Dock="Right" Margin="8,0,0,0" Content="&#xE74D;" ToolTip="Take this limit out" AutomationProperties.Name="Take this limit out"/>
+  <Grid><ComboBox x:Name="Step" AutomationProperties.Name="Step"/><TextBlock x:Name="Hint" Text="Pick a step" Margin="11,0,34,0" VerticalAlignment="Center" IsHitTestVisible="False"/></Grid>
+</DockPanel>
+'@
+    $row.HorizontalAlignment = 'Left'; $row.Width = 560
+    $remove = $row.FindName('Remove'); $remove.Style = Get-UiStyle 'IconButton'; $remove.FontSize = 14
+    $list = $row.FindName('Step'); $hint = $row.FindName('Hint')
+    Set-UiColor $hint 'Foreground' 'Text2'
+    # A name that isn't a step's (yet) still has to be one of the choices.
+    foreach ($n in @($Editor.Steps) + @(if ($Step -and $Editor.Steps -notcontains $Step) { $Step })) { [void]$list.Items.Add($n) }
+    if ($Step) { $list.SelectedItem = @($list.Items | Where-Object { $_ -eq $Step })[0]; $hint.Visibility = 'Collapsed' }
+    $number = New-UiNumberBox 1 1 ([int]::MaxValue) 'minutes' 'Minutes'
+    $number.Box.Text = $Minutes; $number.Root.Margin = '8,0,0,0'
+    [Windows.Controls.DockPanel]::SetDock($number.Root, 'Right')
+    $row.Children.Insert(1, $number.Root)
+    $row.Tag = @{ Step = $list; Minutes = $number.Box }
+    $list.Tag = $hint
+    Add-UiHandler $list 'SelectionChanged' { param($Source) $Source.Tag.Visibility = if ($Source.SelectedItem) { 'Collapsed' } else { 'Visible' } } 'Step limits'
+    Add-UiHandler $remove 'Click' {
+        param($Source)
+        $ui = Get-UiRoot $Source; $editor = Find-SettingEditor $Source
+        $editor.Control.Children.Remove($Source.Parent)
+        [void]$editor.AddButton.Focus()
+        Update-SettingsView $ui $editor.Name
+    } 'Step limits'
+    [void]$Editor.Control.Children.Add($row)
+}
+
+# The setting a control in the window belongs to.
+function Find-SettingEditor($Control) {
+    while ($Control) {
+        if ($Control -is [Windows.FrameworkElement] -and $Control.Tag -is [hashtable] -and $Control.Tag.Slot) { return $Control.Tag }
+        $Control = [Windows.LogicalTreeHelper]::GetParent($Control)
     }
-    @{ Values = $values; Problems = $problems }
+}
+
+# Makes a setting's card, the first time it's shown.
+function Add-SettingCard($Ui, $Editor) {
+    if ($Editor.Card) { return }
+    if (-not $Editor.Name) { Add-CleanupCard $Ui $Editor; return }
+    $name = $Editor.Name
+    $title = $Editor.Title
+    $look = $SettingCards[$name]
+    $right = $null; $below = $null
+    $control = switch ($Editor.Kind) {
+        'bool' { $right = New-Object Windows.Controls.Primitives.ToggleButton; $right.Style = Get-UiStyle 'Switch'; $right }
+        'int' {
+            $max = if ($SettingRanges.ContainsKey($name)) { $SettingRanges[$name][1] } else { [int]::MaxValue }
+            $n = New-UiNumberBox 0 0 $max $(if ($look) { $look[2] }) $title
+            $right = $n.Root; $n.Box
+        }
+        'choice' {
+            $right = New-UiComboBox @($SettingChoices[$name] | ForEach-Object { if ($SettingChoiceTexts[$name].$_) { $SettingChoiceTexts[$name].$_ } else { $_ } })
+            $right
+        }
+        'days' { $d = New-UiDays @(); $right = $d.Root; , $d.Buttons }
+        'time' { $t = New-SettingTimeBox $title; $right = $t.Root; $t.Box }
+        'list' {
+            if ($name -eq 'DisabledSteps') {
+                $below = New-Object Windows.Controls.Primitives.UniformGrid
+                $below.Columns = if ($Ui.Window.Width -lt 1000) { 2 } else { 3 }
+                $Ui.StepGrids += $below
+            } else {
+                $below = New-Object Windows.Controls.TextBox
+                $below.AcceptsReturn = $true; $below.MinHeight = 72; $below.MaxHeight = 200; $below.VerticalScrollBarVisibility = 'Auto'
+            }
+            , $below
+        }
+        'map' {
+            $below = New-Object Windows.Controls.StackPanel
+            $rows = New-Object Windows.Controls.StackPanel
+            $Editor.AddButton = New-UiButton 'Add a limit' '' 0xE710
+            $Editor.AddButton.HorizontalAlignment = 'Left'
+            Add-UiHandler $Editor.AddButton 'Click' {
+                param($Source)
+                $editor = Find-SettingEditor $Source
+                Add-TimeoutRow $editor '' ''
+                $list = @($editor.Control.Children)[-1].Tag.Step
+                [void]$list.Focus(); $list.BringIntoView()
+            } 'Step limits'
+            [void]$below.Children.Add($rows); [void]$below.Children.Add($Editor.AddButton)
+            , $rows
+        }
+        default {
+            if ($name -eq 'QuietHours') {
+                $right = New-Object Windows.Controls.StackPanel
+                $right.Orientation = 'Horizontal'
+                $from = New-SettingTimeBox "$title, from"; $until = New-SettingTimeBox "$title, until"
+                $from.Box.Text, $until.Box.Text = '22:00', '07:00'
+                $to = New-UiText 'to' '' 'Text2'
+                $to.VerticalAlignment = 'Center'; $to.Margin = '10,0'
+                $Editor.Until = $until.Box
+                $Editor.Switch = New-Object Windows.Controls.Primitives.ToggleButton
+                $Editor.Switch.Style = Get-UiStyle 'Switch'; $Editor.Switch.Margin = '16,0,0,0'
+                [Windows.Automation.AutomationProperties]::SetName($Editor.Switch, $title)
+                $times = New-Object Windows.Controls.StackPanel
+                $times.Orientation = 'Horizontal'; $times.IsEnabled = $false
+                foreach ($c in $from.Root, $to, $until.Root) { [void]$times.Children.Add($c) }
+                $Editor.Switch.Tag = $times
+                foreach ($e in 'Checked', 'Unchecked') { Add-UiHandler $Editor.Switch $e { param($Source) $Source.Tag.IsEnabled = [bool]$Source.IsChecked } 'Settings' }
+                [void]$right.Children.Add($times); [void]$right.Children.Add($Editor.Switch)
+                $from.Box
+            } else { $below = New-Object Windows.Controls.TextBox; $below.Tag = $(if ($name -eq 'PushNotifyUrl') { 'https://' }); $below }
+        }
+    }
+    if ($control -is [Windows.FrameworkElement]) {
+        if (-not [Windows.Automation.AutomationProperties]::GetName($control)) { [Windows.Automation.AutomationProperties]::SetName($control, $title) }
+        [Windows.Automation.AutomationProperties]::SetHelpText($control, $Editor.Help)
+    }
+
+    # At the right: back to settings.psd1's value (there when it's another one), and the control.
+    $end = New-Object Windows.Controls.StackPanel
+    $end.Orientation = 'Horizontal'
+    $Editor.Reset = New-UiButton $Editor.ResetText 'LinkButton'
+    $Editor.Reset.Visibility = 'Collapsed'
+    $Editor.Reset.ToolTip = "Back to $(ConvertTo-SettingText $Editor.Base) (settings.psd1)"
+    [Windows.Automation.AutomationProperties]::SetName($Editor.Reset, "$($title): $($Editor.ResetText)")
+    Add-UiHandler $Editor.Reset 'Click' {
+        param($Source)
+        $ui = Get-UiRoot $Source; $editor = Find-SettingEditor $Source
+        Set-SettingEditor $editor $editor.Base
+        Update-SettingsView $ui $editor.Name
+        # The link is gone now: the keyboard goes on at the next control.
+        [void]$Source.MoveFocus((New-Object Windows.Input.TraversalRequest ([Windows.Input.FocusNavigationDirection]::Next)))
+    } 'Settings'
+    [void]$end.Children.Add($Editor.Reset)
+    if ($right) { $right.VerticalAlignment = 'Center'; $Editor.Reset.Margin = '0,0,16,0'; [void]$end.Children.Add($right) }
+    $icon = if ($look) { $look[0] } else { 0xE713 }
+    # ("0 = never" stays on one line.)
+    $text = $Editor.Help -replace '\b([01]) = ', "`$1$([char]0xA0)=$([char]0xA0)"
+    $card = New-UiCard -Icon $icon -Title $title -Help $text -Control $end -Below $below
+    [Windows.Automation.AutomationProperties]::SetName($end, '')
+    $card.Root.ToolTip = "$name in settings.psd1"
+    [Windows.Controls.ToolTipService]::SetInitialShowDelay($card.Root, 800)
+    $Editor.Card = $card
+    $Editor.Control = $control
+    Set-SettingEditor $Editor $Editor.Value
+    $Editor.Slot.Child = $card.Root
+    Set-SettingMark $Editor
+}
+
+# At the end of Cleanup: runs the cleanup now.
+function Add-CleanupCard($Ui, $Editor) {
+    $card = New-UiCard -Icon 0xEA99 -Title $Editor.Title -Help $Editor.Help -ButtonText 'Clean up now'
+    $total = New-UiText 'Measuring how much space they take up...' 'Caption' 'Text'
+    $total.Margin = '0,6,0,0'
+    [void]$card.Help.Parent.Children.Add($total)
+    $Editor.Card = $card; $Editor.Slot.Child = $card.Root
+    $Ui.CleanupButton = $card.Button; $Ui.CleanupTotal = $total; $Ui.CleanupFact = $card.Fact
+    Add-UiHandler $card.Button 'Click' { param($Source) Start-SettingsCleanup (Get-UiRoot $Source) } 'Settings (cleanup)'
+    if ($Ui.Root) { Start-SettingsMeasure $Ui }
+}
+
+# ----- The window -----
+
+# Builds the window, filled with $Current; Reset puts a setting back to $Base (settings.psd1).
+# Returns @{ Window; Editors (name -> editor); Sections (name -> @{ Panel; Editors; Nav; Count; Head });
+# Section (the one shown); SaveButton; Bar; Unsaved; Note; Search; Found; ... }. Show-SettingsWindow shows it.
+function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[]]$StepNames = @(), [switch]$Dark = (Test-DarkMode)) {
+    $theme = @{}; if ($PSBoundParameters.ContainsKey('Dark')) { $theme.Dark = $Dark }
+    $ui = New-UiWindow -Title 'Update Windows - settings' -Width 1116 -Height 720 -MinWidth 860 -MinHeight 560 @theme -Xaml @'
+<Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition x:Name="NavColumn" Width="248"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <DockPanel x:Name="NavPanel" Margin="8,8,8,4">
+    <Grid x:Name="SearchPlace" DockPanel.Dock="Top" Margin="4,0,4,12">
+      <Grid x:Name="SearchBox"><TextBox x:Name="Search" Tag="Find a setting" Padding="8,0,28,0" AutomationProperties.Name="Find a setting"/>
+        <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="12" Foreground="{DynamicResource Text2}" HorizontalAlignment="Right" Margin="0,0,11,0" IsHitTestVisible="False"/></Grid>
+    </Grid>
+    <StackPanel x:Name="NavBottom" DockPanel.Dock="Bottom"/>
+    <ScrollViewer Style="{StaticResource PageScroll}"><StackPanel x:Name="NavTop"/></ScrollViewer>
+  </DockPanel>
+  <Grid Grid.Column="1">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid x:Name="SearchTop" Margin="24,8,32,4"/>
+    <ScrollViewer x:Name="Scroll" Grid.Row="1" Style="{StaticResource PageScroll}">
+      <Grid Margin="24,8,32,24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="1000"/></Grid.ColumnDefinitions>
+        <StackPanel x:Name="PageHost"><TextBlock x:Name="Found" Style="{StaticResource Title}" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock x:Name="FoundHint" Style="{StaticResource Lead}"/><Border Height="14"/></StackPanel>
+      </Grid>
+    </ScrollViewer>
+    <Border x:Name="Bar" Grid.Row="2" Style="{StaticResource BarBorder}" Visibility="Collapsed"><DockPanel Margin="24,12,32,12">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+        <Button x:Name="SaveButton" Style="{StaticResource AccentButton}" Content="Save" MinWidth="72" IsDefault="True"/>
+        <Button x:Name="CancelButton" Content="Cancel" MinWidth="72" Margin="8,0,0,0" ToolTip="Close without saving"/>
+      </StackPanel>
+      <StackPanel VerticalAlignment="Center"><TextBlock x:Name="Unsaved" LineHeight="20" AutomationProperties.LiveSetting="Polite"/><TextBlock x:Name="Note" Style="{StaticResource Caption}"/></StackPanel>
+    </DockPanel></Border>
+  </Grid>
+</Grid>
+'@
+    foreach ($n in 'NavColumn', 'NavPanel', 'SearchPlace', 'SearchBox', 'Search', 'SearchTop', 'NavTop', 'NavBottom', 'Scroll', 'PageHost', 'Found', 'FoundHint', 'Bar', 'SaveButton', 'CancelButton', 'Unsaved', 'Note') { $ui[$n] = $ui.Window.FindName($n) }
+    # (NavWords, StepGrids and Compact are what Set-MenuLayout works with.)
+    $ui.NavWords = @(); $ui.StepGrids = @(); $ui.Compact = $null
+    $ui.Editors = [ordered]@{}; $ui.Sections = [ordered]@{}; $ui.Section = $null; $ui.All = @()
+    $ui.Base = $Base; $ui.Settings = $Current; $ui.Busy = $false; $ui.Close = $false; $ui.SavedValues = $null; $ui.NoteText = ''
+    $ui.Root = $null; $ui.MainPath = $null; $ui.LocalPath = $null   # Show-SettingsWindow
+    $ui.CleanupButton = $null; $ui.CleanupTotal = $null; $ui.CleanupFact = $null; $ui.Timer = $null
+
+    foreach ($name in $Help.Keys) {
+        $section = $Help[$name].Section
+        if (-not $ui.Sections.Contains($section)) { Add-SettingsSection $ui $section }
+        $look = $SettingCards[$name]
+        $e = @{ Name = $name; Section = $section; Kind = Get-SettingKind $name; Steps = $StepNames; Title = Get-SettingTitle $name; Control = $null; Card = $null }
+        $e.Help = if ($look -and $look[3]) { $look[3] } else { "$($Help[$name].Help)" }
+        if ($e.Kind -eq 'list' -and $name -ne 'DisabledSteps') { $e.Help = "$($e.Help) One per line.".Trim() }
+        $e.Base = ConvertTo-EditorValue $name $e.Kind $Base[$name] $StepNames
+        $e.Value = ConvertTo-EditorValue $name $e.Kind $Current[$name] $StepNames
+        $e.BaseText = ConvertTo-SettingText $e.Base
+        $e.OpenedText = ConvertTo-SettingText $e.Value
+        $e.SavedText = $e.OpenedText
+        $e.ResetText = Get-ResetText $e
+        $choices = if ($e.Kind -eq 'choice') { "$($SettingChoiceTexts[$name].Values)" }
+        # What the search looks through.
+        $e.Text = "$name $(Get-SettingLabel $name) $($e.Title) $($e.Help) $($Help[$name].Help) $choices"
+        $ui.Editors[$name] = $e
+        Add-SettingSlot $ui $e
+    }
+    if ($ui.Sections.Contains('Cleanup')) {
+        Add-SettingSlot $ui @{
+            Name = ''; Section = 'Cleanup'; Title = 'Clean up now'; Text = 'clean up now cleanup disk'
+            Help = 'Runs the "Disk cleanup" step now, with the settings above: old temp files and Windows Update downloads, ' +
+                   'crash dumps, old Recycle Bin items, package caches and old Windows components. It opens in a window of its own.'
+        }
+    }
+
+    # Bottom left. Import: a file like the exported ones into the window (Save keeps it).
+    foreach ($b in @(@('ImportButton', 0xE8B5, 'Import...', 'Load settings from a file exported on this or another PC. Save keeps them.'),
+                     @('ExportButton', 0xEDE1, 'Export...', 'Save the settings in this window that differ from the defaults to a file, to use on another PC.'),
+                     @('DefaultsButton', 0xE72C, 'Restore all defaults', "Put every setting back to settings.psd1's value. Save keeps them."))) {
+        $button = New-Object Windows.Controls.Button
+        $button.Style = Get-UiStyle 'NavButton'
+        Set-MenuNavContent $ui $button $b[1] $b[2]
+        [Windows.Automation.AutomationProperties]::SetHelpText($button, $b[3])
+        $button.ToolTip = $b[3]
+        $ui[$b[0]] = $button
+        [void]$ui.NavBottom.Children.Add($button)
+    }
+    Add-UiHandler $ui.ImportButton 'Click' { param($Source) Import-SettingsForm (Get-UiRoot $Source) } 'Settings (import)'
+    Add-UiHandler $ui.ExportButton 'Click' { param($Source) Export-SettingsForm (Get-UiRoot $Source) } 'Settings (export)'
+    Add-UiHandler $ui.DefaultsButton 'Click' { param($Source) Reset-SettingsForm (Get-UiRoot $Source) } 'Settings'
+    Add-UiHandler $ui.SaveButton 'Click' { param($Source) $ui = Get-UiRoot $Source; if (Save-SettingsForm $ui) { $ui.Close = $true; $ui.Window.Close() } } 'Settings (save)'
+    Add-UiHandler $ui.CancelButton 'Click' { param($Source) $ui = Get-UiRoot $Source; $ui.Close = $true; $ui.Window.Close() } 'Settings'
+    # (Stays open if the question can't be asked: Cancel still closes it.)
+    Add-UiHandler $ui.Window 'Closing' { param($Source, $E) $E.Cancel = $true; $E.Cancel = -not (Confirm-SettingsClose $Source.Tag) } 'Settings (close)'
+
+    # Whatever changes in a card bubbles up to the page.
+    $invoke = ${function:Invoke-UiHandler}
+    $changed = {
+        param($Source, $E)
+        $ui = $Source.Tag
+        if ($ui.Busy) { return }
+        $editor = Find-SettingEditor $E.Source
+        if ($editor -and $editor.Control) { Update-SettingsView $ui $editor.Name }
+    }
+    $ui.PageHost.Tag = $ui
+    $on = { param($a, $b) & $invoke $a $b $changed 'Settings' }.GetNewClosure()
+    $ui.PageHost.AddHandler([Windows.Controls.Primitives.TextBoxBase]::TextChangedEvent, [Windows.Controls.TextChangedEventHandler]$on)
+    $ui.PageHost.AddHandler([Windows.Controls.Primitives.Selector]::SelectionChangedEvent, [Windows.Controls.SelectionChangedEventHandler]$on)
+    $ui.PageHost.AddHandler([Windows.Controls.Primitives.ToggleButton]::CheckedEvent, [Windows.RoutedEventHandler]$on)
+    $ui.PageHost.AddHandler([Windows.Controls.Primitives.ToggleButton]::UncheckedEvent, [Windows.RoutedEventHandler]$on)
+
+    Add-UiHandler $ui.Search 'TextChanged' { param($Source) [void](Set-SettingsFilter (Get-UiRoot $Source) $Source.Text) } 'Settings search'
+    # Ctrl+F searches, and Enter there goes to the first one found. Esc ends the search, or else closes
+    # the window (an open list handles its own Esc before it gets here).
+    Add-UiHandler $ui.Window 'PreviewKeyDown' {
+        param($Source, $E)
+        $ui = $Source.Tag
+        if ("$($E.Key)" -eq 'F' -and "$([Windows.Input.Keyboard]::Modifiers)" -eq 'Control') { [void]$ui.Search.Focus(); $ui.Search.SelectAll(); $E.Handled = $true }
+        elseif ("$($E.Key)" -eq 'Return' -and $ui.Search.IsKeyboardFocused) {
+            $E.Handled = $true
+            $first = @($ui.All | Where-Object { $_.Hit })[0]
+            if ($ui.Search.Text.Trim() -and $first) { [void]$first.Slot.MoveFocus((New-Object Windows.Input.TraversalRequest ([Windows.Input.FocusNavigationDirection]::First))) }
+        }
+    } 'Settings'
+    Add-UiHandler $ui.Window 'KeyDown' {
+        param($Source, $E)
+        if ("$($E.Key)" -ne 'Escape') { return }
+        $E.Handled = $true
+        if ($Source.Tag.Search.Text) { $Source.Tag.Search.Text = '' } else { $Source.Close() }
+    } 'Settings'
+    Add-UiHandler $ui.Window 'SizeChanged' { param($Source) Set-SettingsLayout $Source.Tag $Source.ActualWidth } 'Settings'
+    Set-SettingsLayout $ui $ui.Window.Width
+    Update-SettingsView $ui
+    Show-SettingsSection $ui @($ui.Sections.Keys)[0]
+    $ui
+}
+
+# "Reset to 120", or just "Reset" (the link's tooltip says the value) when that would be long.
+function Get-ResetText($Editor) {
+    $v = $Editor.Base
+    $text = switch ($Editor.Kind) {
+        'bool' { if ($v) { 'on' } else { 'off' } }
+        'choice' { if ($SettingChoiceTexts[$Editor.Name].$v) { $SettingChoiceTexts[$Editor.Name].$v } else { "$v" } }
+        'days' { if ($v.Count -eq 1) { $v[0] } }
+        { $_ -in 'int', 'time' } { "$v" }
+    }
+    if ($text -and $text.Length -le 12) { "Reset to $text" } else { 'Reset' }
+}
+
+# A section: its entry at the left, and its (still empty) page.
+function Add-SettingsSection($Ui, [string]$Name) {
+    $nav = New-Object Windows.Controls.RadioButton
+    $nav.Style = Get-UiStyle 'NavItem'; $nav.GroupName = 'Sections'; $nav.Tag = $Name
+    Set-MenuNavContent $Ui $nav $(if ($SettingSectionIcons[$Name]) { $SettingSectionIcons[$Name] } else { 0xE713 }) $Name
+    # The number of settings changed (or found) at the right.
+    $row = $nav.Content
+    $nav.Content = $null
+    $line = New-Object Windows.Controls.DockPanel
+    $count = New-UiText '' 'Caption'
+    $count.FontWeight = 'Normal'; $count.VerticalAlignment = 'Center'; $count.Margin = '8,0,0,0'
+    [Windows.Controls.DockPanel]::SetDock($count, 'Right')
+    [void]$line.Children.Add($count); [void]$line.Children.Add($row)
+    $nav.Content = $line
+    Add-UiHandler $nav 'Click' { param($Source) $ui = Get-UiRoot $Source; $ui.Search.Text = ''; Show-SettingsSection $ui $Source.Tag } 'Settings'
+    [void]$Ui.NavTop.Children.Add($nav)
+
+    $panel = New-Object Windows.Controls.StackPanel
+    $panel.Visibility = 'Collapsed'
+    $head = New-UiText $Name 'Title'
+    $head.Margin = '0,0,0,14'
+    [void]$panel.Children.Add($head)
+    [void]$Ui.PageHost.Children.Add($panel)
+    $Ui.Sections[$Name] = @{ Name = $Name; Panel = $panel; Head = $head; Nav = $nav; Count = $count; Editors = @() }
+}
+
+# The place of a setting's card on its section's page.
+function Add-SettingSlot($Ui, $Editor) {
+    $Editor.Slot = New-Object Windows.Controls.Border
+    $Editor.Slot.Tag = $Editor
+    $Editor.Hit = $true
+    [void]$Ui.Sections[$Editor.Section].Panel.Children.Add($Editor.Slot)
+    $Ui.Sections[$Editor.Section].Editors += $Editor
+    $Ui.All += $Editor
+}
+
+function Set-SettingsLayout($Ui, [double]$Width) {
+    Set-MenuLayout $Ui $Width
+    # Wider than the menu's, for the counts.
+    if (-not $Ui.Compact) { $Ui.NavColumn.Width = New-Object Windows.GridLength 280 }
+    foreach ($s in $Ui.Sections.Values) { $s.Count.Visibility = if ($Ui.Compact) { 'Collapsed' } else { 'Visible' } }
+    Set-SettingsTips $Ui
+}
+
+# Narrow, only the icons are there: their tooltips say the rest.
+function Set-SettingsTips($Ui) {
+    foreach ($s in $Ui.Sections.Values) { $s.Nav.ToolTip = if ($Ui.Compact) { "$($s.Name)$(if ($s.Count.Text) { ", $($s.Count.Text)" })" } }
+    foreach ($b in $Ui.ImportButton, $Ui.ExportButton, $Ui.DefaultsButton) {
+        $help = [Windows.Automation.AutomationProperties]::GetHelpText($b)
+        $b.ToolTip = if ($Ui.Compact) { "$([Windows.Automation.AutomationProperties]::GetName($b)) $help" } else { $help }
+    }
+}
+
+# Shows one section.
+function Show-SettingsSection($Ui, [string]$Name) {
+    $Ui.Section = $Name
+    $s = $Ui.Sections[$Name]
+    Show-SettingCards $Ui $s.Editors
+    foreach ($e in $s.Editors) { $e.Slot.Visibility = 'Visible' }
+    $s.Head.Style = Get-UiStyle 'Title'; $s.Head.Margin = '0,0,0,14'
+    foreach ($o in $Ui.Sections.Values) { $o.Panel.Visibility = if ($o -eq $s) { 'Visible' } else { 'Collapsed' } }
+    foreach ($c in 0..2) { $Ui.PageHost.Children[$c].Visibility = 'Collapsed' }
+    $s.Nav.IsChecked = $true
+    $Ui.Scroll.ScrollToTop()
+}
+
+# Makes the cards that aren't there yet (without taking that for changes).
+function Show-SettingCards($Ui, $Editors) {
+    $was = $Ui.Busy
+    $Ui.Busy = $true
+    try { foreach ($e in $Editors) { Add-SettingCard $Ui $e } } finally { $Ui.Busy = $was }
+}
+
+# Goes to a setting.
+function Show-Setting($Ui, [string]$Name) {
+    $e = $Ui.Editors[$Name]
+    $Ui.Search.Text = ''
+    Show-SettingsSection $Ui $e.Section
+    Update-UiNow
+    $e.Slot.BringIntoView()
+    [void]$e.Slot.MoveFocus((New-Object Windows.Input.TraversalRequest ([Windows.Input.FocusNavigationDirection]::First)))
+}
+
+# Shows only the settings whose name or help has every word of $Text, from all sections (with none:
+# the section shown before), and says how many in each section. Returns the names shown.
+function Set-SettingsFilter($Ui, [string]$Text) {
+    $words = @("$Text".Trim() -split '\s+' | Where-Object { $_ })
+    foreach ($e in $Ui.All) { $e.Hit = -not @($words | Where-Object { $e.Text.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count }
+    $shown = @($Ui.All | Where-Object { $_.Hit -and $_.Name } | ForEach-Object { $_.Name })
+    $Ui.Searching = $words.Count -gt 0
+    if (-not $words.Count) { Show-SettingsSection $Ui $Ui.Section; Update-SettingsCounts $Ui; return $shown }
+
+    $hits = @($Ui.All | Where-Object { $_.Hit })
+    Show-SettingCards $Ui $hits
+    foreach ($e in $Ui.All) { $e.Slot.Visibility = if ($e.Hit) { 'Visible' } else { 'Collapsed' } }
+    $first = $true
+    foreach ($s in $Ui.Sections.Values) {
+        $any = @($s.Editors | Where-Object { $_.Hit }).Count -gt 0
+        $s.Panel.Visibility = if ($any) { 'Visible' } else { 'Collapsed' }
+        $s.Head.Style = Get-UiStyle 'Heading'
+        $s.Head.Margin = if ($any -and $first) { '0,0,0,8' } else { '0,20,0,8' }
+        if ($any) { $first = $false }
+        $s.Nav.IsChecked = $false
+    }
+    $Ui.Found.Text = if ($hits.Count) { "$($hits.Count) found" } else { 'Nothing found' }
+    $Ui.FoundHint.Text = if ($hits.Count) { '' } else { 'Try another word, or fewer of them.' }
+    $Ui.FoundHint.ClearValue([Windows.UIElement]::VisibilityProperty)
+    foreach ($c in 0, 2) { $Ui.PageHost.Children[$c].Visibility = 'Visible' }
+    $Ui.Scroll.ScrollToTop()
+    Update-SettingsCounts $Ui
+    $shown
+}
+
+# After values changed ($Names; none: maybe all of them): the reset links, the counts and the bar.
+function Update-SettingsView($Ui, [string[]]$Names) {
+    foreach ($n in $(if ($Names) { $Names } else { @($Ui.Editors.Keys) })) {
+        $e = $Ui.Editors[$n]
+        $text = ConvertTo-SettingText (Read-SettingEditor $e)
+        $e.Changed = $text -cne $e.BaseText
+        $e.Unsaved = $text -cne $e.SavedText
+        Set-SettingMark $e
+    }
+    Update-SettingsCounts $Ui
+    $n = @($Ui.Editors.Values | Where-Object { $_.Unsaved }).Count
+    $Ui.UnsavedCount = $n
+    $Ui.Unsaved.Text = if ($n) { "$n unsaved change$(if ($n -ne 1) { 's' })" } else { 'Nothing to save' }
+    if ($Names -and -not $n) { $Ui.NoteText = '' }
+    $Ui.Note.Text = if ($Ui.NoteText) { $Ui.NoteText } else { 'Saved to settings.local.psd1, for this PC only.' }
+    Set-UiColor $Ui.Note 'Foreground' $(if ($Ui.NoteText) { 'Warning' } else { 'Text2' })
+    $Ui.SaveButton.IsEnabled = $n -gt 0
+    $Ui.Bar.Visibility = if ($n -or $Ui.NoteText) { 'Visible' } else { 'Collapsed' }
+}
+
+function Set-SettingMark($Editor) { if ($Editor.Reset) { $Editor.Reset.Visibility = if ($Editor.Changed) { 'Visible' } else { 'Collapsed' } } }
+
+# At the left: how many settings differ from the defaults, or during a search, how many it found.
+function Update-SettingsCounts($Ui) {
+    foreach ($s in $Ui.Sections.Values) {
+        $n = @($s.Editors | Where-Object { if ($Ui.Searching) { $_.Hit } else { $_.Changed } }).Count
+        $s.Count.Text = if ($n) { "$n $(if ($Ui.Searching) { 'found' } else { 'changed' })" } else { '' }
+        [Windows.Automation.AutomationProperties]::SetName($s.Nav, "$($s.Name)$(if ($n) { ", $($s.Count.Text)" })")
+    }
+    Set-SettingsTips $Ui
+}
+
+# Every setting to the value in $Values, in the window only: Save keeps them. $Note says so in the bar.
+function Set-SettingsForm($Ui, $Values, [string]$Note) {
+    $Ui.Busy = $true
+    try { foreach ($e in $Ui.Editors.Values) { Set-SettingEditor $e $Values[$e.Name] } } finally { $Ui.Busy = $false }
+    $Ui.NoteText = $Note
+    Update-SettingsView $Ui
+}
+
+function Reset-SettingsForm($Ui) { Set-SettingsForm $Ui $Ui.Base 'Defaults set: Save keeps them.' }
+
+# ----- What the buttons do -----
+
+# The values in the window, or nothing when some don't fit: then it says which, and goes to the first.
+function Get-CheckedSettings($Ui) {
+    $r = Get-SettingsFormValues $Ui.Editors
+    if (-not $r.Problems.Count) { return $r.Values }
+    $list = ($r.Problems.Keys | ForEach-Object { "- $(Get-SettingTitle $_): $($r.Problems[$_])" }) -join "`n"
+    [void](Show-Message @($Ui.Window, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning'))
+    Show-Setting $Ui @($r.Problems.Keys)[0]
+}
+
+# Writes settings.local.psd1. True when that worked.
+function Save-SettingsForm($Ui) {
+    $values = Get-CheckedSettings $Ui
+    if (-not $values) { return $false }
+    try { [void](Save-LocalSettings $Ui.LocalPath $values $Ui.Base) }
+    catch { [void](Show-Message @($Ui.Window, "Couldn't save settings.local.psd1: $_", 'Settings', 'OK', 'Error')); return $false }
+    $Ui.SavedValues = $values
+    foreach ($e in $Ui.Editors.Values) { $e.SavedText = ConvertTo-SettingText $values[$e.Name] }
+    $Ui.NoteText = ''
+    Update-SettingsView $Ui
+    $true
+}
+
+# Whether the window may close: with unsaved changes it asks what to do with them.
+function Confirm-SettingsClose($Ui) {
+    if ($Ui.Close -or -not $Ui.UnsavedCount) { return $true }
+    $n = $Ui.UnsavedCount
+    $answer = Show-Message @($Ui.Window, "Save your changes?`n`n$n setting$(if ($n -ne 1) { 's' }) changed and not saved yet.", 'Settings', 'YesNoCancel', 'Question') -Labels @{ Yes = 'Save'; No = "Don't save" }
+    if ($answer -eq 'Yes') { return Save-SettingsForm $Ui }
+    $answer -eq 'No'
+}
+
+$SettingsFileFilter = 'Settings (*.psd1)|*.psd1|All files (*.*)|*.*'
+
+function Export-SettingsForm($Ui) {
+    $values = Get-CheckedSettings $Ui
+    if (-not $values) { return }
+    $dialog = New-Object Microsoft.Win32.SaveFileDialog
+    $dialog.Filter = $SettingsFileFilter; $dialog.FileName = "update-windows-settings-$env:COMPUTERNAME.psd1"
+    try {
+        if (-not $dialog.ShowDialog($Ui.Window)) { return }
+        $names = @(Save-LocalSettings $dialog.FileName $values $Ui.Base @(
+            "# Update Windows settings exported from $env:COMPUTERNAME on $(Get-Date -Format 'yyyy-MM-dd')."
+            '# Import them in the settings window (Import...), or copy this file to settings.local.psd1.'))
+        [void](Show-Message @($Ui.Window, "Exported $($names.Count) setting(s) that differ from the defaults to:`n$($dialog.FileName)", 'Settings', 'OK', 'Information'))
+    } catch { [void](Show-Message @($Ui.Window, "Couldn't export the settings: $_", 'Settings', 'OK', 'Error')) }
+}
+
+function Import-SettingsForm($Ui) {
+    $dialog = New-Object Microsoft.Win32.OpenFileDialog
+    $dialog.Filter = $SettingsFileFilter
+    try {
+        if (-not $dialog.ShowDialog($Ui.Window)) { return }
+        $r = Import-SettingsFile $dialog.FileName $Ui.MainPath
+        Set-SettingsForm $Ui $r.Values 'Imported: Save keeps it.'
+        if ($r.Problems.Count) {
+            [void](Show-Message @($Ui.Window, "Imported, except:`n`n$(($r.Problems | ForEach-Object { "- $_" }) -join "`n")", 'Settings', 'OK', 'Warning'))
+        }
+    } catch { [void](Show-Message @($Ui.Window, "Couldn't import the settings: $_", 'Settings', 'OK', 'Error')) }
+}
+
+# "Clean up now": a run of the Disk cleanup step only. It reads the saved settings, so offer to save
+# changes first.
+function Start-SettingsCleanup($Ui) {
+    if ($Ui.UnsavedCount) {
+        $answer = Show-Message @($Ui.Window, 'Save your changes first? The cleanup uses the saved settings.', 'Settings', 'YesNoCancel', 'Question')
+        if ($answer -eq 'Cancel') { return }
+        if ($answer -eq 'Yes' -and -not (Save-SettingsForm $Ui)) { return }
+    }
+    Start-UpdateScript (Join-Path $Ui.Root 'update.ps1') @('-Only', 'Disk cleanup') $false
+}
+
+# How much space what the cleanup cleans takes up, measured in the background (a few seconds).
+function Start-SettingsMeasure($Ui) {
+    $Ui.CleanupJob = Start-CleanupSizes $Ui.Settings
+    $Ui.CleanupFact.Text = 'Measuring...'
+    $Ui.Timer = New-Object Windows.Threading.DispatcherTimer
+    $Ui.Timer.Interval = [timespan]::FromSeconds(1); $Ui.Timer.Tag = $Ui
+    $Ui.Timer.add_Tick({
+        param($Source)
+        try {
+            $sizes = Receive-CleanupSizes $Source.Tag.CleanupJob
+            if ($null -eq $sizes) { return }
+            $Source.Stop()
+            Set-SettingsCleanupSize $Source.Tag $sizes
+        } catch { $Source.Stop(); Write-WindowError 'Settings (cleanup size)' $_ }
+    })
+    $Ui.Timer.Start()
+}
+function Set-SettingsCleanupSize($Ui, $Sizes) {
+    $Ui.CleanupTotal.Text = Format-CleanupTotal $Sizes
+    $Ui.CleanupFact.Text = "Frees about $(Format-Size ($Sizes | Measure-Object Freeable -Sum).Sum)"
 }
 
 function Show-SettingsWindow([string]$Root) {
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    [Windows.Forms.Application]::EnableVisualStyles()
     $mainPath = Join-Path $Root 'settings.psd1'
     $localPath = Join-Path $Root 'settings.local.psd1'
     $base = Read-Settings $mainPath $null
     $current = Read-Settings $mainPath $localPath
     $ui = New-SettingsForm (Get-SettingsHelp $mainPath) $current $base (Get-StepNames $Root)
-    $form = $ui.Form; $editors = $ui.Editors
-    $ui.Search.add_TextChanged({ [void](Set-SettingsFilter $ui $ui.Search.Text) })
-
-    # No GetNewClosure here: the handler runs inside this function (during ShowDialog), so it sees
-    # these variables and the script's functions; a closure would see neither of the functions.
-    $ui.SaveButton.add_Click({
-        $r = Get-SettingsFormValues $editors
-        if ($r.Problems.Count) {
-            $list = ($r.Problems.Keys | ForEach-Object { "- $(Get-SettingLabel $_): $($r.Problems[$_])" }) -join "`n"
-            [void](Show-Message @($form, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning'))
-            return
-        }
-        try { [void](Save-LocalSettings $localPath $r.Values $base) }
-        catch { [void](Show-Message @($form, "Couldn't save settings.local.psd1: $_", 'Settings', 'OK', 'Error')); return }
-        $form.Tag = $r.Values
-        $form.DialogResult = 'OK'
-    })
-
-    $fileFilter = 'Settings (*.psd1)|*.psd1|All files (*.*)|*.*'
-    $ui.ExportButton.add_Click({
-        $r = Get-SettingsFormValues $editors
-        if ($r.Problems.Count) {
-            $list = ($r.Problems.Keys | ForEach-Object { "- $(Get-SettingLabel $_): $($r.Problems[$_])" }) -join "`n"
-            [void](Show-Message @($form, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning'))
-            return
-        }
-        $dialog = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = $fileFilter; FileName = "update-windows-settings-$env:COMPUTERNAME.psd1" }
-        try {
-            if ($dialog.ShowDialog($form) -ne 'OK') { return }
-            $names = @(Save-LocalSettings $dialog.FileName $r.Values $base @(
-                "# Update Windows settings exported from $env:COMPUTERNAME on $(Get-Date -Format 'yyyy-MM-dd')."
-                '# Import them in the settings window (Import...), or copy this file to settings.local.psd1.'))
-            [void](Show-Message @($form, "Exported $($names.Count) setting(s) that differ from the defaults to:`n$($dialog.FileName)", 'Settings', 'OK', 'Information'))
-        } catch { [void](Show-Message @($form, "Couldn't export the settings: $_", 'Settings', 'OK', 'Error')) }
-        finally { $dialog.Dispose() }
-    })
-    $ui.ImportButton.add_Click({
-        $dialog = New-Object Windows.Forms.OpenFileDialog -Property @{ Filter = $fileFilter }
-        try {
-            if ($dialog.ShowDialog($form) -ne 'OK') { return }
-            $r = Import-SettingsFile $dialog.FileName $mainPath
-            foreach ($n in @($editors.Keys)) { & $editors[$n].Set $r.Values[$n] }
-            $ui.Note.Text = 'Imported: Save keeps it.'
-            $ui.Note.ForeColor = Get-ThemeColor ([Drawing.Color]::FromArgb(154, 103, 0))
-            if ($r.Problems.Count) {
-                [void](Show-Message @($form, "Imported, except:`n`n$(($r.Problems | ForEach-Object { "- $_" }) -join "`n")", 'Settings', 'OK', 'Warning'))
-            }
-        } catch { [void](Show-Message @($form, "Couldn't import the settings: $_", 'Settings', 'OK', 'Error')) }
-        finally { $dialog.Dispose() }
-    })
-
-    # "Clean up now": a run of the Disk cleanup step only. It reads the saved settings, so offer to
-    # save changes first.
-    if ($ui.CleanupButton) {
-        $ui.CleanupButton.add_Click({
-            $r = Get-SettingsFormValues $editors
-            $saved = Read-Settings $mainPath $localPath
-            if ((Get-ChangedSettings $r.Values $saved).Count) {
-                $answer = (Show-Message @($form, "Save your changes first? The cleanup uses the saved settings.", 'Settings', 'YesNoCancel', 'Question'))
-                if ($answer -eq 'Cancel') { return }
-                if ($answer -eq 'Yes') {
-                    if ($r.Problems.Count) {
-                        $list = ($r.Problems.Keys | ForEach-Object { "- $(Get-SettingLabel $_): $($r.Problems[$_])" }) -join "`n"
-                        [void](Show-Message @($form, "Please fix these first:`n`n$list", 'Settings', 'OK', 'Warning'))
-                        return
-                    }
-                    try { [void](Save-LocalSettings $localPath $r.Values $base) }
-                    catch { [void](Show-Message @($form, "Couldn't save settings.local.psd1: $_", 'Settings', 'OK', 'Error')); return }
-                }
-            }
-            Start-UpdateScript (Join-Path $Root 'update.ps1') @('-Only', 'Disk cleanup') $false
-        })
-        # How much space what it cleans takes up, measured in the background (a few seconds).
-        $measure = @{ Job = Start-CleanupSizes $current }
-        $poll = New-Object Windows.Forms.Timer -Property @{ Interval = 1000 }
-        $poll.add_Tick({
-            try {
-                $sizes = Receive-CleanupSizes $measure.Job
-                if ($null -eq $sizes) { return }
-                $poll.Stop()
-                $ui.CleanupTotal.Text = Format-CleanupTotal $sizes
-            } catch { $poll.Stop(); Write-WindowError 'Settings (cleanup size)' $_ }
-        })
-        $poll.Start()
-        $form.add_FormClosed({ $poll.Dispose() })
-    }
-
-    if ($form.ShowDialog() -ne 'OK') { return }
-    $saved = $form.Tag
+    $ui.Root = $Root; $ui.MainPath = $mainPath; $ui.LocalPath = $localPath
+    try { [void](Show-UiWindow $ui) } finally { if ($ui.Timer) { $ui.Timer.Stop() } }
+    if (-not $ui.SavedValues) { return }
+    $saved = $ui.SavedValues
     Write-Host 'Settings saved to settings.local.psd1.' -ForegroundColor Green
 
     # A new schedule only applies once the task is registered again (that needs admin rights).
     $scheduleChanged = @('ScheduleDays', 'ScheduleTime', 'ScheduleWakePC') |
-        Where-Object { (ConvertTo-SettingText $saved[$_]) -ne (ConvertTo-SettingText $current[$_]) }
+        Where-Object { (ConvertTo-SettingText $saved[$_]) -ne $ui.Editors[$_].OpenedText }
     if (-not $scheduleChanged) { return }
     $scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
     $question = if ($scheduled) { 'The schedule changed. Apply it now? (Windows asks for admin rights.)' }
