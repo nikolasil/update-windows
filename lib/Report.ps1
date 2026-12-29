@@ -494,6 +494,7 @@ function Write-RunReport([hashtable]$Info) {
         'Computer'     = $env:COMPUTERNAME
         'Windows'      = $ctx.Windows
         'Last started' = $(if ($ctx.LastBoot) { "$($ctx.LastBoot.ToString('yyyy-MM-dd HH:mm')) ($(Format-Span ($finished - $ctx.LastBoot)) ago)" })
+        'Update Windows' = "version $(Get-AppVersion)"
         'PowerShell'   = "$($PSVersionTable.PSVersion)"
     }
     $b += '<h2 id="details">Run details</h2><div class="card"><table class="facts"><tbody>'

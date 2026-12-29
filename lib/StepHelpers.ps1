@@ -289,6 +289,7 @@ function Format-Size([double]$Bytes) {
 }
 
 # The rest, by topic (lib\helpers). They only define functions too.
+. (Join-Path $PSScriptRoot 'helpers\App.ps1')
 . (Join-Path $PSScriptRoot 'helpers\Apps.ps1')
 . (Join-Path $PSScriptRoot 'helpers\Browsers.ps1')
 . (Join-Path $PSScriptRoot 'helpers\Cleanup.ps1')

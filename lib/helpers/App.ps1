@@ -1,0 +1,75 @@
+# The tool itself: its version, where its data is, and getting a newer release (steps\005-self-update.ps1).
+#
+# There are two kinds of copies. One made by the installer (installer\) has a file named installed.txt:
+# its program is in Program Files, where only administrators can change it, and its data (settings.local.psd1
+# and update-logs) in the user's %LOCALAPPDATA%\Update Windows. Any other copy, such as one made with git,
+# keeps its data in its own folder.
+
+$AppRoot = Split-Path (Split-Path $PSScriptRoot)
+$ReleasesUrl = 'https://api.github.com/repos/nikolasil/update-windows/releases/latest'
+
+function Get-AppVersion([string]$Root = $AppRoot) {
+    $file = Join-Path $Root 'VERSION'
+    if (Test-Path -LiteralPath $file) { "$(Get-Content -LiteralPath $file -TotalCount 1)".Trim() } else { '' }
+}
+
+function Test-Installed([string]$Root = $AppRoot) { Test-Path -LiteralPath (Join-Path $Root 'installed.txt') }
+
+function Get-DataFolder([string]$Root = $AppRoot) {
+    if (Test-Installed $Root) { Join-Path $env:LOCALAPPDATA 'Update Windows' } else { $Root }
+}
+function Get-LocalSettingsPath([string]$Root = $AppRoot) { Join-Path (Get-DataFolder $Root) 'settings.local.psd1' }
+
+# ----- Newer releases, for a copy made by the installer -----
+
+# Whether version $New ('1.2.0', also 'v1.2.0') is newer than $Now. False when either isn't a version.
+function Test-NewerVersion([string]$New, [string]$Now) {
+    $a = $null; $b = $null
+    if (-not [version]::TryParse($New.TrimStart('v'), [ref]$a) -or -not [version]::TryParse($Now.TrimStart('v'), [ref]$b)) { return $false }
+    $a -gt $b
+}
+
+# The newest release on GitHub: @{ Version; Url (of the installer); Sha256; Name }. The checksum is the one
+# GitHub worked out when the file was uploaded. Url is $null when the release has no usable installer.
+function Get-LatestRelease {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $r = Invoke-RestMethod $ReleasesUrl -Headers @{ 'User-Agent' = 'update-windows'; Accept = 'application/vnd.github+json' } -TimeoutSec 30
+    $version = "$($r.tag_name)".TrimStart('v')
+    $asset = @($r.assets | Where-Object { $_.name -eq "UpdateWindows-Setup-$version.exe" })[0]
+    $ok = $asset -and "$($asset.browser_download_url)" -like 'https://github.com/nikolasil/update-windows/releases/download/*' -and "$($asset.digest)" -match '^sha256:([0-9a-f]{64})$'
+    @{ Version = $version; Name = "$($asset.name)"; Url = $(if ($ok) { "$($asset.browser_download_url)" }); Sha256 = $(if ($ok) { $Matches[1] }) }
+}
+
+# Downloads $Release's installer to the program's own folder (only administrators can change files there, so
+# nothing can swap it between the check and the installation) and returns its path. Throws, and leaves nothing,
+# when it isn't the file GitHub says it is.
+function Save-Release([hashtable]$Release, [string]$Root = $AppRoot) {
+    $dir = Join-Path $Root 'updates'
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $file = Join-Path $dir $Release.Name
+    $progress = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'   # the progress bar makes it many times slower
+    try {
+        Invoke-WebRequest $Release.Url -OutFile $file -UseBasicParsing -TimeoutSec 240
+        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Release.Sha256) { throw 'the download is not the file GitHub lists (its checksum differs)' }
+        $file
+    } catch {
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+        throw
+    } finally { $ProgressPreference = $progress }
+}
+
+# The installer a run downloaded, when it's newer than this copy; $null otherwise.
+function Get-WaitingUpdate([string]$Root = $AppRoot) {
+    if (-not (Test-Installed $Root)) { return $null }
+    $file = Get-ChildItem -LiteralPath (Join-Path $Root 'updates') -Filter 'UpdateWindows-Setup-*.exe' -File -ErrorAction SilentlyContinue | Select-Object -Last 1
+    if ($file -and $file.BaseName -match '-(\d+\.\d+\.\d+)$' -and (Test-NewerVersion $Matches[1] (Get-AppVersion $Root))) { $file.FullName }
+}
+
+# Starts the downloaded installer, without questions. At the very end of a run: it replaces the program's files.
+function Install-WaitingUpdate([string]$Root = $AppRoot) {
+    $file = Get-WaitingUpdate $Root
+    if (-not $file) { return }
+    Write-Host "Installing the new version of Update Windows ($(Split-Path $file -Leaf))..."
+    Start-Process $file -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+}

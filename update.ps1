@@ -33,6 +33,7 @@ param(
     [switch]$Tray,            # the status icon by the clock (tray.cmd)
     [switch]$Doctor,          # quick checks of what runs depend on (winget, internet, schedule, ...)
     [string]$Link,            # an update-windows: link (the report's Go back links)
+    [switch]$Quiet,           # with -Uninstall: don't ask, and leave the logs (the installer's uninstaller)
     [string]$Window           # one of the menu's windows by itself: Biggest, Duplicates, Logs, ...
 )
 
@@ -52,9 +53,12 @@ param(
 . (Join-Path $PSScriptRoot 'lib\Trends.ps1')
 . (Join-Path $PSScriptRoot 'lib\Presence.ps1')
 . (Join-Path $PSScriptRoot 'lib\Tray.ps1')
+. (Join-Path $PSScriptRoot 'lib\FirstStart.ps1')
+
+$DataFolder = Get-DataFolder $PSScriptRoot   # settings.local.psd1 and update-logs
 
 if ($History) {
-    $page = Join-Path $PSScriptRoot 'update-logs\History.html'
+    $page = Join-Path $DataFolder 'update-logs\History.html'
     if (Test-Path -LiteralPath $page) { Start-Process $page } else { Write-Host 'No runs recorded yet.' }
     exit
 }
@@ -68,11 +72,11 @@ if (-not $List -and -not $EditSettings -and -not $MorningSummary -and -not $Tray
 
 # Shared state for this run; the lib\ functions read and update it.
 $Run = @{
-    LogRoot    = Join-Path $PSScriptRoot 'update-logs'
+    LogRoot    = Join-Path $DataFolder 'update-logs'
     Started    = Get-Date
     Today      = Get-Date -Format 'yyyy-MM-dd'
     Month      = Get-Date -Format 'yyyy-MM'
-    Settings   = Read-Settings (Join-Path $PSScriptRoot 'settings.psd1') (Join-Path $PSScriptRoot 'settings.local.psd1')
+    Settings   = Read-Settings (Join-Path $PSScriptRoot 'settings.psd1') (Get-LocalSettingsPath $PSScriptRoot)
     Only       = Split-StepPatterns $Only
     Skip       = Split-StepPatterns $Skip
     Unattended = [bool]$Unattended
@@ -120,6 +124,9 @@ if ($Doctor) {
 # Problems in the settings files (a typo, a value that doesn't fit); the report lists them too.
 foreach ($p in $SettingProblems) { Write-Host $p -ForegroundColor Yellow }
 
+# The first time: what it does, and a few choices. The menu comes after.
+if (($Menu -or $Window -eq 'Dashboard') -and (Test-FirstStart $PSScriptRoot) -and -not (Show-FirstStart $PSScriptRoot)) { exit }
+
 if ($Menu) {
     Show-Menu $PSScriptRoot
     exit
@@ -146,7 +153,8 @@ if ($Unschedule) {
 }
 
 if ($Uninstall) {
-    Invoke-Uninstall $PSScriptRoot $Run.LogRoot
+    Invoke-Uninstall $PSScriptRoot $Run.LogRoot -Quiet:$Quiet
+    if ($Quiet) { exit }
     Read-Host 'Press Enter to close' | Out-Null
     exit
 }
@@ -267,7 +275,7 @@ try {
 
     # Look for newly installed things that could get a step of their own.
     $suggestions = @(); $newSuggestions = @()
-    if ($Settings.SuggestNewSteps) {
+    if ($Settings.SuggestNewSteps -and -not (Test-Installed $PSScriptRoot)) {
         try {
             $suggestions = @(Find-StepSuggestions $steps)
             $newSuggestions = @(Update-StepSuggestions (Join-Path $PSScriptRoot 'suggested-steps') $steps $suggestions)
@@ -365,5 +373,6 @@ try {
     Restore-ConsoleInput
     Exit-SingleRun
 }
+try { Install-WaitingUpdate $PSScriptRoot } catch { Write-Host "Couldn't install the new version of Update Windows: $_" -ForegroundColor Yellow }
 if ($info) { Invoke-RestartIfNeeded $info.Restart $Settings $Run.Unattended }
 Wait-ForUser 'Done. Press Enter to close'

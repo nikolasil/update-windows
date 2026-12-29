@@ -154,6 +154,8 @@ function Start-UpdateScript([string]$Script, [string[]]$Arguments, [bool]$Wait) 
 # nothing that asks first is done. Returns a message to show, or $null.
 function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scriptblock]$AskYesNo = { $false }) {
     $script = Join-Path $Root 'update.ps1'
+    # Installed: Windows' own way, which also removes the program.
+    if ($Item.Key -eq 'uninstall' -and (Test-Installed $Root)) { Start-Process (Join-Path $Root 'unins000.exe'); return $null }
     if ($Item.ContainsKey('Args')) { Start-UpdateScript $script $Item.Args ([bool]$Item.Wait); return $null }
     switch ($Item.Action) {
         'Only' {
@@ -247,7 +249,7 @@ function Get-MenuPages {
         @{ Name = 'Clean up'; Icon = 0xEA99; Lead = 'Free some space on this PC.' }
         @{ Name = 'Reports'; Icon = 0xE9F9; Lead = 'What the runs did, and what they found. The first three open in your browser.' }
         @{ Name = 'Fix and go back'; Icon = 0xE90F; Lead = 'When something stopped working, or an update did harm.' }
-        @{ Name = 'This tool'; Icon = 0xE7F8; Lead = 'When it runs, where it shows, and what starts with Windows.' }
+        @{ Name = 'This tool'; Icon = 0xE7F8; Lead = "When it runs, where it shows, and what starts with Windows. This is version $(Get-AppVersion)." }
     )
 }
 
@@ -1024,7 +1026,7 @@ function Update-MenuCleanup($Ui, [bool]$Running) {
         $sizes = Receive-CleanupSizes $c.Job
         if ($null -ne $sizes) { $c.Job = $null; $c.Total = Format-CleanupTotal $sizes; $c.Free = Format-Size ($sizes | Measure-Object Freeable -Sum).Sum }
     } elseif ($c.Due -and -not $Running) {
-        $settings = Read-Settings (Join-Path $Ui.Root 'settings.psd1') (Join-Path $Ui.Root 'settings.local.psd1')
+        $settings = Read-Settings (Join-Path $Ui.Root 'settings.psd1') (Get-LocalSettingsPath $Ui.Root)
         $c.Job = Start-CleanupSizes $settings
         $c.Due = $false
     }

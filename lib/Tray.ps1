@@ -559,6 +559,14 @@ function Update-TrayIcon([hashtable]$State) {
     elseif ($State.Timer) { $State.Timer.Interval = 20000 }
 }
 
+# Whether the tool was updated since this tray icon started: it then starts again, as the new version. (Not while
+# its panel is open, or the version file is missing for a moment during the update.)
+function Test-TrayOutdated([hashtable]$State) {
+    if ($State.Panel -and $State.Panel.Window.IsVisible) { return $false }
+    $now = Get-AppVersion $State.Root
+    [bool]($now -and $now -ne $State.Version)
+}
+
 # $LockName: one tray icon at a time.
 function Show-TrayIcon([string]$Root, [string]$LockName = 'Local\UpdateWindowsTray') {
     $single = New-Object Threading.Mutex($false, $LockName)
@@ -571,7 +579,7 @@ function Show-TrayIcon([string]$Root, [string]$LockName = 'Local\UpdateWindowsTr
     [Windows.Forms.Application]::add_ThreadException({ $E = $args[1]; Write-WindowError 'Tray icon' $E.Exception })
 
     # The handlers find everything here ($script:, as a window opened meanwhile has variables of its own).
-    $script:TrayState = @{ Root = $Root; Icon = New-Object Windows.Forms.NotifyIcon; Panel = $null; Menu = $null; Timer = $null; Cache = @{}; Look = ''; WasOpen = $false }
+    $script:TrayState = @{ Root = $Root; Icon = New-Object Windows.Forms.NotifyIcon; Panel = $null; Menu = $null; Timer = $null; Cache = @{}; Look = ''; WasOpen = $false; Version = Get-AppVersion $Root; Restart = $false }
     $tray = $script:TrayState.Icon
     $tray.add_MouseDown({ try { $script:TrayState.WasOpen = Test-TrayPanelOpen $script:TrayState } catch { Write-WindowError 'Tray icon' $_ } })
     $tray.add_MouseClick({
@@ -594,15 +602,17 @@ function Show-TrayIcon([string]$Root, [string]$LockName = 'Local\UpdateWindowsTr
         $timer = New-Object Windows.Forms.Timer
         $script:TrayState.Timer = $timer
         $timer.Interval = 20000
-        $timer.add_Tick({ try { Update-TrayIcon $script:TrayState } catch { Write-WindowError 'Tray icon' $_ } })
+        $timer.add_Tick({ try { if (Test-TrayOutdated $script:TrayState) { $script:TrayState.Restart = $true; [Windows.Forms.Application]::Exit(); return }; Update-TrayIcon $script:TrayState } catch { Write-WindowError 'Tray icon' $_ } })
         $timer.Start()
         [Windows.Forms.Application]::Run()
     } finally {
         if ($timer) { $timer.Dispose() }
         $tray.Visible = $false; $tray.Dispose()
         if ($script:TrayState.Panel) { $script:TrayState.Panel.Done = $true; $script:TrayState.Panel.Window.Close() }
+        $again = $script:TrayState.Restart
         $script:TrayState = $null
         $single.ReleaseMutex(); $single.Dispose()
+        if ($again) { Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Root 'update.ps1')`" -Tray" }
     }
 }
 $script:TrayState = $null
@@ -631,7 +641,7 @@ function Set-Shortcut([ValidateSet('Desktop', 'Tray')][string]$Which, [string]$R
     }
     $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
     $lnk.WorkingDirectory = $Root
-    $lnk.IconLocation = "$env:SystemRoot\System32\imageres.dll,229"
+    $lnk.IconLocation = Join-Path $Root 'lib\app.ico'
     if ($Which -eq 'Desktop') {
         $lnk.TargetPath = Join-Path $Root 'menu.cmd'
         $lnk.Description = 'Update Windows: update everything, check, reports, settings'
