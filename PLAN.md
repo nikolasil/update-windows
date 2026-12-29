@@ -365,9 +365,6 @@ OK since, so git's ownership check isn't stopping it. The item can be taken out 
 - Tag `v1.0.0` on today's `main`; add `CHANGELOG.md` with a section per version. Self-update shows
   the new version's section after updating. Signed tags come from the self-update item.
 
-### A LICENSE (S, needs your choice)
-- Pick one (MIT is the usual choice for a tool like this) and add `LICENSE`.
-
 ### See what the tests miss (S)
 - A CI job, weekly and on demand, that runs the tests one file after another with Pester's
   `CodeCoverage` on `lib\` and `steps\`, and uploads the JaCoCo report. It's slow in Windows
@@ -426,5 +423,5 @@ waiting in this run; for apps already waiting from earlier runs, look once and d
    `MenuWindows.ps1`, long functions.
 9. **Features.**
 
-**Your decisions needed:** the default for `NotifyWhen`, the licence, and whether to go ahead with
+**Your decisions needed:** the default for `NotifyWhen`, and whether to go ahead with
 the installed copy (step 7), which changes where the data lives.

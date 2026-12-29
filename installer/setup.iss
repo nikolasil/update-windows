@@ -56,7 +56,7 @@ Source: "..\update.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\settings.psd1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "installed.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; Last: the tray icon starts again when the version changes, so everything else is there by then.
 Source: "..\VERSION"; DestDir: "{app}"; Flags: ignoreversion

@@ -221,7 +221,7 @@ from that.
   add a test that builds each window without showing it.
 - [ ] **Versions and a changelog.** Tag releases and keep `CHANGELOG.md`, so self-update can say
   what the new version brings ("updated to v1.4: ...") and going back to an older one is easy.
-- [ ] **A LICENSE**, if the repository is public.
+- [x] **A LICENSE**, if the repository is public.
 - [ ] **See what the tests miss.** Turn on Pester's code coverage in `tests\Invoke-Tests.ps1`
   and upload the report from CI, to see which functions no test touches.
 - [x] **Keep the GitHub Actions current** with a `.github\dependabot.yml` for `github-actions`

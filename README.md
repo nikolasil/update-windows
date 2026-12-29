@@ -436,3 +436,7 @@ updated; add a test there when you add or change a step.
 
 To add a setting: add its default to `Get-DefaultSettings` in `lib\Session.ps1` and document it in
 `settings.psd1` (a test checks both).
+
+## License
+
+[MIT](LICENSE): use it, change it and share it freely, and keep the copyright notice.
