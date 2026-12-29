@@ -465,7 +465,7 @@ Describe 'Menu' {
     }
     Context 'the window' {
         BeforeAll {
-            Mock Get-ScheduledTask { }
+            Mock Get-UpdateTask { }
             Mock Get-UpdateTaskStatus { 'Not scheduled.' }
             Mock Test-Shortcut { $false }
             Mock Test-RunInProgress { $false }
@@ -511,7 +511,7 @@ Describe 'Menu' {
             $ui.Buttons['tray'].ToolTip | Should -BeLike 'Show the tray icon. *'
         }
         It 'turns a switch, with what a click does next, when its state changes' {
-            Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = 'x' } }
+            Mock Get-UpdateTask { @{ State = 'Ready' } }
             Update-MenuForm $ui
             $ui.Buttons['schedule'].IsChecked | Should -BeTrue
             $ui.Buttons['schedule'].ToolTip | Should -BeLike 'Turn the scheduled runs off. Stop updating by itself*'

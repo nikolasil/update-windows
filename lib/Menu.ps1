@@ -109,6 +109,9 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
                             Help = "The tray icon no longer starts when you sign in (close the running one with ""Close the tray icon"" in its panel)." } }
             else { @{ Label = 'Show the tray icon'; Action = 'Tray'
                       Help = 'A mark by the clock that shows how the last run went, now and whenever you sign in. Click it for a small panel.' } })
+        @{ Key = 'newversion'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE896; Title = 'Check for a new version'; Button = 'Check'; Yes = 'Install'
+           Label = 'Check for a new version'; Action = 'NewVersion'
+           Help = "Looks for a newer Update Windows, and asks before installing it. This is version $(Get-AppVersion). Full runs look for one too." }
         @{ Key = 'doctor'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE95E; Title = 'Check this setup'; Button = 'Check'
            Label = 'Check this setup'; Action = 'Doctor'
            Help = "When runs don't work: looks at the internet, the schedule, the settings, the free space and more, and says in a window what to do. Changes nothing." }
@@ -170,6 +173,23 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
         }
         'List' { [void](Show-CommandWindow 'The steps' (& $command '-List') 'Every step, and whether it would run on this PC.' 'Every step, and whether it would run on this PC.') }
         'Doctor' { [void](Show-CommandWindow 'Check this setup' (& $command '-Doctor') 'Looking at what runs depend on. This takes a few seconds.' 'What runs depend on. Lines with LOOK or FIX say what to do.') }
+        'NewVersion' {
+            $now = Get-AppVersion $Root
+            Set-UiWait $true
+            try { $release = Get-LatestRelease } catch { return "Couldn't reach GitHub to look for a new version. Check the internet connection and try again." }
+            finally { Set-UiWait $false }
+            if (-not (Test-NewerVersion $release.Version $now)) { return "You have the newest version ($now)." }
+            $out = "Version $($release.Version) is out; you have $now."
+            if (-not (Test-Installed $Root)) { return "$out This copy wasn't made by the installer: get the new version with git pull, in $Root" }
+            if (-not $release.Url) { return "$out Its installer can't be downloaded yet: try again in a few minutes." }
+            if (Test-RunInProgress) { return "$out A run is going on: try again once it has finished." }
+            if (-not (& $AskYesNo "$out Install it now?`n`nThis window closes, and opens again by itself in about a minute. Your settings and reports stay.")) { return $null }
+            Set-UiWait $true
+            try { [void](Save-Release $release $Root) } catch { return "Version $($release.Version) was not installed: $_" }
+            finally { Set-UiWait $false }
+            Install-WaitingUpdate $Root -Open
+            $script:MenuCloses = $true
+        }
         'Schedule' { Register-UpdateTask $script $Run.Settings }
         'Unschedule' { [void](Unregister-UpdateTask) }
         'Uninstall' {
@@ -777,7 +797,7 @@ function Get-MenuData($Ui) {
     $running = Test-RunInProgress
     $status = "$(Get-UpdateTaskStatus)"
     @{
-        Scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+        Scheduled = [bool](Get-UpdateTask)
         Desktop = Test-Shortcut 'Desktop'; Tray = Test-Shortcut 'Tray'
         Status = $status
         NextRun = $(if ($status -match 'next run \S+ (\d{4}-\d\d-\d\d \d\d\D\d\d)') { ConvertTo-RunTime $Matches[1] })
@@ -1067,13 +1087,15 @@ function Open-MenuLog($Ui, [string]$Step) {
 # Does what the menu entry $Key says (a click on it), and shows what came of it.
 function Invoke-MenuKey($Ui, [string]$Key) {
     if ($Key -eq 'dashboard') { Set-MenuPage $Ui 'Home'; return }
-    $scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+    $scheduled = [bool](Get-UpdateTask)
     $desktop = Test-Shortcut 'Desktop'; $tray = Test-Shortcut 'Tray'
     $item = Get-MenuItems $scheduled $desktop $tray | Where-Object { $_.Key -eq $Key }
     if ($Key -eq 'schedule') { $Ui.Pending[$Key] = @{ On = -not $scheduled; Until = (Get-Date).AddSeconds(15) } }
     $ask = { param($Question) (Show-Message @($Ui.Window, $Question, 'Update Windows', 'YesNo', 'Warning') -Labels @{ Yes = $item.Yes }) -eq 'Yes' }
+    $script:MenuCloses = $false   # set when a new version is being installed
     try { $message = Invoke-MenuItem $item $Ui.Root (Get-MenuTicks $Ui) $ask }
     catch { $message = "That didn't work: $_`n`nTry it once more. If it keeps happening, Check this setup (on the This tool page) may say why." }
+    if ($script:MenuCloses) { $Ui.Window.Close(); return }
     if ($message) { [void](Show-Message @($Ui.Window, $message, 'Update Windows', 'OK', 'Information')) }
     $Ui.Cache.Stamp = $null   # it may have changed what the pages say
     Update-MenuForm $Ui

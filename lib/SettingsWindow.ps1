@@ -795,7 +795,7 @@ function Save-SettingsForm($Ui) {
 
 # Whether the window may close: with unsaved changes it asks what to do with them.
 function Confirm-SettingsClose($Ui) {
-    if ($Ui.Close -or -not $Ui.UnsavedCount) { return $true }
+    if ($Ui.Close -or $Ui.Leaving -or -not $Ui.UnsavedCount) { return $true }
     $n = $Ui.UnsavedCount
     $answer = Show-Message @($Ui.Window, "Save your changes?`n`n$n setting$(if ($n -ne 1) { 's' }) changed and not saved yet.", 'Settings', 'YesNoCancel', 'Question') -Labels @{ Yes = 'Save'; No = "Don't save" }
     if ($answer -eq 'Yes') { return Save-SettingsForm $Ui }

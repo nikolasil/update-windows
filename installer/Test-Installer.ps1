@@ -8,8 +8,8 @@ $data = Join-Path $env:LOCALAPPDATA 'Update Windows'
 $version = "$(Get-Content (Join-Path (Split-Path $PSScriptRoot) 'VERSION') -TotalCount 1)".Trim()
 $failed = 0
 function Assert-That([string]$What, [bool]$Ok) { Write-Host "$(if ($Ok) { 'OK    ' } else { 'FAILED' }) $What"; if (-not $Ok) { $script:failed++ } }
-function Invoke-Setup([string]$File, [string]$Log) {
-    $p = Start-Process $File -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$Log" -PassThru
+function Invoke-Setup([string]$File, [string]$Log, [string[]]$More) {
+    $p = Start-Process $File -ArgumentList (@('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$Log") + $More | Where-Object { $_ }) -PassThru
     if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "$File did not finish in 3 minutes" }
     $p.ExitCode
 }
@@ -98,7 +98,9 @@ $task = Get-ScheduledTask -TaskName 'Update Windows*'
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$app\update.ps1`" -Unattended"
 [void](Set-ScheduledTask -TaskName $task.TaskName -Action $action)
 $running = Start-Process "$app\Update Windows.exe" -PassThru
-Assert-That 'installs over an older version' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\again.log") -eq 0)
+Assert-That 'installs over an older version' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\again.log" '/OPENAFTER=1') -eq 0)   # as Check for a new version does
+foreach ($i in 1..60) { $open = @([Test.Windows]::Visible() | Where-Object { $_ -match '^HwndWrapper.*\|Update Windows$' }).Count; if ($open -ge 2) { break }; Start-Sleep 1 }
+Assert-That 'and opens again when asked to' ($open -ge 2)   # the one from before, and the new one
 Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*-Window*Dashboard*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 [void]$running.WaitForExit(15000)
 Assert-That 'the version is the new one' ((Get-Content "$app\VERSION" -TotalCount 1).Trim() -eq $version)

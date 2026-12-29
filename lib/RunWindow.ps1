@@ -292,7 +292,7 @@ function Show-CommandWindow([string]$Title, [string]$Command, [string]$Lead = ''
     Add-UiHandler $timer 'Tick' { param($Source) Update-CommandWindow $Source.Tag } 'Command window'
     Add-UiHandler $ui.Window 'Closing' {
         param($Source, $E)
-        if ($Source.Tag.Ended -or $Source.Tag.Leave) { return }
+        if ($Source.Tag.Ended -or $Source.Tag.Leaving) { return }
         $E.Cancel = (Show-MenuQuestion $Source.Tag "It isn't finished yet. Close this window anyway? It goes on without it." 'YesNo' 'Question' -Yes 'Close') -ne 'Yes'
     } 'Command window'
     $timer.Start()

@@ -74,6 +74,8 @@ Name: "{autodesktop}\Update Windows"; Filename: "{app}\Update Windows.exe"; Work
 [Run]
 ; The schedule and shortcuts an older version made start it the new way.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\update.ps1"" -AfterInstall"; Flags: runhidden waituntilterminated
+; /OPENAFTER=1: from the main window's "Check for a new version".
+Filename: "{app}\Update Windows.exe"; Flags: nowait; Check: OpenAfter
 Filename: "{app}\Update Windows.exe"; Description: "Open Update Windows"; Flags: postinstall nowait skipifsilent runasoriginaluser
 
 [UninstallRun]
@@ -85,6 +87,11 @@ Type: files; Name: "{app}\Update Windows.old.exe"
 Type: filesandordirs; Name: "{app}\updates"
 
 [Code]
+function OpenAfter: Boolean;
+begin
+  Result := ExpandConstant('{param:OPENAFTER|0}') = '1';
+end;
+
 { A running program can't be overwritten but can be renamed: a scheduled run waits in Update Windows.exe while
   it starts this installer. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;

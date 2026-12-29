@@ -236,13 +236,23 @@ function Unregister-UpdateTask {
 }
 
 # One line about the scheduled task, for -List and -Schedule.
+# The scheduled task: @{ State; Next; Last (dates); Result }, or $null when there is none. Asked of Task Scheduler
+# directly: the menu does this every few seconds, and Get-ScheduledTask and Get-ScheduledTaskInfo take almost a second.
+function Get-UpdateTask([string]$Name = $TaskName) {
+    try {
+        $service = New-Object -ComObject Schedule.Service
+        $service.Connect()
+        $task = $service.GetFolder('\').GetTask($Name)
+        @{ State = @('Unknown', 'Disabled', 'Queued', 'Ready', 'Running')[[int]$task.State]; Next = [datetime]$task.NextRunTime; Last = [datetime]$task.LastRunTime; Result = $task.LastTaskResult }
+    } catch { $null }
+}
+
 function Get-UpdateTaskStatus {
-    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    $task = Get-UpdateTask
     if (-not $task) { return 'Not scheduled. Double-click enable-schedule.cmd to run it on a schedule.' }
-    $info = $task | Get-ScheduledTaskInfo
     $line = "Scheduled: $($task.State)"
-    if ($info.NextRunTime) { $line += ", next run $($info.NextRunTime.ToString('ddd yyyy-MM-dd HH:mm'))" }
-    if ($info.LastRunTime -and $info.LastRunTime.Year -gt 2000) { $line += ", last run $($info.LastRunTime.ToString('yyyy-MM-dd HH:mm')) (result $($info.LastTaskResult))" }
+    if ($task.Next.Year -gt 2000) { $line += ", next run $($task.Next.ToString('ddd yyyy-MM-dd HH:mm'))" }
+    if ($task.Last.Year -gt 2000) { $line += ", last run $($task.Last.ToString('yyyy-MM-dd HH:mm')) (result $($task.Result))" }
     $line
 }
 

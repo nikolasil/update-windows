@@ -76,6 +76,28 @@ Describe 'Newer releases' {
         Set-Content (Join-Path $root 'VERSION') '1.1.0'
         Get-WaitingUpdate $root | Should -BeNullOrEmpty
     }
+    It 'the button <Case>' -ForEach @(
+        @{ Case = 'says this is the newest'; Release = { New-TestRelease '1.0.0' }; Says = 'You have the newest version (1.0.0).' }
+        @{ Case = 'says it is offline'; Release = { throw 'offline' }; Says = "Couldn't reach GitHub*" }
+        @{ Case = 'waits for the installer'; Release = { New-TestRelease -Digest '' }; Says = "Version 1.1.0 is out; you have 1.0.0. Its installer can't be downloaded yet*" }
+        @{ Case = 'tells a git copy how'; Git = $true; Release = { New-TestRelease }; Says = '*git pull*' }
+        @{ Case = 'waits for a run'; Busy = $true; Release = { New-TestRelease }; Says = '*A run is going on*' }
+        @{ Case = 'does nothing after a no'; Release = { New-TestRelease }; Says = '' }
+        @{ Case = 'says why it failed'; Yes = $true; Bytes = 'something else'; Release = { New-TestRelease }; Says = 'Version 1.1.0 was not installed*checksum differs*' }
+        @{ Case = 'installs it after a yes, and closes the window'; Yes = $true; Bytes = 'the installer'; Release = { New-TestRelease }; Says = ''; Installs = 1 }
+    ) {
+        $root = New-TestCopy "button$([guid]::NewGuid().ToString('N'))" -Installed:(-not $Git)
+        $script:runGoing = [bool]$Busy; $script:sent = "$Bytes"; $script:MenuCloses = $false; $answer = [bool]$Yes
+        Mock Test-RunInProgress { $script:runGoing }
+        Mock Invoke-RestMethod $Release
+        Mock Invoke-WebRequest { [IO.File]::WriteAllText($OutFile, $script:sent) }
+        Mock Start-Process { }
+        $item = Get-MenuItems $false | Where-Object Key -eq 'newversion'
+        "$(Invoke-MenuItem $item $root @() { $answer })" | Should -BeLike $Says
+        Should -Invoke Start-Process -Times ([int]$Installs) -Exactly -ParameterFilter { $ArgumentList -contains '/OPENAFTER=1' }
+        $script:MenuCloses | Should -Be ([bool]$Installs)
+        Should -Invoke Invoke-WebRequest -Times ([int]$answer) -Exactly
+    }
     It 'keeps nothing when the download is another file' {
         $root = New-TestCopy 'bad' -Installed
         Mock Invoke-RestMethod { New-TestRelease }

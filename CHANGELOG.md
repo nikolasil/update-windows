@@ -10,6 +10,9 @@ What's new in each version, newest first. The release on GitHub shows its versio
   window (Show the run). Scheduled runs are hidden; the notification still tells how they went. Going back to an
   older version, installing from a list, repairing Gaming Services, Check this setup and Show the steps use a window too.
 - **It opens at once.** The window is there right away, with a spinner while the rest loads.
+- **Check for a new version**, on the This tool page: says whether there is one, and installs it if you say so.
+- **Closing is quick.** The main window no longer freezes for a second now and then, and a closing window says so with
+  a spinner right away.
 - After installing updates that need a restart, the run's window has a Restart button.
 
 ## 1.0.0
