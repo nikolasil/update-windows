@@ -19,7 +19,8 @@
 #   Add-UiHandler $ui.UninstallButton 'Click' { $names = Get-UiTicked $ui | ForEach-Object { $_.Data.Name } } 'Unused apps'
 #   [void](Show-UiWindow $ui)
 #   $ui also has: List (the ListView; $ui.List.SelectedItem is a row), Rows, Filters (a panel above the
-#   table, for New-UiComboBox and such), Bar, Count (the "2 apps ticked" text), CloseButton.
+#   table, for New-UiComboBox and such), Bar, Count (the "2 apps ticked" text), CountNote (small text
+#   under that), CloseButton. Set-UiSort $ui 1 -Down: sorted by the second column, the biggest first.
 #   $ui.CountText = { param($Rows) "$($Rows.Count) apps ticked, 70 GB" }  says it in other words.
 #   -Switches instead of -TickBoxes shows an on/off switch in each row (New-UiRow -Ticked: on).
 #   Rows: New-UiRow @(texts) -Data $x -Ticked -Tone Dim|Good|Warning|Bad -Group 'a heading' -Tip 'tooltip'
@@ -923,21 +924,23 @@ function New-UiListWindow([string]$Title, [string]$Summary, [object[]]$Columns, 
     $theme = @{}; if ($PSBoundParameters.ContainsKey('Dark')) { $theme.Dark = $Dark }
     $ui = New-UiWindow -Title "Update Windows - $($Title.Substring(0, 1).ToLower())$($Title.Substring(1))" -Width $Width -Height $Height @theme -Xaml @'
 <Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <Grid Margin="24,12,24,16"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Grid Margin="24,12,24,16"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <TextBlock x:Name="Head" Style="{StaticResource Title}"/>
     <TextBlock x:Name="Summary" Grid.Row="1" Style="{StaticResource Lead}"/>
-    <WrapPanel x:Name="Filters" Grid.Row="2" Margin="0,12,0,0"/>
-    <ListView x:Name="List" Grid.Row="3" Margin="0,16,0,0"><ListView.View><GridView/></ListView.View></ListView>
-    <TextBlock x:Name="Empty" Grid.Row="3" Margin="24,52,24,0" Foreground="{DynamicResource Text2}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" IsHitTestVisible="False"/>
-    <TextBlock x:Name="Note" Grid.Row="4" Style="{StaticResource Caption}" Margin="0,12,0,0"/>
+    <WrapPanel x:Name="Filters" Grid.Row="2"/>
+    <Grid x:Name="Table" Grid.Row="3"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <ListView x:Name="List" Margin="0,16,0,0"><ListView.View><GridView/></ListView.View></ListView>
+    <TextBlock x:Name="Empty" Margin="24,52,24,0" Foreground="{DynamicResource Text2}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" IsHitTestVisible="False"/>
+    <TextBlock x:Name="Note" Grid.Row="1" Style="{StaticResource Caption}" Margin="0,12,0,0"/>
+    </Grid>
   </Grid>
   <Border Grid.Row="1" Style="{StaticResource BarBorder}"><DockPanel Margin="24,12" LastChildFill="True">
     <StackPanel x:Name="Bar" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"/>
-    <TextBlock x:Name="Count" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+    <StackPanel VerticalAlignment="Center"><TextBlock x:Name="Count" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/><TextBlock x:Name="CountNote" Style="{StaticResource Caption}"/></StackPanel>
   </DockPanel></Border>
 </Grid>
 '@
-    foreach ($n in 'Summary', 'Filters', 'List', 'Empty', 'Note', 'Bar', 'Count') { $ui[$n] = $ui.Window.FindName($n) }
+    foreach ($n in 'Summary', 'Filters', 'List', 'Table', 'Empty', 'Note', 'Bar', 'Count', 'CountNote') { $ui[$n] = $ui.Window.FindName($n) }
     $ui.Title = $ui.Window.FindName('Head')
     $ui.Title.Text = $Title; $ui.Summary.Text = $Summary; $ui.Empty.Text = $Empty
     $ui.Rows = @(); $ui.Noun = $Noun; $ui.CountText = $null; $ui.TickButtons = @(); $ui.Columns = @($Columns); $ui.Sorted = @{ Column = -1; Down = $false }
@@ -1018,6 +1021,8 @@ function Add-UiBarButton($Ui, [string]$Text, [switch]$Accent, [switch]$NeedsTick
 function Set-UiRows($Ui, [object[]]$Rows) {
     $Ui.Rows = @($Rows | Where-Object { $_ })
     $Ui.Empty.Visibility = if ($Ui.Rows.Count) { 'Collapsed' } else { 'Visible' }
+    # As tall as its rows, with the note right under it; the whole height when there are none.
+    $Ui.Table.VerticalAlignment = if ($Ui.Rows.Count) { 'Top' } else { 'Stretch' }
     Show-UiRows $Ui
     Update-UiCount $Ui
 }
@@ -1047,10 +1052,10 @@ function Show-UiRows($Ui) {
     $Ui.List.SelectedItem = $selected
 }
 
-# Sorts by a column (its number); the same one again turns the order around.
-function Set-UiSort($Ui, [int]$Column) {
+# Sorts by a column (its number); the same one again turns the order around. -Down: the biggest first.
+function Set-UiSort($Ui, [int]$Column, [switch]$Down) {
     $s = $Ui.Sorted
-    $s.Down = $s.Column -eq $Column -and -not $s.Down
+    $s.Down = $Down -or ($s.Column -eq $Column -and -not $s.Down)
     $s.Column = $Column
     for ($i = 0; $i -lt $Ui.Columns.Count; $i++) {
         $c = $Ui.Columns[$i]

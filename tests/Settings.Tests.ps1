@@ -114,9 +114,9 @@ Describe 'Exporting and importing settings' {
         $main = Join-Path $RepoRoot 'settings.psd1'
         $s = Read-Settings $main $null
         $ui = New-SettingsForm (Get-SettingsHelp $main) $s $s
-        $ui.ImportButton.Text | Should -Be 'Import...'
-        $ui.ExportButton.Text | Should -Be 'Export...'
-        $ui.Form.Dispose()
+        [Windows.Automation.AutomationProperties]::GetName($ui.ImportButton) | Should -Be 'Import...'
+        [Windows.Automation.AutomationProperties]::GetName($ui.ExportButton) | Should -Be 'Export...'
+        $ui.Window.Close()
     }
 }
 
@@ -150,76 +150,217 @@ Describe 'Saving settings.local.psd1' {
 
 Describe 'Settings window' {
     BeforeAll {
-        $base = Read-Settings (Join-Path $RepoRoot 'settings.psd1') $null
+        $main = Join-Path $RepoRoot 'settings.psd1'
+        $base = Read-Settings $main $null
         $stepNames = @('winget apps', 'Docker cleanup', 'Disk cleanup')
-        $ui = New-SettingsForm (Get-SettingsHelp (Join-Path $RepoRoot 'settings.psd1')) $base $base $stepNames
+        $ui = New-SettingsForm (Get-SettingsHelp $main) $base $base $stepNames
+        function Invoke-Click($Button) { $Button.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+        function Set-TestSetting([string]$Name, $Value) { Set-SettingEditor $ui.Editors[$Name] $Value; Update-SettingsView $ui }
+        # What the window's values differ in from settings.psd1.
+        function Get-TestChanges { $r = Get-SettingsFormValues $ui.Editors; @($r.Values.Keys | Where-Object { (ConvertTo-SettingText $r.Values[$_]) -cne (ConvertTo-SettingText $base[$_]) }) }
     }
-    AfterAll { $ui.Form.Dispose() }
+    AfterAll { $ui.Close = $true; $ui.Window.Close() }
 
-    It 'has a control for every setting, on one tab per section' {
+    It 'has a control for every setting, on one page per section' {
         $ui.Editors.Count | Should -Be (Get-DefaultSettings).Count
-        $ui.Form.Controls[0].TabPages.Count | Should -Be 9
+        $ui.Sections.Count | Should -Be 9
+        $ui.NavTop.Children.Count | Should -Be 9
+        # Only the first section's cards are made when it opens.
+        $ui.Editors.ScheduleDays.Control | Should -Not -BeNullOrEmpty
+        $ui.Editors.WingetExclude.Control | Should -BeNullOrEmpty
     }
-    It 'shows the current values, and gives them back unchanged' {
+    It 'gives the values back unchanged, from sections not opened yet too' {
         $r = Get-SettingsFormValues $ui.Editors
         $r.Problems.Count | Should -Be 0
-        @($r.Values.Keys | Where-Object { (ConvertTo-SettingText $r.Values[$_]) -ne (ConvertTo-SettingText $base[$_]) }) | Should -BeNullOrEmpty
+        Get-TestChanges | Should -BeNullOrEmpty
+        foreach ($k in $base.Keys) { if ($base[$k] -is [array]) { , $r.Values[$k] | Should -BeOfType [array] } }
+        $ui.UnsavedCount | Should -Be 0
+        "$($ui.Bar.Visibility)" | Should -Be 'Collapsed'
+    }
+    It 'shows the current values, and gives them back unchanged, with their types' {
+        foreach ($s in $ui.Sections.Keys) { Show-SettingsSection $ui $s }
+        @($ui.Editors.Values | Where-Object { -not $_.Control }) | Should -BeNullOrEmpty
+        $r = Get-SettingsFormValues $ui.Editors
+        $r.Problems.Count | Should -Be 0
+        Get-TestChanges | Should -BeNullOrEmpty
+        foreach ($k in $base.Keys) {
+            if ($base[$k] -is [array]) { , $r.Values[$k] | Should -BeOfType [array] }
+            else { $r.Values[$k] | Should -BeOfType $base[$k].GetType() }
+        }
+        $ui.UnsavedCount | Should -Be 0
     }
     It 'reads back what is typed or ticked' {
-        & $ui.Editors.ScheduleDays.Set @('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
-        & $ui.Editors.ScheduleTime.Set '04:30'
-        & $ui.Editors.RestartWhenNeeded.Set 'auto'
+        foreach ($b in $ui.Editors.ScheduleDays.Control.Values) { $b.IsChecked = $true }
+        $ui.Editors.ScheduleTime.Control.Text = '4:30'
+        $ui.Editors.RestartWhenNeeded.Control.SelectedItem = 'Restart by itself'
+        $ui.Editors.MinFreeSpaceGB.Control.Text = ' 25 '
         $ui.Editors.WingetExclude.Control.Text = "Foo.Bar`r`n`r`n  Baz.Qux  "
-        $grid = $ui.Editors.StepTimeouts.Control
-        [void]$grid.Rows.Add('winget apps', '90'); [void]$grid.Rows.Add('Docker cleanup', ' 5 ')
-        $v = (Get-SettingsFormValues $ui.Editors).Values
+        $ui.Editors.WindowsUpdateSkipKBs.Control.Text = 'KB1'
+        $e = $ui.Editors.StepTimeouts
+        Invoke-Click $e.AddButton; Invoke-Click $e.AddButton; Invoke-Click $e.AddButton
+        $rows = @($e.Control.Children | ForEach-Object { $_.Tag })
+        $rows[0].Step.SelectedItem = 'winget apps'; $rows[0].Minutes.Text = '90'
+        $rows[1].Step.SelectedItem = 'Docker cleanup'; $rows[1].Minutes.Text = ' 5 '
+        $r = Get-SettingsFormValues $ui.Editors
+        $r.Problems.Count | Should -Be 0
+        $v = $r.Values
         $v.ScheduleDays | Should -HaveCount 7
         $v.ScheduleTime | Should -Be '04:30'
         $v.RestartWhenNeeded | Should -Be 'auto'
+        $v.MinFreeSpaceGB | Should -Be 25
+        $v.MinFreeSpaceGB | Should -BeOfType [int]
         $v.WingetExclude | Should -Be @('Foo.Bar', 'Baz.Qux')
+        , $v.WindowsUpdateSkipKBs | Should -BeOfType [array]
+        $v.StepTimeouts.Count | Should -Be 2
         $v.StepTimeouts['winget apps'] | Should -Be 90
         $v.StepTimeouts['Docker cleanup'] | Should -Be 5
+        # It noticed each change by itself.
+        $ui.UnsavedCount | Should -Be 7
+        $ui.Unsaved.Text | Should -Be '7 unsaved changes'
+        "$($ui.Bar.Visibility)" | Should -Be 'Visible'
+        $ui.Sections['Schedule'].Count.Text | Should -Be '2 changed'
     }
     It 'reports values that do not fit' {
-        & $ui.Editors.StepTimeouts.Set @{ 'winget apps' = 'soon' }
+        Reset-SettingsForm $ui
+        Set-TestSetting 'StepTimeouts' @{ 'winget apps' = 'soon' }
         $ui.Editors.PushNotifyUrl.Control.Text = 'ntfy.sh/topic'
-        & $ui.Editors.ScheduleDays.Set @()
+        Set-TestSetting 'ScheduleDays' @()
+        $ui.Editors.ScheduleTime.Control.Text = '25:00'
+        $ui.Editors.TempFileAgeDays.Control.Text = 'x'
         $p = (Get-SettingsFormValues $ui.Editors).Problems
-        @($p.Keys) | Sort-Object | Should -Be @('PushNotifyUrl', 'ScheduleDays', 'StepTimeouts')
+        @($p.Keys) | Sort-Object | Should -Be @('PushNotifyUrl', 'ScheduleDays', 'ScheduleTime', 'StepTimeouts', 'TempFileAgeDays')
+        $ui.Editors.StepTimeouts.Control.Children[0].Tag.Step.SelectedItem = $null
+        $ui.Editors.StepTimeouts.Control.Children[0].Tag.Minutes.Text = '5'
+        (Get-SettingsFormValues $ui.Editors).Problems.StepTimeouts | Should -Be 'has minutes without a step'
+        Reset-SettingsForm $ui
     }
     It 'offers the steps to tick for DisabledSteps, keeping names that are not a whole step name' {
         $editor = $ui.Editors.DisabledSteps
-        & $editor.Set @('Docker', 'Disk cleanup')
-        @($editor.Control.Items) | Should -Be @('winget apps', 'Docker cleanup', 'Disk cleanup', 'Docker')
-        & $editor.Get | Should -Be @('Disk cleanup', 'Docker')
-        $editor.Control.SetItemChecked(0, $true)
+        Set-SettingEditor $editor @('Docker', 'Disk cleanup')
+        @($editor.Control.Children | ForEach-Object Tag) | Should -Be @('winget apps', 'Docker cleanup', 'Disk cleanup', 'Docker')
+        (Read-SettingEditor $editor) | Should -Be @('Disk cleanup', 'Docker')
+        $editor.Control.Children[0].IsChecked = $true
         (Get-SettingsFormValues $ui.Editors).Values.DisabledSteps | Should -Be @('winget apps', 'Disk cleanup', 'Docker')
-        & $editor.Set @()
-        @(& $editor.Get).Count | Should -Be 0
+        Set-SettingEditor $editor @()
+        @(Read-SettingEditor $editor | ForEach-Object { $_ }).Count | Should -Be 0
     }
     It 'offers the steps to pick for StepTimeouts, and shows the saved ones' {
         $editor = $ui.Editors.StepTimeouts
-        @($editor.Control.Columns[0].Items) | Should -Be @('winget apps', 'Docker cleanup', 'Disk cleanup')
-        & $editor.Set @{ 'Old step' = 30; 'winget apps' = 90 }
-        $editor.Control.Rows.Count - 1 | Should -Be 2   # and the empty row to add one
-        $editor.Control.Columns[0].Items | Should -Contain 'Old step'
-        $v = & $editor.Get
+        Set-SettingEditor $editor @{ 'Old step' = 30; 'winget apps' = 90 }
+        $editor.Control.Children.Count | Should -Be 2
+        @($editor.Control.Children[1].Tag.Step.Items) | Should -Be @('winget apps', 'Docker cleanup', 'Disk cleanup')
+        $editor.Control.Children[0].Tag.Step.Items | Should -Contain 'Old step'
+        $v = Read-SettingEditor $editor
         $v['Old step'] | Should -Be 30
         $v['winget apps'] | Should -Be 90
+        Invoke-Click $editor.Control.Children[0].FindName('Remove')
+        @((Read-SettingEditor $editor).Keys) | Should -Be @('winget apps')
+    }
+    It 'switches quiet hours off and on, keeping the times' {
+        Set-TestSetting 'QuietHours' '23:15-6:45'
+        $e = $ui.Editors.QuietHours
+        Read-SettingEditor $e | Should -Be '23:15-6:45'
+        $e.Switch.IsChecked = $false
+        Read-SettingEditor $e | Should -Be ''
+        $e.Switch.IsChecked = $true
+        Read-SettingEditor $e | Should -Be '23:15-6:45'
+        $e.Until.Text = ''
+        (Get-SettingsFormValues $ui.Editors).Problems.Contains('QuietHours') | Should -BeTrue
+    }
+    It 'has a link back to the default only on settings that differ from it' {
+        Reset-SettingsForm $ui
+        $e = $ui.Editors.WaitWhileInUseMinutes
+        "$($e.Reset.Visibility)" | Should -Be 'Collapsed'
+        $e.Control.Text = '90'
+        "$($e.Reset.Visibility)" | Should -Be 'Visible'
+        $e.Reset.Content | Should -Be 'Reset to 120'
+        $e.Card.Root.ToolTip | Should -Be 'WaitWhileInUseMinutes in settings.psd1'
+        Invoke-Click $e.Reset
+        $e.Control.Text | Should -Be '120'
+        "$($e.Reset.Visibility)" | Should -Be 'Collapsed'
     }
     It '"Restore all defaults" puts every setting back to settings.psd1, in the window only' {
-        & $ui.Editors.MinFreeSpaceGB.Set 99
-        & $ui.Editors.DisabledSteps.Set @('winget apps')
-        & $ui.RestoreDefaults
-        $r = Get-SettingsFormValues $ui.Editors
-        @($r.Values.Keys | Where-Object { (ConvertTo-SettingText $r.Values[$_]) -ne (ConvertTo-SettingText $base[$_]) }) | Should -BeNullOrEmpty
+        Set-TestSetting 'MinFreeSpaceGB' 99
+        Set-TestSetting 'DisabledSteps' @('winget apps')
+        Invoke-Click $ui.DefaultsButton
+        Get-TestChanges | Should -BeNullOrEmpty
         $ui.Note.Text | Should -BeLike 'Defaults set*'
-        $ui.DefaultsButton.Text | Should -Be 'Restore all defaults'
+        [Windows.Automation.AutomationProperties]::GetName($ui.DefaultsButton) | Should -Be 'Restore all defaults'
     }
-    It 'has a "Clean up now" button at the end of the Cleanup tab' {
-        $ui.CleanupButton.Text | Should -Be 'Clean up now'
-        $page = $ui.CleanupButton; while ($page -isnot [Windows.Forms.TabPage]) { $page = $page.Parent }
-        $page.Text | Should -Be 'Cleanup'
+    It 'has a "Clean up now" button at the end of the Cleanup section' {
+        $ui.CleanupButton.Content | Should -Be 'Clean up now'
+        $last = @($ui.Sections['Cleanup'].Panel.Children)[-1]
+        $last.IsAncestorOf($ui.CleanupButton) | Should -BeTrue
+    }
+    It 'treats a value written another way as the same, and a capital in an address as a change' {
+        $current = Read-Settings $main $null
+        $current.ScheduleTime = '3:00'; $current.ScheduleDays = @('sunday'); $current.PushNotifyUrl = 'https://ntfy.sh/a'
+        $other = New-SettingsForm (Get-SettingsHelp $main) $current $base $stepNames
+        $other.UnsavedCount | Should -Be 0
+        $other.Editors.ScheduleTime.Control.Text | Should -Be '03:00'
+        Show-SettingsSection $other 'Reports and alerts'
+        $other.Editors.PushNotifyUrl.Control.Text = 'https://ntfy.sh/A'
+        $other.UnsavedCount | Should -Be 1
+        $other.Close = $true; $other.Window.Close()
+    }
+    It 'saves, with the values of sections never opened, and asks about unsaved changes on closing' {
+        $current = Read-Settings $main $null
+        $current.UnusedAppsIgnore = @('7-Zip'); $current.StepTimeouts = @{ 'Old step' = 30 }; $current.DisabledSteps = @('Docker')
+        $w = New-SettingsForm (Get-SettingsHelp $main) $current $base $stepNames
+        $w.LocalPath = Join-Path $TestTemp 'window.local.psd1'
+        $script:answers = @(); $script:reply = 'Cancel'
+        Mock Show-Message { $script:answers += "$($Parts[1])"; $script:reply }
+        Confirm-SettingsClose $w | Should -BeTrue
+        $script:answers.Count | Should -Be 0
+        $w.Editors.ScheduleTime.Control.Text = 'late'
+        Confirm-SettingsClose $w | Should -BeFalse
+        $script:answers[-1] | Should -BeLike 'Save your changes?*1 setting changed*'
+        $script:reply = 'Yes'
+        Confirm-SettingsClose $w | Should -BeFalse
+        $script:answers[-1] | Should -BeLike "Please fix these first:*- Time: must be a time like '03:00'"
+        Test-Path $w.LocalPath | Should -BeFalse
+        $script:reply = 'No'
+        Confirm-SettingsClose $w | Should -BeTrue
+        Test-Path $w.LocalPath | Should -BeFalse
+        $script:reply = 'Yes'
+        $w.Editors.ScheduleTime.Control.Text = '05:30'
+        Confirm-SettingsClose $w | Should -BeTrue
+        $w.UnsavedCount | Should -Be 0
+        $back = Read-Settings $main $w.LocalPath
+        $SettingProblems | Should -BeNullOrEmpty
+        $back.ScheduleTime | Should -Be '05:30'
+        $back.UnusedAppsIgnore | Should -Be @('7-Zip')
+        $back.StepTimeouts['Old step'] | Should -Be 30
+        $back.DisabledSteps | Should -Be @('Docker')
+        (Get-Content $w.LocalPath | Where-Object { $_ -match ' = ' }).Count | Should -Be 4
+        $w.Window.Close()
+    }
+    It 'asks to apply a schedule that changed after saving, with admin rights, and only then' {
+        $folder = Join-Path $TestTemp 'show'
+        [void](New-Item -ItemType Directory -Force $folder)
+        Copy-Item $main $folder
+        $script:edit = @{}; $script:asked = @()
+        Mock Get-StepNames { 'winget apps' }
+        Mock Get-ScheduledTask { }
+        Mock Test-IsAdmin { $false }
+        Mock Restart-Elevated { }
+        Mock Write-Host { }
+        Mock Show-Message { $script:asked += "$($Parts[0])"; 'Yes' }
+        Mock Show-UiWindow {
+            foreach ($k in $script:edit.Keys) { Set-SettingEditor $Ui.Editors[$k] $script:edit[$k] }
+            Update-SettingsView $Ui
+            if ($script:edit.Count) { [void](Save-SettingsForm $Ui) }
+            $Ui.Close = $true; $Ui.Window.Close()
+        }
+        Show-SettingsWindow $folder
+        $script:edit = @{ TempFileAgeDays = 9 }
+        Show-SettingsWindow $folder
+        $script:asked.Count | Should -Be 0
+        $script:edit = @{ ScheduleTime = '04:00' }
+        Show-SettingsWindow $folder
+        $script:asked | Should -Be @('Scheduled runs are off. Turn them on with this schedule now? (Windows asks for admin rights.)')
+        Should -Invoke Restart-Elevated -Times 1 -Exactly -ParameterFilter { $Options.Schedule -and $ScriptPath -eq (Join-Path $folder 'update.ps1') }
+        (Read-Settings $main (Join-Path $folder 'settings.local.psd1')).TempFileAgeDays | Should -Be 9
     }
     It 'tells which settings differ from the saved ones' {
         $saved = @{ A = 1; B = @('x'); C = @{ k = 2 } }
@@ -537,11 +678,15 @@ Describe 'Menu' {
             @($still.Apps | ForEach-Object Name) | Should -Be @('Big Game')
             $ui = New-UnusedAppsForm $state
             $ui.List.Items.Count | Should -Be 2
-            $ui.List.Items[0].SubItems[2].Text | Should -Be 'not since the records began'
-            $ui.List.Items[1].SubItems[2].Text | Should -Be '2025-06-01'
-            $ui.Summary.Text | Should -BeLike "2 app(s) not opened in 90+ days, $(Format-Size 11GB) in all*`nWindows' records of when programs ran go back to 2025-01-14."
+            $ui.List.Items[0].Cells | Should -Be @('Big Game', (Format-Size 10GB), 'not since the records began')
+            $ui.List.Items[1].Cells[2] | Should -Be '1 June 2025'
+            $ui.Summary.Text | Should -BeLike "2 apps not opened in 90 days or more, $(Format-Size 11GB) in all. Found by the run on 4 December*"
+            $ui.Note.Text | Should -Be "Windows' records of when programs ran go back to 14 January 2025."
             @((Remove-AppsFromUnusedState $state @('Big Game')).Apps | ForEach-Object Name) | Should -Be @('Gone App')
-            $ui.Form.Dispose()
+            Set-UnusedAppsView $ui (Remove-AppsFromUnusedState $state @('Big Game', 'Gone App'))
+            $ui.Empty.Text | Should -BeLike 'No unused apps, as of the run on 4 December*'
+            "$($ui.Empty.Visibility)" | Should -Be 'Visible'
+            $ui.Window.Close()
             Remove-Item -Path $key -Force
         }
         It 'shows what a run changed, the ones that can go back first, and runs the command in its own window' {
@@ -555,11 +700,16 @@ Describe 'Menu' {
             $runs = @(Get-AppListRuns $logs)
             $ui = New-UndoForm $runs
             Set-UndoView $ui $runs[0]
-            $ui.List.Items[0].SubItems[1].Text | Should -Be 'typescript'
-            $ui.List.Items[0].SubItems[4].Text | Should -Be 'npm install -g typescript@5.3.0'
-            $ui.List.Items[1].SubItems[4].Text | Should -Be "(can't go back from here)"
-            $ui.Summary.Text | Should -BeLike '2 change(s) in the run on 2026-12-04 03:00; 1 can go back*'
-            $ui.Form.Dispose()
+            $ui.List.Items[0].Cells | Should -Be @('typescript', 'npm', '5.3.0', '5.4.0', 'npm install -g typescript@5.3.0')
+            $ui.List.Items[1].Cells[4] | Should -Be "(can't go back from here)"
+            $ui.Summary.Text | Should -BeLike '2 changes in the run on 2026-12-04 03:00; 1 can go back*'
+            $ui.GoButton.IsEnabled | Should -BeFalse
+            Select-UndoApp $ui 'typescript'
+            $ui.GoButton.IsEnabled | Should -BeTrue
+            $ui.Count.Text | Should -Be 'typescript, back to 5.3.0'
+            Select-UndoApp $ui 'App'
+            $ui.GoButton.IsEnabled | Should -BeFalse
+            $ui.Window.Close()
             Mock Start-Process { $global:undoArgs = $ArgumentList }
             Start-CommandWindow 'py -3.12 -m pip install "requests==2.31.0"'
             $script = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($global:undoArgs[-1]))
@@ -570,7 +720,9 @@ Describe 'Menu' {
             $ui = New-CompareForm @('2026-12-04 03:00', '2026-12-03 03:00', '2026-12-01 03:00')
             $ui.First.SelectedItem | Should -Be '2026-12-03 03:00'
             $ui.Second.SelectedItem | Should -Be '2026-12-04 03:00'
-            $ui.Form.Dispose()
+            $ui.CompareButton.IsDefault | Should -BeTrue
+            $ui.CloseButton.IsCancel | Should -BeTrue
+            $ui.Window.Close()
         }
         It 'says when there is nothing to show yet' {
             $Run = @{ LogRoot = Join-Path $TestTemp 'empty-logs' }
@@ -592,16 +744,21 @@ Describe 'Menu' {
         $p[1].Type | Should -Be 'Settings changed'
         $ui = New-RestorePointsForm $p '1.2 GB of at most 5 GB'
         $ui.List.Items.Count | Should -Be 2
-        $ui.List.Items[0].SubItems[2].Text | Should -Be 'Installed X'
-        $ui.Summary.Text | Should -BeLike "2 restore point(s)*`nThey use 1.2 GB of at most 5 GB on*"
-        $ui.Form.Dispose()
+        $ui.List.Items[0].Cells[2] | Should -Be 'Installed X'
+        $ui.Summary.Text | Should -BeLike '2 restore points; the newest is from * December 2026, *'
+        $ui.Note.Text | Should -BeLike '*They use 1.2 GB of at most 5 GB on*'
+        Set-UiSort $ui 0
+        $ui.List.Items[0].Cells[2] | Should -Be 'Before updates'
+        $ui.Window.Close()
         $none = New-RestorePointsForm @() $null
-        $none.Summary.Text | Should -BeLike 'No restore points*'
-        $none.CreateButton.Text | Should -Be 'Create one now'
+        $none.Empty.Text | Should -BeLike 'No restore points*'
+        "$($none.Empty.Visibility)" | Should -Be 'Visible'
+        $none.Note.Text | Should -Not -BeLike '*They use*'
+        $none.CreateButton.Content | Should -Be 'Create one now'
         Set-RestorePointsView $none $p $null
         $none.List.Items.Count | Should -Be 2
-        $none.Summary.Text | Should -BeLike '2 restore point(s)*'
-        $none.Form.Dispose()
+        $none.Summary.Text | Should -BeLike '2 restore points*'
+        $none.Window.Close()
     }
     It 'makes a restore point now, and says when Windows declines' {
         Mock Enable-ComputerRestore { }
@@ -665,6 +822,10 @@ Describe 'Menu' {
 }
 
 Describe 'More menu windows' {
+    BeforeAll {
+        # A click on a check box, as the mouse does it: the tick changes, then the click is told.
+        function Invoke-Tick($Box, [bool]$On) { $Box.IsChecked = $On; $Box.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+    }
     It 'shows what starts with Windows, ticked when on, and finds what was switched' {
         $apps = @(
             [pscustomobject]@{ Name = 'Steam'; Where = 'Run (you)'; Command = 'steam.exe'; Enabled = $true }
@@ -672,14 +833,18 @@ Describe 'More menu windows' {
         )
         $ui = New-StartupAppsForm $apps
         $ui.Summary.Text | Should -BeLike '1 of 2 start with Windows*'
-        @($ui.List.Items | ForEach-Object Checked) | Should -Be @($true, $false)
-        Get-StartupChanges $ui.List.Items | Should -BeNullOrEmpty
-        $ui.List.Items[0].Checked = $false
-        $c = @(Get-StartupChanges $ui.List.Items)
+        @($ui.List.Items | ForEach-Object Ticked) | Should -Be @($true, $false)
+        Get-StartupChanges $ui.Rows | Should -BeNullOrEmpty
+        $ui.ApplyButton.IsEnabled | Should -BeFalse
+        $ui.List.Items[0].Ticked = $false
+        Update-UiCount $ui
+        $ui.ApplyButton.IsEnabled | Should -BeTrue
+        $ui.Count.Text | Should -Be '1 change to apply'
+        $c = @(Get-StartupChanges $ui.Rows)
         $c | Should -HaveCount 1
         $c[0].App.Name | Should -Be 'Steam'
         $c[0].Enabled | Should -BeFalse
-        $ui.Form.Dispose()
+        $ui.Window.Close()
     }
     It "offers a run's lists to install from, all ticked, and only runs the ticked ones" {
         $logs = Join-Path $TestTemp 'reinstall-logs'
@@ -690,14 +855,19 @@ Describe 'More menu windows' {
         $runs = @(Get-AppListRuns $logs)
         $ui = New-ReinstallForm $runs
         Set-ReinstallView $ui $runs[0]
-        @($ui.Sources.Items) | Should -Be @('npm (1)', 'pip (Python 3.12) (1)')
+        @($ui.Sources.Children | ForEach-Object Content) | Should -Be @('npm (1)', 'pip (Python 3.12) (1)')
         Get-ReinstallScript $ui | Should -Be "# npm`r`nnpm install -g typescript`r`n# pip (Python 3.12)`r`npy -3.12 -m pip install requests"
-        $ui.Sources.SetItemChecked(0, $false)
+        Invoke-Tick $ui.Sources.Children[0] $false
         Get-ReinstallScript $ui | Should -Be "# pip (Python 3.12)`r`npy -3.12 -m pip install requests"
-        $ui.SameBox.Checked = $true
+        $ui.Text.Text | Should -Be (Get-ReinstallScript $ui)
+        $ui.Count.Text | Should -Be '1 of 2 lists ticked'
+        Invoke-Tick $ui.Sources.Children[1] $false
+        $ui.InstallButton.IsEnabled | Should -BeFalse
+        $ui.SameBox.IsChecked = $true
         Set-ReinstallView $ui $runs[0]
-        $ui.Preview.Text | Should -BeLike '*npm install -g typescript@5.3.0*'
-        $ui.Form.Dispose()
+        $ui.InstallButton.IsEnabled | Should -BeTrue
+        $ui.Text.Text | Should -BeLike '*npm install -g typescript@5.3.0*'
+        $ui.Window.Close()
     }
     It "shows a step's log by day, filtered" {
         $root = Join-Path $TestTemp 'viewer-logs'
@@ -714,17 +884,41 @@ Describe 'More menu windows' {
         Set-LogText $ui
         $ui.Text.Text | Should -Be 'WARNING: two'
         $ui.Count.Text | Should -Be '1 of 3 lines'
-        $ui.Form.Dispose()
+        $ui.Window.Close()
+    }
+    It 'opens the logs at the step asked for, with its newest day, and follows what is picked' {
+        $root = Join-Path $TestTemp 'viewer-logs-2'
+        foreach ($x in @(@('npm', '2026-12-04', 'npm new'), @('npm', '2026-12-03', 'npm old'), @('winget apps', '2026-12-04', "winget one`nwinget two"))) {
+            New-Item -ItemType Directory -Force "$root\$($x[0])\2026-12" | Out-Null
+            Set-Content "$root\$($x[0])\2026-12\$($x[1]).log" $x[2]
+        }
+        $Run = @{ LogRoot = $root }
+        Mock Write-WindowError { }
+        Mock Show-UiWindow {
+            $script:seen = @($Ui.Steps.SelectedItem, $Ui.Text.Text)
+            $Ui.Filter.Text = 'TWO'; $script:seen += $Ui.Text.Text; $Ui.Filter.Text = ''
+            $Ui.Steps.SelectedItem = 'npm'; $script:seen += $Ui.Text.Text
+            $Ui.Files.SelectedItem = '2026-12-03'; $script:seen += $Ui.Text.Text
+            $Ui.Window.Close()
+        }
+        Show-LogWindow 'winget apps' | Should -BeNullOrEmpty
+        $script:seen | Should -Be @('winget apps', "winget one`r`nwinget two", 'winget two', 'npm new', 'npm old')
+        Show-LogWindow 'no such step' | Should -BeNullOrEmpty
+        $script:seen[0] | Should -Be 'npm'
+        Should -Invoke Write-WindowError -Times 0 -Exactly
     }
     It 'lists the old driver versions, all ticked' {
         $d = @([pscustomobject]@{ Published = 'oem1.inf'; Name = 'amd.inf'; Version = '31.0'; Date = (Get-Date '2025-01-01'); Class = 'Display'; Provider = 'AMD'; Bytes = 2GB })
         $ui = New-OldDriversForm $d
-        $ui.List.Items[0].Checked | Should -BeTrue
-        $ui.List.Items[0].SubItems[2].Text | Should -Be '2025-01-01'
-        $ui.Summary.Text | Should -BeLike "1 old version(s)*$(Format-Size 2GB)*"
+        $ui.List.Items[0].Ticked | Should -BeTrue
+        $ui.List.Items[0].Cells[2] | Should -Be '1 January 2025'
+        $ui.Summary.Text | Should -BeLike "1 old version of drivers*$(Format-Size 2GB)*"
+        $ui.Count.Text | Should -Be "1 driver ticked, $(Format-Size 2GB)"
         Set-OldDriversView $ui @()
-        $ui.Summary.Text | Should -BeLike 'No old driver versions*'
-        $ui.Form.Dispose()
+        $ui.Empty.Text | Should -BeLike 'No old driver versions*'
+        "$($ui.Empty.Visibility)" | Should -Be 'Visible'
+        $ui.RemoveButton.IsEnabled | Should -BeFalse
+        $ui.Window.Close()
     }
     It 'says when there is nothing to show yet' {
         $Run = @{ LogRoot = Join-Path $TestTemp 'empty-logs-2' }
@@ -738,13 +932,37 @@ Describe 'Biggest files window' {
         $ui = New-BiggestFilesForm @('C:', 'D:')
         $ui.DriveBox.SelectedItem | Should -Be 'C:'
         Set-BiggestFilesView $ui @([pscustomobject]@{ Path = 'C:\big.iso'; Bytes = 4GB; Modified = (Get-Date '2026-01-02') }) 'C:'
-        $ui.List.Items[0].Text | Should -Be (Format-Size 4GB)
-        $ui.List.Items[0].SubItems[1].Text | Should -Be '2026-01-02'
-        $ui.List.Items[0].Tag | Should -Be 'C:\big.iso'
+        $ui.List.Items[0].Cells | Should -Be @('big.iso', 'C:\', (Format-Size 4GB), '2 January 2026')
+        $ui.List.Items[0].Data | Should -Be 'C:\big.iso'
         $ui.Summary.Text | Should -BeLike 'The 1 biggest files on C:*'
+        $ui.OpenButton.IsEnabled | Should -BeFalse
+        $ui.List.SelectedItem = $ui.Rows[0]
+        $ui.OpenButton.IsEnabled | Should -BeTrue
         Set-BiggestFilesView $ui @() 'D:'
-        $ui.Summary.Text | Should -Be 'No files of 50 MB or more on D:.'
-        $ui.Form.Dispose()
+        $ui.Empty.Text | Should -Be 'No files of 50 MB or more on D:.'
+        $ui.OpenButton.IsEnabled | Should -BeFalse
+        $ui.Window.Close()
+    }
+    It 'looks at the drive picked, and opens the folder of the file picked, also after sorting' {
+        Mock Get-CimInstance { [pscustomobject]@{ DeviceID = 'X:'; Size = 1 }, [pscustomobject]@{ DeviceID = 'Y:'; Size = 1 } }
+        Mock Get-BiggestFiles { [pscustomobject]@{ Path = "${Root}a\small.bin"; Bytes = 1GB; Modified = $null }, [pscustomobject]@{ Path = "${Root}b\big.bin"; Bytes = 20GB; Modified = $null } }
+        Mock Show-FileInExplorer { }
+        Mock Write-WindowError { }
+        Mock Show-UiWindow {
+            $click = New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+            $Ui.DriveBox.SelectedItem = 'Y:'; $Ui.SkipBox.IsChecked = $true
+            $Ui.ScanButton.RaiseEvent($click)
+            $Ui.List.SelectedItem = $Ui.List.Items[0]; $Ui.OpenButton.RaiseEvent($click)
+            Set-UiSort $Ui 2
+            $Ui.List.SelectedItem = $Ui.List.Items[0]; $Ui.OpenButton.RaiseEvent($click)
+            $Ui.Window.Close()
+        }
+        $script:opened = @()
+        Mock Show-FileInExplorer { $script:opened += $Path }
+        Show-BiggestFiles | Should -BeNullOrEmpty
+        Should -Invoke Get-BiggestFiles -Times 1 -Exactly -ParameterFilter { $Root -eq 'Y:\' -and $SkipApps }
+        $script:opened | Should -Be @('Y:\b\big.bin', 'Y:\a\small.bin')
+        Should -Invoke Write-WindowError -Times 0 -Exactly
     }
 }
 
@@ -752,11 +970,17 @@ Describe 'Duplicates window and the tray windows' {
     It 'lists each copy under its file, none ticked' {
         $state = [pscustomobject]@{ Run = '2026-12-04T12:45:00'; Groups = @([pscustomobject]@{ Bytes = 1GB; Count = 2; Wasted = 1GB; Paths = @('D:\a\x.mov', 'D:\b\x.mov') }) }
         $ui = New-DuplicatesForm $state
-        $ui.List.Groups.Count | Should -Be 1
+        @($ui.List.Items.Groups | ForEach-Object { "$($_.Name)" }) | Should -Be @("2 copies of x.mov, $(Format-Size 1GB) each")
         $ui.List.Items.Count | Should -Be 2
-        @($ui.List.CheckedItems).Count | Should -Be 0
-        $ui.Summary.Text | Should -BeLike "1 file(s) stored more than once, $(Format-Size 1GB) in extra copies (found by the run on 2026-12-04 12:45)*"
-        $ui.Form.Dispose()
+        @(Get-UiTicked $ui).Count | Should -Be 0
+        $ui.Summary.Text | Should -BeLike "1 file stored more than once, $(Format-Size 1GB) in extra copies. Found by the run on 4 December*12:45.*"
+        $ui.Window.Close()
+    }
+    It 'keeps different files with the same name and size under headings of their own' {
+        $group = { param($a, $b) [pscustomobject]@{ Bytes = 1GB; Count = 2; Wasted = 1GB; Paths = @($a, $b) } }
+        $ui = New-DuplicatesForm ([pscustomobject]@{ Run = '2026-12-04T12:45:00'; Groups = @((& $group 'D:\1\x.mov' 'E:\1\x.mov'), (& $group 'D:\2\x.mov' 'E:\2\X.MOV')) })
+        @($ui.List.Items.Groups | ForEach-Object ItemCount) | Should -Be @(2, 2)
+        $ui.Window.Close()
     }
     It 'says when there was no search yet' {
         $LogRoot = Join-Path $TestTemp 'no-dupes'
@@ -770,6 +994,214 @@ Describe 'Duplicates window and the tray windows' {
         Mock Invoke-MenuItem { $null }
         Show-MenuWindow $RepoRoot 'Logs'
         Should -Invoke Invoke-MenuItem -Times 1 -Exactly -ParameterFilter { $Item.Action -eq 'Logs' }
+    }
+}
+
+# The windows that remove or change something, clicked through with the real action replaced: what's
+# ticked is what goes, wherever sorting put its row, and again after the list was filled anew.
+Describe 'Acting on what is ticked' {
+    BeforeAll {
+        function Invoke-Click($Button) { $Button.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+        # Ticks the rows shown at these places in the table (0: the top one).
+        function Set-ShownTicks($Ui, [int[]]$At) {
+            foreach ($r in $Ui.Rows) { $r.Ticked = $false }
+            foreach ($i in $At) { $Ui.List.Items[$i].Ticked = $true }
+            Update-UiCount $Ui
+        }
+        function Get-Shown($Ui) { @($Ui.List.Items | ForEach-Object { $_.Cells[0] }) -join ',' }
+    }
+    BeforeEach {
+        $script:did = @(); $script:asked = @(); $script:shown = @(); $script:answer = 'Yes'
+        Mock Show-Message { if ("$($Parts[3])" -like 'YesNo*') { $script:asked += $Parts[1]; $script:answer } else { $script:did += "says: $($Parts[1])"; 'OK' } }
+        Mock New-SafetyRestorePoint { $script:did += "restore point: $What"; 'made' }
+        Mock Start-Process { throw 'nothing may start here' }
+        Mock Write-WindowError { }
+    }
+    AfterEach { Should -Invoke Write-WindowError -Times 0 -Exactly }
+
+    Context 'unused apps' {
+        BeforeEach {
+            $root = Join-Path $TestTemp "unused-$(Get-Random)"
+            $Run = @{ LogRoot = $root }
+            New-Item -ItemType Directory -Force $root | Out-Null
+            $apps = @(foreach ($a in @(@('Zebra', 9), @('Apple', 5), @('Mango', 7), @('Berry', 1))) {
+                $key = Join-Path $root "$($a[0]).key"   # stands for the app's registry key: gone once uninstalled
+                Set-Content $key 'x'
+                [pscustomobject]@{ Name = $a[0]; Bytes = $a[1] * 1GB; LastUsed = '2026-01-01'; Uninstall = "$($a[0]).exe /remove"; Key = $key }
+            })
+            Save-UnusedAppsState $root @{ Run = '2026-12-04 03:00'; Days = 90; Since = '2025-01-14'; Apps = $apps }
+            Mock Start-Uninstall { $script:did += "uninstall: $($Command.File) $($Command.Arguments)"; Remove-Item (Join-Path $Run.LogRoot ($Command.File -replace 'exe$', 'key')) }
+        }
+        It 'uninstalls the ticked ones, each after its question, and a restore point first' {
+            Mock Show-UiWindow {
+                $script:shown += Get-Shown $Ui
+                Set-UiSort $Ui 0
+                $script:shown += Get-Shown $Ui
+                Set-ShownTicks $Ui 0, 2           # Apple and Mango
+                Invoke-Click $Ui.UninstallButton
+                $script:shown += Get-Shown $Ui
+                $script:shown += @(Get-UiTicked $Ui).Count
+                Set-UiSort $Ui 1                  # the smallest first
+                Set-ShownTicks $Ui 1              # Zebra
+                Invoke-Click $Ui.UninstallButton
+                $script:shown += Get-Shown $Ui
+                $Ui.Window.Close()
+            }
+            Show-UnusedApps $RepoRoot | Should -BeNullOrEmpty
+            $script:shown | Should -Be @('Zebra,Mango,Apple,Berry', 'Apple,Berry,Mango,Zebra', 'Berry,Zebra', 0, 'Berry')
+            $script:asked | Should -Be @('Apple', 'Mango', 'Zebra' | ForEach-Object { "Uninstall $_ ($(Format-Size (@{ Apple = 5GB; Mango = 7GB; Zebra = 9GB }[$_])))?`n`nIts own uninstaller opens: follow it there." })
+            $script:did | Should -Be @('restore point: uninstalling Apple', 'uninstall: Apple.exe /remove', 'uninstall: Mango.exe /remove', 'says: Uninstalled: Apple, Mango.',
+                                       'restore point: uninstalling Zebra', 'uninstall: Zebra.exe /remove', 'says: Uninstalled: Zebra.')
+            @((Read-UnusedAppsState $Run.LogRoot).Apps | ForEach-Object Name) | Should -Be @('Berry')
+        }
+        It 'uninstalls nothing when the answer is <Answer>' -ForEach @(@{ Answer = 'No'; Questions = 2 }, @{ Answer = 'Cancel'; Questions = 1 }) {
+            $script:answer = $Answer
+            Mock Show-UiWindow { Set-ShownTicks $Ui 0, 1; Invoke-Click $Ui.UninstallButton; $Ui.Window.Close() }
+            Show-UnusedApps $RepoRoot | Should -BeNullOrEmpty
+            $script:asked | Should -HaveCount $Questions
+            $script:did | Should -BeNullOrEmpty
+        }
+        It 'tells two apps with the same name apart' {
+            $s = Read-UnusedAppsState $Run.LogRoot
+            $s.Apps[2].Name = 'Zebra'             # was Mango
+            Save-UnusedAppsState $Run.LogRoot $s
+            Mock Show-UiWindow { Set-ShownTicks $Ui 1; Invoke-Click $Ui.UninstallButton; $Ui.Window.Close() }
+            Show-UnusedApps $RepoRoot | Should -BeNullOrEmpty
+            $script:did[1] | Should -Be 'uninstall: Mango.exe /remove'
+        }
+        It 'leaves the ticked ones out of the list' {
+            Mock Add-LocalSettingItems { $script:did += "$Name + $($Items -join ',')" }
+            Mock Show-UiWindow { Set-UiSort $Ui 0; Set-ShownTicks $Ui 1, 3; Invoke-Click $Ui.IgnoreButton; $script:shown += Get-Shown $Ui; $Ui.Window.Close() }
+            Show-UnusedApps $RepoRoot | Should -BeNullOrEmpty
+            $script:did[0] | Should -BeIn @('UnusedAppsIgnore + Berry,Zebra', 'UnusedAppsIgnore + Zebra,Berry')
+            $script:shown | Should -Be @('Apple,Mango')
+        }
+    }
+    It 'removes the ticked driver versions, and keeps the ones Windows refuses' {
+        Mock Get-WindowsDriver { }
+        Mock Select-OldDrivers {
+            foreach ($d in @(@('oem1.inf', 'net.inf', '10.0', 1), @('oem2.inf', 'net.inf', '9.0', 3), @('oem3.inf', 'gpu.inf', '31.0', 2), @('oem4.inf', 'bt.inf', '2.0', 4))) {
+                [pscustomobject]@{ Published = $d[0]; Name = $d[1]; Version = $d[2]; Date = $null; Class = 'x'; Provider = 'x'; Bytes = $d[3] * 1GB }
+            }
+        }
+        Mock Remove-DriverPackage { $script:did += "remove: $Published"; if ($Published -eq 'oem4.inf') { 'in use' } }
+        Mock Show-UiWindow {
+            Set-UiSort $Ui 1                      # by version: bt 2.0, net 9.0, net 10.0, gpu 31.0
+            Set-ShownTicks $Ui 0, 1
+            Invoke-Click $Ui.RemoveButton
+            $script:shown += Get-Shown $Ui
+            Set-ShownTicks $Ui 1                  # net 10.0
+            $script:answer = 'No'; Invoke-Click $Ui.RemoveButton
+            $script:answer = 'Yes'; Invoke-Click $Ui.RemoveButton
+            $script:shown += Get-Shown $Ui
+            $Ui.Window.Close()
+        }
+        Show-OldDrivers | Should -BeNullOrEmpty
+        $script:asked | Should -HaveCount 3
+        $script:asked[0] | Should -BeLike "Remove 2 old driver version(s) ($(Format-Size 7GB)) from Windows' driver store?*"
+        @($script:did | Where-Object { $_ -notlike 'says*' }) | Should -Be @('restore point: removing old driver versions', 'remove: oem2.inf', 'remove: oem4.inf', 'restore point: removing old driver versions', 'remove: oem1.inf')
+        @($script:did | Where-Object { $_ -like 'says*' })[0] | Should -Be "says: Removed 1, freeing $(Format-Size 3GB).`n`nKept (still in use, or refused):`nbt.inf 2.0: in use"
+        $script:shown | Should -Be @('bt.inf,net.inf,gpu.inf', 'bt.inf,gpu.inf')
+    }
+    It 'sends the ticked copies to the Recycle Bin, but never every copy of a file' {
+        $LogRoot = Join-Path $TestTemp 'dupes-click'
+        Save-StepState 'duplicate-files' ([pscustomobject]@{ Run = '2026-12-04T12:45:00'; Groups = @(
+            [pscustomobject]@{ Bytes = 1GB; Count = 3; Wasted = 2GB; Paths = @('D:\c\x.mov', 'D:\a\x.mov', 'D:\b\x.mov') }
+            [pscustomobject]@{ Bytes = 5GB; Count = 2; Wasted = 5GB; Paths = @('D:\z\y.iso', 'D:\d\y.iso') }) })
+        Mock Remove-FileToRecycleBin { $script:did += "recycle: $Path" }
+        Mock Show-UiWindow {
+            Set-UiSort $Ui 0                      # by path: a, b, c (x.mov), d, z (y.iso)
+            $script:shown += Get-Shown $Ui
+            Set-ShownTicks $Ui 3, 4
+            Invoke-Click $Ui.RemoveButton         # both copies of y.iso: refused
+            Set-ShownTicks $Ui 0, 3
+            Invoke-Click $Ui.RemoveButton
+            $script:shown += Get-Shown $Ui
+            Set-UiSort $Ui 0                      # the other way: c, b
+            Set-ShownTicks $Ui 0
+            Invoke-Click $Ui.RemoveButton
+            $script:shown += Get-Shown $Ui
+            $Ui.Window.Close()
+        }
+        Show-DuplicateFiles | Should -BeNullOrEmpty
+        $script:shown | Should -Be @('D:\a\x.mov,D:\b\x.mov,D:\c\x.mov,D:\d\y.iso,D:\z\y.iso', 'D:\b\x.mov,D:\c\x.mov', '')
+        $script:did[0] | Should -BeLike 'says: Leave at least one copy of each file unticked:*y.iso'
+        @($script:did | Where-Object { $_ -like 'recycle*' }) | Should -Be @('recycle: D:\a\x.mov', 'recycle: D:\d\y.iso', 'recycle: D:\c\x.mov')
+        $script:asked[0] | Should -Be "Send 2 copie(s) to the Recycle Bin?`n`nYou can get them back from there until it's emptied."
+    }
+    It 'switches only what was changed in the startup apps' {
+        $script:on = @{ Steam = $true; Alpha = $true; OneDrive = $false }
+        Mock Get-StartupApps { foreach ($n in 'Steam', 'Alpha', 'OneDrive') { @{ Name = $n; Where = 'Run (you)'; Command = "$n.exe"; Enabled = $script:on[$n] } } }
+        Mock Set-StartupAppEnabled { $script:did += "$($App.Name): $Enabled"; $script:on[$App.Name] = $Enabled }
+        Mock Show-UiWindow {
+            Set-UiSort $Ui 0; Set-UiSort $Ui 0    # Steam, OneDrive, Alpha
+            $Ui.List.Items[0].Ticked = $false; $Ui.List.Items[1].Ticked = $true
+            Invoke-Click $Ui.ApplyButton
+            $script:shown += @($Ui.List.Items | ForEach-Object Ticked)
+            $Ui.List.Items[2].Ticked = $false
+            Invoke-Click $Ui.ApplyButton
+            $Ui.Window.Close()
+        }
+        Show-StartupApps | Should -BeNullOrEmpty
+        @($script:did | Where-Object { $_ -notlike 'says*' } | Sort-Object) | Should -Be @('Alpha: False', 'OneDrive: True', 'Steam: False')
+        $script:did[-1] | Should -Be 'says: Switched 1 item(s) from the next sign-in.'
+        $script:shown | Should -Be @($false, $true, $true)
+    }
+    It 'goes back to the version of the row picked, asking first, and keeps it there if ticked' {
+        $logs = Join-Path $TestTemp 'undo-click'
+        $dir = Join-Path $logs 'App lists\2026-12\2026-12-04_030000'
+        New-Item -ItemType Directory -Force -Path "$dir\before", "$dir\after" | Out-Null
+        Set-Content "$dir\before\npm-global.json" '{"dependencies":{"aa":{"version":"1.0.0"},"bb":{"version":"2.0.0"},"cc":{"version":"3.0.0"}}}'
+        Set-Content "$dir\after\npm-global.json" '{"dependencies":{"aa":{"version":"1.1.0"},"bb":{"version":"2.1.0"},"cc":{"version":"3.1.0"}}}'
+        $Run = @{ LogRoot = $logs }
+        Mock Start-CommandWindow { $script:did += "run: $Command" }
+        Mock Add-LocalSettingItems { $script:did += "$Name + $Items" }
+        Mock Show-UiWindow {
+            $script:shown += $Ui.List.SelectedItem.Cells[0]   # picked by the link from the report
+            Set-UiSort $Ui 0; Set-UiSort $Ui 0                # cc, bb, aa
+            $script:shown += $Ui.List.SelectedItem.Cells[0]
+            $script:answer = 'No'; Invoke-Click $Ui.GoButton
+            $script:answer = 'Yes'; Invoke-Click $Ui.GoButton
+            $Ui.List.SelectedItem = $Ui.List.Items[0]; $Ui.KeepBox.IsChecked = $false
+            Invoke-Click $Ui.GoButton
+            $Ui.Window.Close()
+        }
+        Show-UndoWindow $RepoRoot '2026-12-04 03:00' 'bb' | Should -BeNullOrEmpty
+        $script:shown | Should -Be @('bb', 'bb')
+        $script:asked[0] | Should -Be "Put bb back to 2.0.0?`n`nThis runs, in a window of its own:`nnpm install -g bb@2.0.0`n`nAnd later runs keep it at that version (KeepPackages)."
+        @($script:did | Where-Object { $_ -notlike 'says*' }) | Should -Be @('restore point: going back to bb 2.0.0', 'run: npm install -g bb@2.0.0', 'KeepPackages + bb', 'restore point: going back to cc 3.0.0', 'run: npm install -g cc@3.0.0')
+    }
+    It 'installs from the ticked lists of the run picked, after asking' {
+        $logs = Join-Path $TestTemp 'reinstall-click'
+        foreach ($x in @(@('2026-12-04_030000', 'newer'), @('2026-12-03_030000', 'older'))) {
+            $dir = Join-Path $logs "App lists\2026-12\$($x[0])\after"
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Set-Content "$dir\npm-global.json" "{`"dependencies`":{`"$($x[1])`":{`"version`":`"1.0.0`"}}}"
+            Set-Content "$dir\pip-3.12.txt" 'requests==2.31.0'
+        }
+        $Run = @{ LogRoot = $logs }
+        Mock Start-CommandWindow { $script:did += $Command }
+        Mock Show-UiWindow {
+            $Ui.RunBox.SelectedIndex = 1
+            $Ui.SameBox.IsChecked = $true; Invoke-Click $Ui.SameBox
+            $Ui.Sources.Children[1].IsChecked = $false; Invoke-Click $Ui.Sources.Children[1]
+            $script:answer = 'No'; Invoke-Click $Ui.InstallButton
+            $script:answer = 'Yes'; Invoke-Click $Ui.InstallButton
+            $Ui.Window.Close()
+        }
+        Show-ReinstallWindow | Should -BeNullOrEmpty
+        $script:asked | Should -HaveCount 2
+        $script:did | Should -Be @("# npm`nnpm install -g older@1.0.0")
+    }
+    It 'makes a restore point when asked, and lists it' {
+        $script:points = @([pscustomobject]@{ Created = [datetime]'2026-12-01'; Type = 'x'; Description = 'one' })
+        Mock Get-RestorePoints { $script:points }
+        Mock Get-RestorePointSpace { }
+        Mock New-RestorePointNow { $script:points = @([pscustomobject]@{ Created = [datetime]'2026-12-02'; Type = 'x'; Description = 'two' }) + $script:points; 'Made a restore point.' }
+        Mock Show-UiWindow { Invoke-Click $Ui.CreateButton; $script:shown += @($Ui.List.Items | ForEach-Object { $_.Cells[2] }); $Ui.Window.Close() }
+        Show-RestorePoints | Should -BeNullOrEmpty
+        $script:shown | Should -Be @('two', 'one')
+        $script:did | Should -Be @('says: Made a restore point.')
     }
 }
 
@@ -840,20 +1272,27 @@ Describe 'Dashboard' {
 }
 
 Describe 'Settings search, Gaming Services and safety restore points' {
-    It 'shows only the settings that match, and says how many on each tab' {
+    It 'shows only the settings that match, from every section, and says how many in each' {
         $base = Read-Settings (Join-Path $RepoRoot 'settings.psd1') $null
         $ui = New-SettingsForm (Get-SettingsHelp (Join-Path $RepoRoot 'settings.psd1')) $base $base @()
         $shown = @(Set-SettingsFilter $ui 'battery')
         $shown | Should -Contain 'LightRunOnBattery'
         $shown | Should -Contain 'MinBatteryPercent'
-        $shown | Should -Not -Contain 'ScheduleTime'
+        $shown | Should -Not -Contain 'ScheduleWakePC'
         $ui.Found.Text | Should -Be "$($shown.Count) found"
-        @($ui.Tabs.TabPages | Where-Object { $_.Text -match '\(\d+\)$' }).Count | Should -Be $ui.Tabs.TabPages.Count
+        ($ui.Sections.Values | ForEach-Object { [int]($_.Count.Text -replace '\D') } | Measure-Object -Sum).Sum | Should -Be $shown.Count
+        foreach ($e in $ui.Editors.Values) { "$($e.Slot.Visibility)" -eq 'Visible' | Should -Be ($shown -contains $e.Name) }
+        $ui.Editors.LightRunOnBattery.Control | Should -Not -BeNullOrEmpty
+        $ui.UnsavedCount | Should -Be 0
         @(Set-SettingsFilter $ui 'no such words here xyz') | Should -BeNullOrEmpty
-        $ui.Found.Text | Should -Be 'none found'
+        $ui.Found.Text | Should -Be 'Nothing found'
         @(Set-SettingsFilter $ui '').Count | Should -Be (Get-DefaultSettings).Count
-        $ui.Tabs.TabPages[0].Text | Should -Not -Match '\('
-        $ui.Form.Dispose()
+        $ui.Sections['Schedule'].Count.Text | Should -Be ''
+        "$($ui.Sections['Schedule'].Panel.Visibility)" | Should -Be 'Visible'
+        "$($ui.Sections['Checks before the run'].Panel.Visibility)" | Should -Be 'Collapsed'
+        # The setting's real name finds it too.
+        @(Set-SettingsFilter $ui 'MinBatteryPercent') | Should -Contain 'MinBatteryPercent'
+        $ui.Window.Close()
     }
     It 'repairs Gaming Services by reinstalling it from the Store' {
         $c = Get-GamingServicesRepairCommand
@@ -884,6 +1323,17 @@ Describe 'Settings search, Gaming Services and safety restore points' {
 }
 
 Describe 'Dark windows' {
+    BeforeAll {
+        # A Windows Forms window with a list and a bar of buttons.
+        function New-ListWindow([string]$Title) {
+            $form = New-Object Windows.Forms.Form -Property @{ Text = $Title }
+            $list = New-Object Windows.Forms.ListView -Property @{ Dock = 'Fill'; View = 'Details' }
+            $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Bottom' }
+            $bar.Controls.Add((New-Object Windows.Forms.Button -Property @{ Text = 'Close' }))
+            $form.Controls.Add($list); $form.Controls.Add($bar)
+            @{ Form = $form; List = $list; Bar = $bar }
+        }
+    }
     It 'brightens the light-theme colours on a dark window, and leaves them otherwise' {
         $dim = [Drawing.Color]::DimGray
         (ConvertTo-ThemeColor $dim -Dark).ToArgb() | Should -Be ([Drawing.Color]::FromArgb(170, 170, 170)).ToArgb()

@@ -927,41 +927,26 @@ function Get-RestorePointSpace([string[]]$VssadminOutput = @(vssadmin list shado
     "$used$(if ($max) { " of at most $max" })"
 }
 
-# The restore points window: @{ Form; List; Summary; OpenButton; CreateButton }.
+# The restore points window: a New-UiListWindow with OpenButton and CreateButton.
 function New-RestorePointsForm($Points, [string]$Space) {
-    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-    $form = New-Object Windows.Forms.Form -Property @{
-        Text = 'Update Windows - restore points'; Width = 680; Height = 420; StartPosition = 'CenterParent'
-        Font = New-Object Drawing.Font('Segoe UI', 9); MinimumSize = New-Object Drawing.Size(560, 300)
-    }
-    $summary = New-Object Windows.Forms.Label -Property @{ Dock = 'Top'; AutoSize = $false; Height = 52; Padding = '12,10,12,4' }
-    $list = New-Object Windows.Forms.ListView -Property @{ Dock = 'Fill'; View = 'Details'; FullRowSelect = $true; GridLines = $true; HeaderStyle = 'Nonclickable' }
-    [void]$list.Columns.Add('Created', 170); [void]$list.Columns.Add('What', 130); [void]$list.Columns.Add('Description', 340)
-    $bar = New-Object Windows.Forms.FlowLayoutPanel -Property @{ Dock = 'Bottom'; FlowDirection = 'RightToLeft'; Height = 44; Padding = '8,6,8,6' }
-    $close = New-Object Windows.Forms.Button -Property @{ Text = 'Close'; Width = 90; DialogResult = 'Cancel' }
-    $open = New-Object Windows.Forms.Button -Property @{ Text = 'Open System Restore'; Width = 160 }
-    $create = New-Object Windows.Forms.Button -Property @{ Text = 'Create one now'; Width = 130 }
-    $note = New-Object Windows.Forms.Label -Property @{ Text = 'System Restore takes Windows back to one of these.'; AutoSize = $true; Padding = '0,7,12,0'; ForeColor = [Drawing.Color]::DimGray }
-    $bar.Controls.AddRange(@($close, $open, $create, $note))
-    $form.Controls.Add($list); $form.Controls.Add($summary); $form.Controls.Add($bar)
-    $form.CancelButton = $close
-    $ui = @{ Form = $form; List = $list; Summary = $summary; OpenButton = $open; CreateButton = $create }
+    $ui = New-UiListWindow -Title 'Restore points' -Columns @(
+        @{ Title = 'Created'; Width = 210 }
+        @{ Title = 'What'; Width = 170 }
+        @{ Title = 'Description'; Width = '*' })
+    $ui.Empty.Text = "No restore points.`nSystem Restore may be off for the Windows drive; the Restore point step turns it on."
+    $ui.CreateButton = Add-UiBarButton $ui 'Create one now'
+    $ui.OpenButton = Add-UiBarButton $ui 'Open System Restore'
     Set-RestorePointsView $ui $Points $Space
     $ui
 }
 
 # Fills the window ($Ui from New-RestorePointsForm) with the restore points, newest first.
 function Set-RestorePointsView($Ui, $Points, [string]$Space) {
-    $points = @($Points)
-    $Ui.Summary.Text = $(if ($points.Count) { "$($points.Count) restore point(s); the newest is from $($points[0].Created.ToString('dddd d MMMM yyyy, HH:mm'))." }
-                         else { 'No restore points. (System Restore may be off for the Windows drive; the Restore point step turns it on.)' }) +
-                       $(if ($Space) { "`nThey use $Space on $env:SystemDrive (RestorePointMaxGB in the settings)." })
-    $Ui.List.Items.Clear()
-    foreach ($p in $points) {
-        $row = New-Object Windows.Forms.ListViewItem($p.Created.ToString('yyyy-MM-dd HH:mm'))
-        [void]$row.SubItems.Add("$($p.Type)"); [void]$row.SubItems.Add("$($p.Description)")
-        [void]$Ui.List.Items.Add($row)
-    }
+    $points = @($Points | Where-Object { $_ })
+    $en = [Globalization.CultureInfo]::InvariantCulture
+    $Ui.Summary.Text = if ($points.Count) { "$(Format-Count $points.Count 'restore point'); the newest is from $($points[0].Created.ToString('dddd d MMMM yyyy, HH:mm', $en))." }
+    $Ui.Note.Text = "System Restore takes Windows back to one of these.$(if ($Space) { " They use $Space on $env:SystemDrive (RestorePointMaxGB in the settings)." })"
+    Set-UiRows $Ui @(foreach ($p in $points) { New-UiRow @($p.Created.ToString('d MMMM yyyy, HH:mm', $en), "$($p.Type)", "$($p.Description)") -Data $p -Sort @($p.Created) -Tip "$($p.Description)" })
 }
 
 # Makes a restore point now (turning System Restore on for the Windows drive, as the Restore point
@@ -999,18 +984,14 @@ function Show-RestorePoints {
     try { $points = Get-RestorePoints }
     catch { [void](Show-Message @("Couldn't read the restore points: $_", 'Update Windows', 'OK', 'Warning')); return }
     $ui = New-RestorePointsForm $points (Get-RestorePointSpace)
-    $ui.OpenButton.add_Click({ Start-Process rstrui.exe })
-    # No GetNewClosure: the handler runs during ShowDialog, inside this function.
-    $ui.CreateButton.add_Click({
-        $ui.Form.UseWaitCursor = $true; $ui.CreateButton.Enabled = $false
-        [Windows.Forms.Application]::DoEvents()
-        try { $message = New-RestorePointNow }
-        finally { $ui.Form.UseWaitCursor = $false; $ui.CreateButton.Enabled = $true }
+    Add-UiHandler $ui.OpenButton 'Click' { Start-Process rstrui.exe } 'Restore points'
+    Add-UiHandler $ui.CreateButton 'Click' {
+        Set-UiBusy $ui $true
+        try { $message = New-RestorePointNow } finally { Set-UiBusy $ui $false }
         try { Set-RestorePointsView $ui (Get-RestorePoints) (Get-RestorePointSpace) } catch { }
-        [void](Show-Message @($ui.Form, $message, 'Update Windows', 'OK', 'Information'))
-    })
-    Set-WindowTheme $ui.Form
-    try { [void]$ui.Form.ShowDialog() } finally { $ui.Form.Dispose() }
+        [void](Show-Message @($ui, $message, 'Update Windows', 'OK', 'Information'))
+    } 'Restore points'
+    [void](Show-UiWindow $ui)
 }
 
 # What the menu shows when you point at a step to tick, from history.csv rows: step name ->
