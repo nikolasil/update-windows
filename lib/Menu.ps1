@@ -685,7 +685,7 @@ function Open-MenuResult($Ui, [string]$Key) {
     $Ui.Search.Text = ''
     if (Test-MenuOpens $item) { Invoke-MenuKey $Ui $Key; return }
     Set-MenuPage $Ui $item.Page
-    $target = if ($Key -in 'only', 'skip', 'stop') { @($Ui.Steps.Values)[0] } elseif ($Key -in 'update', 'check') { @($Ui.Runners | Where-Object { $_.Tag -eq $Key })[-1] } else { $Ui.Buttons[$Key] }
+    $target = if ($Key -in 'only', 'skip', 'stop', 'progress') { @($Ui.Steps.Values)[0] } elseif ($Key -in 'update', 'check') { @($Ui.Runners | Where-Object { $_.Tag -eq $Key })[-1] } else { $Ui.Buttons[$Key] }
     if ($target) { Update-UiNow; $target.BringIntoView(); [void]$target.Focus() }
 }
 
