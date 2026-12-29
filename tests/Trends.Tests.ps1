@@ -204,7 +204,8 @@ Describe 'Run time by step' {
         $d.Runs[0].Parts['Other'] | Should -Be 0.8
         $d.Runs[1].Parts['Windows Update'] | Should -Be 10
         $svg = ConvertTo-SvgStackedBars $d
-        ([regex]::Matches($svg, '<rect ')).Count | Should -Be (6 + 3)   # 3 parts in each of 2 bars, 3 in the legend
+        ([regex]::Matches($svg, '<rect ')).Count | Should -Be 6   # 3 parts in each of 2 bars
+        ([regex]::Matches($svg, '<span><i class=')).Count | Should -Be 3   # the legend
         $svg | Should -Match 'Windows Update: 10 min'
         ConvertTo-SvgStackedBars (Get-RunTimeByStep @($rows[0])) | Should -BeLike '*after a few runs*'
     }
@@ -261,7 +262,7 @@ Describe 'Charts with several lines' {
         ([regex]::Matches($svg, '<polyline')).Count | Should -Be 2
         $svg | Should -Match 'class="series c0"'
         $svg | Should -Match 'class="series c1"'
-        $svg | Should -Match '>SSD B</text>'
+        $svg | Should -Match '>SSD B</span>'
         $svg | Should -Match '<title>SSD A - 2026-07-01 03:00: 1 %</title>'
     }
     It 'uses a label in place of the date' {

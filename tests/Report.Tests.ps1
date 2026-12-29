@@ -45,6 +45,24 @@ Describe 'Run history and reports' {
         $html | Should -Match 'FAILED \(exit code 3\)'
         $html | Should -Match '\(slow\)'
     }
+    It 'the report starts with how it went, failed steps first and the OK ones folded away' {
+        $html | Should -Match '<h1>1 step failed</h1>'
+        $html | Should -Match '(?s)id="steps">.*<td class="fail"><svg [^>]*><use href="#i-fail"/></svg>Failed \(exit code 3\)</td>.*<details class="more"><summary>1 step OK, 1 slower than usual</summary>.*#out-0'
+    }
+    It 'every link to a section of the page has its section, and nothing is loaded from elsewhere' {
+        foreach ($page in $html, (Get-Content -LiteralPath (Write-HistoryPage) -Raw)) {
+            foreach ($m in [regex]::Matches($page, 'href="#([^"]+)"')) { $page | Should -Match "id=`"$([regex]::Escape($m.Groups[1].Value))`"" }
+            $page | Should -Not -Match '(?i)<link|<img|<iframe|\ssrc=|@import|url\('
+            $page | Should -Match '<meta name="viewport"'
+        }
+    }
+    It 'the health card shows each area, as wide as its points, with what took points off' {
+        $card = Get-HealthCard @{ Score = 84; Parts = @([pscustomobject]@{ Name = 'Security'; Points = 22; Of = 30; Why = 'warnings from <x>' }, [pscustomobject]@{ Name = 'Space'; Points = 20; Of = 20; Why = '' }) }
+        $card | Should -Match '<div class="score warn">84</div>'
+        $card | Should -Match 'grid-template-columns:30fr 20fr'
+        $card | Should -Match '#i-warn"/></svg>Security</p><div class="sub">22 of 30<br>warnings from &lt;x&gt;</div>'
+        $card | Should -Match '#i-ok"/></svg>Space</p><div class="sub">20 of 20</div>'
+    }
     It 'the report shows what changed and suggestions, escaped' {
         $html | Should -Match 'What changed \(1\)'
         $html | Should -Match 'Firefox &lt;x&gt;</td><td>133\.0</td><td>134\.0</td><td></td>'
@@ -54,7 +72,7 @@ Describe 'Run history and reports' {
         $html | Should -Match '(?s)<nav class="top">.*href="#steps">Steps</a>.*href="#changes">.*href="#output">.*href="#measurements">.*href="#disk">.*href="#skipped">.*href="#suggestions">.*href="#details">.*History\.html">All runs</a></nav>'
     }
     It 'the report says what got worse since the last run' {
-        $html | Should -Match 'class="box red"><strong>Since the last run</strong> \(2026-01-03 10:00\): worse: Exit <span class="fail">'
+        $html | Should -Match 'class="box red"><svg [^>]*><use href="#i-fail"/></svg><div><strong>Since the last run</strong> \(2026-01-03 10:00\): worse: Exit <span class="fail">'
     }
     It "the report shows each step's output, open when it failed, with the lines to look at" {
         $html | Should -Match '<td><a href="#out-1">Exit</a></td>'
@@ -261,7 +279,7 @@ Describe 'What changed (app lists)' {
         $page = Get-Content -LiteralPath (Write-RunComparePage '2026-12-02 03:00' '2026-12-01 03:00') -Raw
         $page | Should -Match '<h1>2026-12-01 03:00 and 2026-12-02 03:00</h1>'
         $page | Should -Match '1 of 2 steps went differently'
-        $page | Should -Match '(?s)<tbody>\s*<tr><td><strong>pip</strong></td><td class="ok">OK</td>.*<td class="fail">FAILED \(exit code 1\)</td>'
+        $page | Should -Match '(?s)<tbody>\s*<tr><td><strong>pip</strong></td><td class="ok"><svg [^>]*><use href="#i-ok"/></svg>OK</td>.*<td class="fail"><svg [^>]*><use href="#i-fail"/></svg>Failed \(exit code 1\)</td>'
         $page | Should -Match '<td>Free GB</td><td>C:</td><td class="num">50</td><td class="num">42.5</td><td class="num">-7.5</td>'
         $page | Should -Match '<td>requests</td><td>2.31.0</td><td>2.32.0</td>'
         $page | Should -Match '<td>rich</td><td><em>not installed</em></td><td>14.0</td>'
@@ -375,6 +393,32 @@ Describe 'Monthly summary' {
             $path | Should -Exist
             Get-Content $path -Raw | Should -BeLike '*Update Windows: December 2026*'
         } finally { $Run.LogRoot = $was }
+    }
+}
+
+Describe 'Dashboard page' {
+    BeforeAll {
+        $was = $Run.LogRoot
+        $Run.LogRoot = Join-Path $TestTemp 'dashboard-logs'
+        $now = [datetime]'2026-12-29 18:00'
+        $health = @{ Score = 93; When = '2026-12-29 03:15'; Parts = @([pscustomobject]@{ Name = 'Backups'; Points = 8; Of = 15; Why = 'warnings from Backups' }) }
+        $problems = @([pscustomobject]@{ Step = 'Backups'; Status = 'OK (warnings)'; Note = 'no <backups> found' }, [pscustomobject]@{ Step = 'npm'; Status = 'FAILED (exit code 1)'; Note = '' })
+        $page = Get-Content -LiteralPath (Write-DashboardPage @{ Health = $health; LastRun = '2026-12-29 03:00'; LastResult = '1 failed, 1 with warnings'; Problems = $problems
+                                                                 Drives = @(@{ Drive = 'C:'; Label = 'A & B'; FreeGB = 5; SizeGB = 100 }) } $now) -Raw
+        $empty = Get-Content -LiteralPath (Write-DashboardPage @{ LastResult = 'no runs yet'; Problems = @(); Drives = @() } $now) -Raw
+    }
+    AfterAll { $Run.LogRoot = $was }
+    It 'says how the PC is, what needs a look (failed first) and the space' {
+        $page | Should -Match '<h1>1 step failed, 1 with warnings</h1>'
+        $page | Should -Match '(?s)<div class="score">93</div>.*2026-12-29 03:15.*8 of 15<br>warnings from Backups'
+        $page | Should -Match '(?s)id="look">.*npm.*Failed \(exit code 1\).*No &lt;backups&gt; found'
+        $page | Should -Match '(?s)#i-fail"/></svg>C: A &amp; B</div><b>5 GB free</b>.*of 100 GB \(5% free\)'
+        $page | Should -Match 'href="History.html">History</a><a href="Monthly/2026-12.html">This month</a></nav>'
+    }
+    It 'works before the first run' {
+        $empty | Should -Match '<h1>No runs yet</h1>'
+        $empty | Should -Match 'No health score yet'
+        $empty | Should -Match 'Nothing needs a look'
     }
 }
 

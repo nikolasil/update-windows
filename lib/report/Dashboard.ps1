@@ -8,47 +8,51 @@
 function Write-DashboardPage($Data, [datetime]$Now = (Get-Date)) {
     $h = { param($t) ConvertTo-HtmlText "$t" }
     $health = if ($Data.Health) { $Data.Health } else { $Data.Fresh }
-    $class = if (-not $health) { '' } elseif ($health.Score -ge 85) { 'ok' } elseif ($health.Score -ge 60) { 'warn' } else { 'fail' }
     $reports = Get-ReportLinks
-    $b = @('<h1>Update Windows</h1>', "<p class=`"sub`">The PC on $($Now.ToString('dddd d MMMM yyyy, HH:mm')).</p>")
-    $b += "<p class=`"score $class`">$(if ($health) { "$($health.Score)<small>/100</small>" } else { '?' })</p>"
-    $b += "<p>$(if ($health) { 'Health score' } else { 'No health score yet - it comes with the first run.' })" +
-          "$(if ($Data.Health -and $Data.Health.When) { " from the run of $(& $h $Data.Health.When)" })</p>"
-    if ($health) {
-        $b += '<table class="facts">'
-        foreach ($p in @($health.Parts)) {
-            $pc = if ($p.Points -ge $p.Of) { 'ok' } elseif ($p.Points -ge $p.Of / 2) { 'warn' } else { 'fail' }
-            $b += "<tr><th>$(& $h $p.Name)</th><td class=`"num $pc`">$($p.Points) / $($p.Of)</td><td>$(& $h $p.Why)</td></tr>"
-        }
-        $b += '</table>'
-    }
-    $b += '<h2>Last run</h2>'
+    # Failed checks first, then warnings.
+    $problems = @($Data.Problems | Where-Object { $_ } | Sort-Object { (Get-StatusClass $_.Status) -ne 'fail' }, Step)
+    $failed = @($problems | Where-Object { (Get-StatusClass $_.Status) -eq 'fail' }).Count
+    $headline = if (-not $Data.LastRun -and -not $problems.Count) { 'No runs yet' }
+                elseif ($failed) { "$(Format-Count $failed 'step') failed$(if ($problems.Count -gt $failed) { ", $($problems.Count - $failed) with warnings" })" }
+                elseif ($problems.Count) { "Nothing failed, $(Format-Count $problems.Count 'thing needs' 'things need') a look" }
+                else { 'Everything is fine' }
+    $sections = [ordered]@{}
+    $b = @("<h1>$headline</h1>", "<p class=`"lead`">The PC on $($Now.ToString('dddd d MMMM yyyy, HH:mm')).</p>")
     if ($Data.LastRun) {
         $link = if ($reports[$Data.LastRun]) { "<a href=`"$($reports[$Data.LastRun])`">$(& $h $Data.LastRun)</a>" } else { & $h $Data.LastRun }
-        $b += "<p>${link}: $(& $h $Data.LastResult).</p>"
-    } else { $b += '<p>None yet.</p>' }
-    if (@($Data.Problems).Count) {
-        $b += '<h2>Needs a look</h2><table><tr><th>Check</th><th>Result</th><th>Note</th></tr>'
-        foreach ($p in @($Data.Problems)) { $b += "<tr><td>$(& $h $p.Step)</td><td class=`"$(Get-StatusClass $p.Status)`">$(& $h $p.Status)</td><td>$(& $h $p.Note)</td></tr>" }
-        $b += '</table>'
-    } else { $b += '<p class="ok">Nothing needs a look.</p>' }
+        $b += "<p>Last run: ${link}, $(& $h $Data.LastResult).</p>"
+    } else { $b += '<p>Last run: none yet.</p>' }
+    if ($health) {
+        $b += Get-HealthCard $health "Health score of 100$(if ($Data.Health -and $Data.Health.When) { "<br>from the run of<br>$(& $h $Data.Health.When)" })"
+    } else { $b += '<p class="card pad">No health score yet - it comes with the first run.</p>' }
+
+    $sections['look'] = 'Needs a look'
+    $b += '<h2 id="look">Needs a look</h2><ul class="card rows">'
+    foreach ($p in $problems) {
+        # The note says what it is; the step and its result go under it.
+        $title = if ($p.Note) { "$($p.Note)".Substring(0, 1).ToUpper() + "$($p.Note)".Substring(1) } else { "$($p.Step)" }
+        $class = Get-StatusClass $p.Status
+        $b += "<li>$(Get-StatusIcon $class)$(& $h $title)<div class=`"sub`">$(& $h $p.Step) - <span class=`"$class`">$(Get-StatusWord $p.Status)</span></div></li>"
+    }
+    if (-not $problems.Count) { $b += "<li>$(Get-StatusIcon 'ok')Nothing needs a look.</li>" }
+    $b += '</ul>'
+
     if (@($Data.Drives).Count) {
-        $b += '<h2>Space</h2><table><tr><th>Drive</th><th>Free</th><th>Used</th></tr>'
+        $sections['space'] = 'Space'
+        $b += '<h2 id="space">Space</h2><div class="tiles">'
         foreach ($d in @($Data.Drives)) {
             $pct = [math]::Round(100 * $d.FreeGB / [math]::Max(1, $d.SizeGB))
             $dc = if ($pct -lt 10) { 'fail' } elseif ($pct -lt 20) { 'warn' } else { 'ok' }
-            $b += "<tr><td>$(& $h "$($d.Drive) $($d.Label)".Trim())</td><td class=`"num $dc`">$($d.FreeGB) GB of $($d.SizeGB) GB ($pct%)</td>" +
-                  "<td style=`"width:40%`"><div class=`"bar`"><div style=`"width:$(100 - $pct)%`"></div></div></td></tr>"
+            $icon = if ($dc -ne 'ok') { Get-StatusIcon $dc }
+            $b += "<div class=`"card`"><div>$icon$(& $h "$($d.Drive) $($d.Label)".Trim())</div><b>$($d.FreeGB) GB free</b>" +
+                  "<i class=`"meter $(if ($dc -ne 'ok') { $dc })`"><u style=`"width:$(100 - $pct)%`"></u></i><div class=`"sub`" style=`"margin-top:8px`">of $($d.SizeGB) GB ($pct% free)$(if ($dc -eq 'fail') { ', almost full' } elseif ($dc -eq 'warn') { ', running low' })</div></div>"
         }
-        $b += '</table>'
+        $b += '</div>'
     }
-    $b += "<p class=`"sub`"><a href=`"History.html`">History</a> &middot; <a href=`"Monthly/$($Now.ToString('yyyy-MM')).html`">This month</a> &middot; " +
-          'To update, clean up or open a window: the menu (menu.cmd) or the tray icon.</p>'
-    $style = '<meta name="viewport" content="width=device-width, initial-scale=1">' + $ReportStyle +
-             '<style>.score { font-size: 3.5rem; font-weight: 700; margin: .5rem 0 0; } .score small { font-size: 1.2rem; color: #59636e; }' +
-             ' .bar { background: #eaeef2; height: .7rem; border-radius: 4px; } .bar div { background: #0969da; height: 100%; border-radius: 4px; }</style>'
+    $b += '<p class="sub">To update, clean up or open a window: the menu (menu.cmd) or the tray icon.</p>'
+    $html = Format-ReportPage 'Update Windows - dashboard' 'Update Windows' $sections ([ordered]@{ 'History.html' = 'History'; "Monthly/$($Now.ToString('yyyy-MM')).html" = 'This month' }) $b
     $path = Join-Path $Run.LogRoot 'Dashboard.html'
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
-    Set-Content -LiteralPath $path -Value "<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>Update Windows - dashboard</title>$style</head><body>$($b -join "`n")</body></html>" -Encoding UTF8
+    Set-Content -LiteralPath $path -Value $html -Encoding UTF8
     $path
 }

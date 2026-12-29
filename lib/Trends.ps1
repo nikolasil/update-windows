@@ -161,6 +161,11 @@ function ConvertTo-WeeklyPoints($Points) {
     }
 }
 
+# A chart's legend: a coloured square and a name per entry (@{ Name; Class }).
+function ConvertTo-ChartLegend($Entries) {
+    '<p class="legend">' + ((@($Entries) | ForEach-Object { "<span><i class=`"$($_.Class)`"></i>$(ConvertTo-HtmlText $_.Name)</span>" }) -join '') + '</p>'
+}
+
 # A small line chart as inline SVG, for History.html. $Points: objects with Date ([datetime]), Value,
 # and optionally Series (one line each, with a legend) and Label (instead of the date in tooltips).
 # $Line: an optional dashed reference line (e.g. MinFreeSpaceGB) with $LineLabel.
@@ -169,7 +174,7 @@ function ConvertTo-SvgChart($Points, [string]$Unit, [double]$Line = -1, [string]
     if ($pts.Count -lt 2) { return '<p class="sub">The chart appears after a few runs.</p>' }
     $names = @($pts | ForEach-Object { "$($_.Series)" } | Select-Object -Unique)
     $legend = $names.Count -gt 1 -or ($names.Count -eq 1 -and $names[0])
-    $w = 900; $h = 200; $left = 48; $right = 12; $top = $(if ($legend) { 30 } else { 12 }); $bottom = 28
+    $w = 600; $h = 200; $left = 52; $right = 12; $top = 12; $bottom = 28
     $t0 = $pts[0].Date; $span = [math]::Max(($pts[-1].Date - $t0).TotalHours, 1)
     $max = [math]::Max(($pts | Measure-Object Value -Maximum).Maximum, $Line) * 1.1
     if ($max -le 0) { $max = 1 }
@@ -177,7 +182,10 @@ function ConvertTo-SvgChart($Points, [string]$Unit, [double]$Line = -1, [string]
     $xOf = { param($d) [math]::Round($left + ($d - $t0).TotalHours / $span * ($w - $left - $right), 1) }
     $yOf = { param($v) [math]::Round($top + (1 - $v / $max) * ($h - $top - $bottom), 1) }
 
-    $s = @("<svg viewBox=`"0 0 $w $h`" width=`"100%`" role=`"img`" style=`"max-width:${w}px`">")
+    # The legend is HTML above the drawing, so it wraps and stays readable on a phone.
+    $s = @()
+    if ($legend) { $s += ConvertTo-ChartLegend @(for ($i = 0; $i -lt $names.Count; $i++) { @{ Name = $names[$i]; Class = "c$($i % 6)" } }) }
+    $s += @("<svg viewBox=`"0 0 $w $h`" class=`"plot`" role=`"img`">")
     foreach ($f in 0, 0.5, 1) {
         $v = $max / 1.1 * $f; $y = & $yOf $v
         $s += "<line x1=`"$left`" x2=`"$($w - $right)`" y1=`"$y`" y2=`"$y`" class=`"grid`"/>"
@@ -199,10 +207,6 @@ function ConvertTo-SvgChart($Points, [string]$Unit, [double]$Line = -1, [string]
         foreach ($p in $mine) {
             $when = if ($p.Label) { $p.Label } else { $p.Date.ToString('yyyy-MM-dd HH:mm') }
             $s += "<circle cx=`"$((& $xOf $p.Date).ToString($inv))`" cy=`"$((& $yOf $p.Value).ToString($inv))`" r=`"3`" class=`"dot $c$(if ($p.Class) { " $($p.Class)" })`"><title>$what$(ConvertTo-HtmlText $when): $($p.Value) $Unit</title></circle>"
-        }
-        if ($legend) {
-            $x = $left + 160 * $i
-            $s += "<rect x=`"$x`" y=`"4`" width=`"10`" height=`"10`" class=`"dot $c`"/><text x=`"$($x + 14)`" y=`"13`" class=`"axis`">$(ConvertTo-HtmlText $names[$i])</text>"
         }
     }
     $fmt = if ($span -lt 48) { 'yyyy-MM-dd HH:mm' } else { 'yyyy-MM-dd' }   # runs within two days: show the times
@@ -237,19 +241,21 @@ function ConvertTo-SvgStackedBars($Data) {
     $rows = @($Data.Runs)
     if ($rows.Count -lt 2) { return '<p class="sub">The chart appears after a few runs.</p>' }
     $inv = [Globalization.CultureInfo]::InvariantCulture
-    $w = 900; $h = 220; $left = 48; $right = 12; $top = 30; $bottom = 28
+    $w = 600; $h = 200; $left = 52; $right = 12; $top = 12; $bottom = 28
     $sum = { param($r) ($r.Parts.Values | Measure-Object -Sum).Sum }
     $max = [math]::Max((@($rows | ForEach-Object { & $sum $_ }) | Measure-Object -Maximum).Maximum, 0.1) * 1.1
     $slot = ($w - $left - $right) / $rows.Count
     $bw = [math]::Max(2, [math]::Min(28, $slot * 0.7))
     $yOf = { param($v) $top + (1 - $v / $max) * ($h - $top - $bottom) }
-    $s = @("<svg viewBox=`"0 0 $w $h`" width=`"100%`" role=`"img`" style=`"max-width:${w}px`">")
+    $steps = @($Data.Steps)
+    $classes = @(for ($j = 0; $j -lt $steps.Count; $j++) { if ($steps[$j] -eq 'Other') { 'co' } else { "c$($j % 6)" } })
+    $s = @(ConvertTo-ChartLegend @(for ($j = 0; $j -lt $steps.Count; $j++) { @{ Name = $steps[$j]; Class = $classes[$j] } }))
+    $s += @("<svg viewBox=`"0 0 $w $h`" class=`"plot`" role=`"img`">")
     foreach ($f in 0, 0.5, 1) {
         $v = $max / 1.1 * $f; $y = [math]::Round((& $yOf $v), 1)
         $s += "<line x1=`"$left`" x2=`"$($w - $right)`" y1=`"$y`" y2=`"$y`" class=`"grid`"/>"
         $s += "<text x=`"$($left - 6)`" y=`"$($y + 4)`" text-anchor=`"end`" class=`"axis`">$([math]::Round($v, $(if ($max -lt 5) { 1 } else { 0 })).ToString($inv))</text>"
     }
-    $steps = @($Data.Steps)
     for ($i = 0; $i -lt $rows.Count; $i++) {
         $x = [math]::Round($left + $slot * $i + ($slot - $bw) / 2, 1)
         $base = 0.0
@@ -257,15 +263,10 @@ function ConvertTo-SvgStackedBars($Data) {
             $m = [double]$rows[$i].Parts[$steps[$j]]
             if ($m -le 0) { continue }
             $y1 = & $yOf ($base + $m); $y0 = & $yOf $base
-            $s += "<rect x=`"$($x.ToString($inv))`" y=`"$([math]::Round($y1, 1).ToString($inv))`" width=`"$([math]::Round($bw, 1).ToString($inv))`" height=`"$([math]::Round($y0 - $y1, 1).ToString($inv))`" class=`"bar c$($j % 6)`">" +
+            $s += "<rect x=`"$($x.ToString($inv))`" y=`"$([math]::Round($y1, 1).ToString($inv))`" width=`"$([math]::Round($bw, 1).ToString($inv))`" height=`"$([math]::Round($y0 - $y1, 1).ToString($inv))`" class=`"bar $($classes[$j])`">" +
                   "<title>$(ConvertTo-HtmlText $rows[$i].Run) - $(ConvertTo-HtmlText $steps[$j]): $([math]::Round($m, 1).ToString($inv)) min</title></rect>"
             $base += $m
         }
-    }
-    for ($j = 0; $j -lt $steps.Count; $j++) {
-        $name = $steps[$j]; if ($name.Length -gt 20) { $name = $name.Substring(0, 19) + '...' }
-        $x = $left + 140 * $j
-        $s += "<rect x=`"$x`" y=`"4`" width=`"10`" height=`"10`" class=`"dot c$($j % 6)`"/><text x=`"$($x + 14)`" y=`"13`" class=`"axis`">$(ConvertTo-HtmlText $name)</text>"
     }
     $s += "<text x=`"$left`" y=`"$($h - 8)`" class=`"axis`">$(ConvertTo-HtmlText $rows[0].Run)</text>"
     $s += "<text x=`"$($w - $right)`" y=`"$($h - 8)`" text-anchor=`"end`" class=`"axis`">$(ConvertTo-HtmlText $rows[-1].Run)</text>"
