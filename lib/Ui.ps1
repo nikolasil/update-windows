@@ -645,7 +645,7 @@ function Show-UiWindow($Ui, $Owner) {
     else { $Owner = $null }
     $window.WindowStartupLocation = if ($Owner) { 'CenterOwner' } else { 'CenterScreen' }
     $window.ShowInTaskbar = -not $Owner
-    # A process started hidden has Windows hide its first window too (see Show-HiddenWindow in Theme.ps1).
+    # A process started hidden has Windows hide its first window too (see Show-HiddenUiWindow).
     $show = ${function:Show-HiddenUiWindow}
     $later = [Action]{ & $show $window }.GetNewClosure()
     $window.add_Loaded({ param($w) [void]$w.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background, $later) }.GetNewClosure())

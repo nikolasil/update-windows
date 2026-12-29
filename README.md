@@ -97,7 +97,7 @@ output is shown in one piece when it ends.
 
 **Disk cleanup** frees space: old temp files, the Windows Update and Delivery Optimization download
 caches, old crash dumps and error reports, Recycle Bin items older than `RecycleBinAgeDays`,
-package manager caches, and old Windows components. The settings window's Cleanup tab has a
+package manager caches, and old Windows components. The settings window's Cleanup section has a
 **Clean up now** button with how much space each item takes. Each cleanup keeps a list of what it
 removed (every file, Recycle Bin item and cache, with sizes) in `update-logs\Cleanup records\`;
 the menu's **What cleanup removed** (on Clean up) opens the last one.
@@ -173,10 +173,10 @@ restore points window by itself. While a run is going on, the tooltip says which
 
 ## Settings
 
-`settings.cmd` opens every setting on tabs, each with its explanation. Type in **Find a setting**
-to show only the settings with those words (each tab says how many). **Save** writes what you
-changed to `settings.local.psd1` (this PC only, not committed); `settings.psd1` keeps the defaults,
-and "default" next to a setting goes back to its value there. **Restore all defaults** does that
+`settings.cmd` opens every setting, in sections at the left, each with its explanation. Type in
+**Find a setting** to show only the settings with those words, from every section. **Save** writes
+what you changed to `settings.local.psd1` (this PC only, not committed); `settings.psd1` keeps the
+defaults, and a setting that differs has a link that resets it. **Restore all defaults** does that
 for every setting. **Export...** saves the settings that differ from the defaults to a file, and
 **Import...** loads such a file (from this or another PC) into the window. When the schedule
 changed, it offers to apply it.
@@ -296,7 +296,7 @@ say so, with the line of its output that most likely says why.
 | `lib\Settings.ps1`, `lib\SettingsWindow.ps1` | Checking and saving settings; the settings window. |
 | `lib\Menu.ps1`, `lib\MenuWindows.ps1` | The menu, and its windows. |
 | `lib\Ui.ps1` | The windows' look: colours, control styles, messages, and helpers to build a window with (how to use them is at its top). |
-| `lib\Theme.ps1` | Whether Windows uses the dark theme, and the colours of the tray icon's menu and the Windows Forms windows. |
+| `lib\Theme.ps1` | Whether Windows uses the dark theme, and the colours of the tray icon's menu. |
 | `lib\Tray.ps1` | The tray icon, and the desktop and sign-in shortcuts. |
 | `lib\Logging.ps1` | Log files and the end-of-run summary. |
 | `lib\Report.ps1`, `lib\report\` | Run history and the run report; in `lib\report\`: what changed and release notes, `History.html` and comparing runs, the support bundle, the monthly summary, the dashboard. |

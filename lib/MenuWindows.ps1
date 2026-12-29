@@ -200,7 +200,7 @@ function Show-UnusedApps([string]$Root) {
         $box.State = Remove-AppsFromUnusedState $box.State $picked
         Save-UnusedAppsState $Run.LogRoot $box.State
         Set-UnusedAppsView $ui $box.State
-        Show-MenuMessage $ui "Left out of the list from now on: $($picked -join ', ').`n`n(UnusedAppsIgnore in the settings, on the Health checks tab.)"
+        Show-MenuMessage $ui "Left out of the list from now on: $($picked -join ', ').`n`n(UnusedAppsIgnore in the settings, under Health checks.)"
     } 'Unused apps'
     [void](Show-UiWindow $ui)
     $null
