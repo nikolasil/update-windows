@@ -21,8 +21,8 @@ on the PC, checks the PC's health and security, cleans up, and writes a report o
 | `menu.cmd` | A window with everything: runs, reports, cleanup tools, settings. |
 | `settings.cmd` | Change the settings in a window. |
 | `enable-schedule.cmd` / `disable-schedule.cmd` | Switch the scheduled runs on or off (Sunday 03:00 by default). |
-| `tray.cmd` | A dot by the clock: green, yellow or red for the last run, blue while one runs. |
-| `uninstall.cmd` | Removes what it set up on this PC: the scheduled runs, the shortcuts, the tray icon, the reports' Go back links and the Event Log source. Lists them and asks first; then offers to move `update-logs\` to the Recycle Bin. Delete the folder afterwards. Also in the menu (Setup). |
+| `tray.cmd` | A mark by the clock: how the last run went, or that one is going on. Click it for a small panel. |
+| `uninstall.cmd` | Removes what it set up on this PC: the scheduled runs, the shortcuts, the tray icon, the reports' Go back links and the Event Log source. Lists them and asks first; then offers to move `update-logs\` to the Recycle Bin. Delete the folder afterwards. Also in the menu (This tool). |
 
 Logs, reports and history go to `update-logs\`.
 
@@ -107,25 +107,28 @@ the menu's **What cleanup removed** (on Clean up) opens the last one.
 `menu.cmd` opens a window with its pages at the left, and a box to find a task by its words. Runs
 open in a window of their own; the menu stays open and keeps its status up to date.
 
-**Home** (also the tray icon's **Dashboard**) says in words how the PC is: how the last run went, the
-health score with a bar for each area and what took points off, the checks that need a look (click
-one for its log), the free space on each drive and the next scheduled run, with buttons to update
+**Home** (also **Open Update Windows** in the tray icon's panel) says in words how the PC is: how the last run went, the
+health score with a bar for each area, what it looks at and what took points off, the checks that need
+a look with what their log says to do (click one for the log), the free space on each drive and the next scheduled run, with buttons to update
 everything or check what would update. While a run is going on it shows which step it's on, with a
 button to stop it.
 
 **Update**
-- Update everything, check what would update, update only the ticked steps (or all but them), stop
-  the run going on (the step running now stops, the rest are skipped). Point at a step for when it
-  last ran and how it went.
+- Update everything, check what would update, run only the ticked steps (or all but them), stop
+  the run going on (the step running now stops, the rest are skipped). Each step says in a few words
+  what it does (`$StepHelp` in `lib\Menu.ps1`); point at one for when it last ran and how it went.
 
 **Clean up**
 - **Clean up now**, with the space the cleanup items take up.
-- **Unused apps**: tick apps to uninstall them (each one's own uninstaller opens) or to
-  leave them out of the list from now on.
+- **Unused apps**: tick apps to uninstall them (each one's own uninstaller opens, after asking) or
+  to leave them out of the list from now on.
 - **Duplicate files**: the copies the last search found, each file's copies together; tick
-  the ones you don't need (one of each always stays) to send them to the Recycle Bin.
-- **Biggest files**: a drive's 200 biggest files, with a button to show one in File Explorer.
-- **Old driver versions**: the old ones in the driver store, ticked, to remove.
+  the ones you don't need (one of each always stays) to send them to the Recycle Bin. Copies have the same size and the
+  same content at the start, middle and end; the rest isn't compared.
+- **Biggest files**: a drive's 200 biggest files, with a button to show one in File Explorer. It
+  deletes nothing.
+- **Old driver versions**: the ones Windows kept after installing newer ones, ticked, to remove (not
+  undoable). The two newest of each driver aren't listed and stay.
 
 **Reports**
 - The last report, the history, this month's summary, **All reports** (every run's report, the months,
@@ -153,9 +156,10 @@ button to stop it.
 - **Check this setup** (`update.cmd -Doctor`): quick checks of what runs need - winget and its
   sources, the internet, the schedule and how its last run ended, the settings files, free space,
   the logs folder, a pending restart - with what to do about each one that isn't OK.
-- **What starts with Windows**: a switch for each startup app, like Task Manager.
+- **What starts with Windows**: a switch for each startup app, like Task Manager (from the next
+  sign-in). A scheduled task switched off doesn't run at its other times either.
 
-The menu, its windows, its messages and the tray icon's menu follow Windows' dark theme (Settings >
+The menu, its windows, its messages and the tray icon's panel follow Windows' dark theme (Settings >
 Personalization > Colors > app mode).
 
 Before the menu removes drivers, uninstalls an app, goes back to an older version or repairs Gaming
@@ -164,16 +168,28 @@ so it may be today's run's).
 
 ## The tray icon
 
-`tray.cmd` (or "Tray icon at sign-in" in the menu, which also starts it at sign-in) puts a dot by the
-clock. Its tooltip has the health score. Its right-click menu opens the last report (or
-double-click the dot), the dashboard, the history, starts a
-run or a check, stops the run going on, and opens the menu or the settings. **Open** opens the
-biggest files, duplicate files, unused apps, startup apps, old driver versions, step logs or
-restore points window by itself. While a run is going on, the tooltip says which step it's on.
+`tray.cmd` (or "Tray icon at sign-in" in the menu, which also starts it at sign-in) puts a mark by the
+clock for how the last run went: a green circle with a tick (all OK), a yellow triangle (warnings), a
+red square with a cross (a step failed), a blue arrow going round (a run is going on) or a grey ring
+(no runs yet). Point at it for the health score and the last run, or the step a run is on.
+
+Click it, left or right, for a small panel; click it again, click elsewhere or press Esc to close it.
+A double-click opens the last report. The panel has:
+
+- How the PC is: the health score, the last run and the next one.
+- **Update everything** and **Check what would update**, or while a run is going on, how far it is and
+  a button to stop it (it asks first).
+- The menu's Home, the last report, the history, all reports and the settings.
+- **Tools**: the biggest files, duplicate files, unused apps, what starts with Windows, old driver
+  versions, step logs and restore points, each in a window of its own.
+- **Close the tray icon**. Scheduled runs go on without it.
+
+It runs without admin rights; what needs them asks for them. The arrow keys, Tab and Enter work in it.
 
 ## Settings
 
-`settings.cmd` opens every setting, in sections at the left, each with its explanation. Type in
+`settings.cmd` opens every setting, in sections at the left, each with what it does, what its
+value means and what 0 or off does. Type in
 **Find a setting** to show only the settings with those words, from every section. **Save** writes
 what you changed to `settings.local.psd1` (this PC only, not committed); `settings.psd1` keeps the
 defaults, and a setting that differs has a link that resets it. **Restore all defaults** does that
@@ -199,11 +215,12 @@ signed in, wakes the PC from sleep, and doesn't start on battery; if the PC was 
 as possible afterwards. Run `enable-schedule.cmd` again after changing those settings.
 
 - **Waits while you use the PC** (`WaitWhileInUse`): keyboard or mouse used in the last 10 minutes,
-  a full-screen app or game, or a call. It starts anyway after `WaitWhileInUseMinutes`.
+  a full-screen app or game, or the microphone or camera in use. It starts anyway after `WaitWhileInUseMinutes`.
 - **Morning summary** (`MorningSummary`): when nobody was there as a scheduled run finished, its
   results show again the next time you use the PC.
 - **Quiet hours** (`QuietHours`, `'22:00-07:00'`): a scheduled run shows no notification and sends
-  none to your phone in those hours; its results are shown when you use the PC after them.
+  none to your phone in those hours; its results are shown when you use the PC after them (unless
+  `MorningSummary` is `'never'`). The weekly summary's push notification is still sent.
 - **Restarting** (`RestartWhenNeeded`): `'never'` (the default: it only says so), `'ask'` (asks at the end of a run you started; scheduled runs only say so), or
   `'auto'` (after `RestartDelayMinutes`; `shutdown /a` cancels).
 
@@ -296,7 +313,7 @@ say so, with the line of its output that most likely says why.
 | `lib\Settings.ps1`, `lib\SettingsWindow.ps1` | Checking and saving settings; the settings window. |
 | `lib\Menu.ps1`, `lib\MenuWindows.ps1` | The menu, and its windows. |
 | `lib\Ui.ps1` | The windows' look: colours, control styles, messages, and helpers to build a window with (how to use them is at its top). |
-| `lib\Theme.ps1` | Whether Windows uses the dark theme, and the colours of the tray icon's menu. |
+| `lib\Theme.ps1` | Whether Windows uses the dark theme. |
 | `lib\Tray.ps1` | The tray icon, and the desktop and sign-in shortcuts. |
 | `lib\Logging.ps1` | Log files and the end-of-run summary. |
 | `lib\Report.ps1`, `lib\report\` | Run history and the run report; in `lib\report\`: what changed and release notes, `History.html` and comparing runs, the support bundle, the monthly summary. |

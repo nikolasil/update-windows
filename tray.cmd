@@ -1,4 +1,4 @@
 @echo off
-rem Double-click this for the status icon by the clock: green, yellow or red for how the last run
-rem went (blue while one is going on), with a right-click menu. Menu option 9 starts it at sign-in.
+rem Double-click this for the status icon by the clock: how the last run went, or that one is going
+rem on. Click it for a small panel. The menu's This tool page can start it at sign-in.
 start "" powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "%~dp0update.ps1" -Tray

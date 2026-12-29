@@ -8,7 +8,7 @@
 #   -History              open the page with every past run (update-logs\History.html)
 #   -Menu                 a menu of everything below (menu.cmd)
 #   -Settings             a window to change the settings (settings.cmd)
-#   -Window Biggest       one of the menu's windows by itself (the tray icon's Open menu)
+#   -Window Biggest       one of the menu's windows by itself (the tray icon's Tools)
 #   -Schedule             run by itself on ScheduleDays at ScheduleTime (enable-schedule.cmd)
 #   -Unschedule           stop the scheduled runs (disable-schedule.cmd)
 #   -Uninstall            remove what the script set up on this PC (uninstall.cmd)

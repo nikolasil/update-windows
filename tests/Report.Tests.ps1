@@ -464,3 +464,34 @@ Describe 'Support bundle' {
         Test-PrivateSetting 'MinFreeSpaceGB' | Should -BeFalse
     }
 }
+
+Describe 'Runs on a Windows set to another region' {
+    BeforeAll { $script:SavedRun = $Run.Clone() }
+    AfterAll { foreach ($k in @($SavedRun.Keys)) { $Run[$k] = $SavedRun[$k] } }
+    It 'writes times and minutes the same way in <_>' -ForEach 'fi-FI', 'da-DK', 'el-GR', 'th-TH', 'ar-SA' {
+        $culture = [Threading.Thread]::CurrentThread.CurrentCulture
+        $Run.LogRoot = Join-Path $TestTemp "region-$_"
+        $Run.Started = Get-Date
+        $Run.Results = [ordered]@{ 'Region step' = 'OK' }; $Run.Minutes = @{ 'Region step' = 1.5 }; $Run.Notes = @{}
+        try {
+            [Threading.Thread]::CurrentThread.CurrentCulture = $_
+            Add-RunHistory
+            Add-RunHistory   # keeps the earlier rows
+            Write-HistoryPage | Out-Null
+        } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $culture }
+        $rows = @(Import-Csv (Get-HistoryPath))
+        $rows.Count | Should -Be 2
+        $rows[0].Run | Should -Be $Run.Started.ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+        $rows[0].Minutes | Should -Be '1.5'
+    }
+    It 'puts rows of an earlier version right' {
+        $Run.LogRoot = Join-Path $TestTemp 'region-old'
+        New-Item -ItemType Directory -Force $Run.LogRoot | Out-Null
+        Set-Content (Get-HistoryPath) 'Run,Step,Status,Minutes,Note', '2026-12-28 11.27,A,OK,"1,5",'
+        $row = @(Get-RunHistory)[0]
+        $row.Run | Should -Be '2026-12-28 11:27'
+        $row.Minutes | Should -Be '1.5'
+        ConvertTo-RunTime '2026-12-28 11.27' | Should -Be ([datetime]'2026-12-28 11:27')
+        ConvertTo-RunTime 'nonsense' | Should -BeNullOrEmpty
+    }
+}

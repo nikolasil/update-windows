@@ -12,98 +12,98 @@ $SettingSectionIcons = @{
     'Health checks' = 0xE95E; 'Time limits' = 0xE916; 'Reports and alerts' = 0xEA8F; 'Suggestions' = 0xEA80
 }
 
-# How a setting looks on its card: icon, title, unit (numbers), and help for where the comment in
-# settings.psd1 is about the file ('...' words, $true) or about several settings. All of it is optional:
-# a setting that isn't here gets its name in words and its comment.
+# How a setting looks on its card: icon, title, unit (numbers) and help: what it does, what the value
+# means, and what 0 or off does. (The comments in settings.psd1 say the same for people who edit the
+# file.) All of it is optional: a setting that isn't here gets its name in words and its comment.
 $SettingCards = @{
-    ScheduleDays              = 0xE787, 'Days', '', 'When the unattended run starts. If the PC was off, it runs as soon as possible afterwards.'
-    ScheduleTime              = 0xE823, 'Time', '', "It runs while you're signed in, and doesn't start on battery."
-    ScheduleWakePC            = 0xE7E8, 'Wake the PC'
-    WaitWhileInUse            = 0xE7F4, 'Wait while the PC is in use', '', 'Keyboard or mouse used in the last 10 minutes, a full-screen app, game or presentation, or the microphone in use.'
-    WaitWhileInUseMinutes     = 0xE916, 'Wait at most', 'minutes', 'After this long, the scheduled run starts anyway.'
-    MorningSummary            = 0xE706, 'Morning summary', '', "When you weren't at the PC as a scheduled run finished, show its results the next time you use it. Changes are updates and problems."
-    QuietHours                = 0xE708, 'Quiet hours', '', "No notifications (on the PC or pushed to your phone) from scheduled runs between these times; the results are shown when you're back at the PC after them instead."
+    ScheduleDays              = 0xE787, 'Days', '', 'The days updates run by themselves. If the PC was off, they run as soon as possible afterwards.'
+    ScheduleTime              = 0xE823, 'Time', '', 'You have to be signed in (a locked PC is fine), and a laptop has to be plugged in.'
+    ScheduleWakePC            = 0xE7E8, 'Wake the PC', '', 'Wake the PC from sleep for the scheduled run. Off: a run missed in sleep starts once the PC is awake.'
+    WaitWhileInUse            = 0xE7F4, 'Wait while the PC is in use', '', 'A scheduled run waits while you use the keyboard or mouse (the last 10 minutes), a full-screen app, a game, the microphone or the camera.'
+    WaitWhileInUseMinutes     = 0xE916, 'Wait at most', 'minutes', "After this long, the scheduled run starts even if you're using the PC. 0 = don't wait."
+    MorningSummary            = 0xE706, 'Morning summary', '', 'When a scheduled run finished while you were away, show its results the next time you use the PC. "Something changed" means updates or problems.'
+    QuietHours                = 0xE708, 'Quiet hours', '', "Scheduled runs don't notify you of their results between these times, on the PC or your phone. You see them when you're back, unless Morning summary is Never."
 
-    RestartWhenNeeded         = 0xE777, 'When updates need a restart', '', 'Asking is at the end of the run; scheduled runs just say so. By itself is after the delay below; "shutdown /a" cancels it.'
-    RestartDelayMinutes       = 0xE916, 'Delay before restarting', 'minutes', 'How long it waits before the PC restarts by itself.'
+    RestartWhenNeeded         = 0xE777, 'When updates need a restart', '', '"Ask at the end" only asks after runs you start; scheduled runs just say so. "Restart by itself" waits for the delay below first: save your work.'
+    RestartDelayMinutes       = 0xE916, 'Delay before restarting', 'minutes', 'Only for "Restart by itself": the time you have to save your work. At least 1 minute.'
 
-    MinFreeSpaceGB            = 0xEDA2, 'Free space needed on C:', 'GB', 'The run is cancelled if C: has less free space than this.'
-    RequireACPower            = 0xE83E, 'Only when plugged in', '', 'Laptops: cancel when not plugged in at all. Off: only when the battery is below the percentage further down.'
-    LightRunOnBattery         = 0xE945, 'Lighter run on battery'
-    RestorePointBeforeChanges = 0xE81C, 'Restore point before changes'
-    MinBatteryPercent         = 0xE83F, 'Battery needed', '%', 'Laptops on battery: the run is cancelled when the battery is below this.'
-    AllowMeteredConnection    = 0xE701, 'Run on a metered connection', '', 'A phone hotspot or a capped plan. Updates can download several GB.'
-    CancelIfRestartPending    = 0xE777, 'Cancel when a restart is pending', '', 'From earlier updates. Off: just warn.'
+    MinFreeSpaceGB            = 0xEDA2, 'Free space needed on C:', 'GB', 'The run is cancelled when C: has less free than this. 0 = never cancel for space.'
+    RequireACPower            = 0xE83E, 'Only when plugged in', '', 'Laptops: On cancels every run on battery. Off cancels only below the battery level further down.'
+    LightRunOnBattery         = 0xE945, 'Lighter run on battery', '', 'Laptops on battery: leave out the heavy checks (Defender scan, duplicate files, system file check) until a run on the charger.'
+    RestorePointBeforeChanges = 0xE81C, 'Restore point before changes', '', 'Before the menu removes drivers, uninstalls an app, goes back to an older version or repairs Gaming Services, so you can undo it with System Restore. Windows makes at most one a day.'
+    MinBatteryPercent         = 0xE83F, 'Battery needed', '%', 'Laptops on battery: the run is cancelled below this level. 0 = never. Not used when "Only when plugged in" is on.'
+    AllowMeteredConnection    = 0xE701, 'Run on a metered connection', '', 'One where data is limited, like a phone hotspot. Updates can download several GB. Off: the run is cancelled.'
+    CancelIfRestartPending    = 0xE777, 'Cancel when a restart is waiting', '', 'On: no run until you restart to finish earlier updates. Off: it warns and runs anyway.'
 
-    DisabledSteps             = 0xE8FD, 'Steps to never run', '', 'The ticked steps are left out of every run.'
-    WindowsUpdateSkipDrivers  = 0xE950, 'Leave out driver updates', '', 'Windows Update: for instance when it keeps offering an old graphics driver.'
-    WindowsUpdateSkipKBs      = 0xE711, 'Leave out particular updates', '', 'Windows Update: by KB number, e.g. KB5034441.'
-    DriverBackupsToKeep       = 0xE74E, 'Driver backups to keep', '', 'The installed drivers are backed up before Windows Update, when they changed since the last backup. 0 = no backups.'
-    DriverBackupsMaxGB        = 0xEDA2, 'Space for driver backups', 'GB', 'The oldest go first; the newest is always kept. 0 = no limit.'
-    DriverBackupsCompress     = 0xF012, 'Zip the driver backups'
-    DriverBackupsSkipGraphics = 0xE7F4, 'Leave graphics drivers out of the backups'
-    RemoveOldDrivers          = 0xE74D, 'Remove old driver versions', '', 'The ones Windows keeps after installing newer ones, except the two newest of each. Off: only list them; "Old driver versions" in the menu removes the ones you tick.'
-    WingetExclude             = 0xE718, 'winget apps to leave alone', '', 'The IDs of winget packages to leave on their current version, e.g. Microsoft.VisualStudio.2022.Community. They are pinned only while the run upgrades; any pins of your own are left as they are.'
-    CheckInstallerSigners     = 0xEA18, 'Check who signed new installers'
-    WingetFailStreak          = 0xE7BA, 'Warn after failed updates', 'runs'
-    KeepPackages              = 0xE718, 'Packages to keep on their version', '', 'Of any kind: winget IDs, npm, pip, Chocolatey and PowerShell Gallery package names, VS Code extension IDs, e.g. typescript. "Go back to an older version" in the menu can add one when it puts an older version back.'
-    UpdateBrowsers            = 0xE774, 'Update Chrome and Edge', '', "Start their own updaters when one is behind (they update without opening; the new version is used once the browser restarts). Off: only say it's behind."
-    UpgradeAllPipPackages     = 0xE7B8, 'Upgrade all pip packages'
-    DockerPruneAll            = 0xE7BA, 'Docker: also remove stopped containers', '', 'And unused networks (docker system prune): a stopped database container loses its data. Off: only dangling images and unused build cache.'
-    UpgradeNodeToLts          = 0xE74A, 'Move Node.js to the newest LTS'
-    SelfUpdate                = 0xE896, 'Newer versions of this script', '', "When it's a git clone: from GitHub, only when you changed none of its files, and used from the run after."
+    DisabledSteps             = 0xE8FD, 'Steps to never run', '', 'A run goes through these steps one by one. Tick the ones to leave out of every run.'
+    WindowsUpdateSkipDrivers  = 0xE950, 'Leave out driver updates', '', 'Windows Update then installs no drivers. Useful when it keeps offering an old graphics driver.'
+    WindowsUpdateSkipKBs      = 0xE711, 'Leave out particular updates', '', "Windows Update skips these. Use the number in the update's name, e.g. KB5034441."
+    DriverBackupsToKeep       = 0xE74E, 'Driver backups to keep', '', 'The installed drivers are copied before Windows Update, when they changed since the last backup. 0 = no backups.'
+    DriverBackupsMaxGB        = 0xEDA2, 'Space for driver backups', 'GB', 'Over this, the oldest are deleted; the newest is always kept. 0 = no limit.'
+    DriverBackupsCompress     = 0xF012, 'Zip the driver backups', '', 'About half the size. You unzip one before putting its drivers back.'
+    DriverBackupsSkipGraphics = 0xE7F4, 'Leave graphics drivers out of the backups', '', "They're often most of the size, and easy to download again from the maker."
+    RemoveOldDrivers          = 0xE74D, 'Remove old driver versions', '', 'Windows keeps old drivers after installing newer ones. On: each run removes them for good, except the two newest of each. Off: it only lists them, and "Old driver versions" in the menu removes the ones you pick.'
+    WingetExclude             = 0xE718, 'winget apps to leave alone', '', 'winget is Windows'' own app installer, and it updates most of your apps. The apps with these IDs keep their version, e.g. Microsoft.VisualStudio.2022.Community. "winget list" in a terminal shows the IDs.'
+    CheckInstallerSigners     = 0xEA18, 'Check who signed new installers', '', "A safety check before a winget app updates: if its installer isn't signed by the same company as last time, the update waits one run, with a warning. Each installer is downloaded twice for this."
+    WingetFailStreak          = 0xE7BA, 'Warn after failed updates', 'runs', 'When a winget app failed to update this many runs in a row, say so and what to do. 0 = never.'
+    KeepPackages              = 0xE718, 'Packages to keep on their version', '', 'Like "winget apps to leave alone", but for any kind: also npm, pip, Chocolatey and PowerShell packages and VS Code extensions, e.g. typescript. "Go back to an older version" can add to it.'
+    UpdateBrowsers            = 0xE774, 'Update Chrome and Edge', '', "When one is out of date, start its own updater in the background. The new version is there once you restart the browser. Off: only say it's out of date."
+    UpgradeAllPipPackages     = 0xE7B8, 'Update all Python packages', '', "Every outdated package installed with pip (Python's installer), for each Python on this PC. Off: only pip itself."
+    DockerPruneAll            = 0xE7BA, 'Docker: also remove stopped containers', '', 'And unused networks. Data saved inside a stopped container is lost for good; data in volumes stays. Off: only unused leftovers (untagged images, build cache).'
+    UpgradeNodeToLts          = 0xE74A, 'Move Node.js to the newest LTS', '', 'LTS is the version meant for everyday use, supported for years. Off: stay on the major version you have, with its smaller updates.'
+    SelfUpdate                = 0xE896, 'Newer versions of this tool', '', "From GitHub, when it was installed with git. If you changed its files, it only says there's a newer one. A new version is used from the next run."
 
-    TempFileAgeDays           = 0xE7C3, 'Temp files older than', 'days', 'Temp files, Windows Update downloads and crash dumps older than this are deleted by "Disk cleanup".'
-    RecycleBinAgeDays         = 0xE74D, 'Recycle Bin items older than', 'days', 'Items deleted longer ago than this are emptied by "Disk cleanup". 0 = leave the Recycle Bin alone.'
-    ClearPackageCaches        = 0xE7B8, 'Clear package caches'
-    RestorePointMaxGB         = 0xE81C, 'Space for System Restore', 'GB', 'The most it may use on C:. 0 = skip the restore point.'
+    TempFileAgeDays           = 0xE7C3, 'Temp files older than', 'days', '"Disk cleanup" deletes temp files, Windows Update downloads and crash reports older than this. 0 = all that aren''t in use.'
+    RecycleBinAgeDays         = 0xE74D, 'Recycle Bin items older than', 'days', '"Disk cleanup" deletes items you threw away longer ago than this, for good. 0 = leave the Recycle Bin alone.'
+    ClearPackageCaches        = 0xE7B8, 'Clear package caches', '', "Installers that pip, npm, Yarn, Chocolatey and NuGet kept after using them. They're downloaded again if needed."
+    RestorePointMaxGB         = 0xE81C, 'Space for System Restore', 'GB', "Each run makes a restore point to go back to. This is the most they may use on C:; when it's full, Windows deletes the oldest. 0 = no restore point at each run."
 
-    SystemFileCheckEveryDays  = 0xE9D9, 'System file check every', 'days', 'DISM and SFC, 10-30 minutes. 0 = never.'
-    MaxDaysWithoutRestart     = 0xE777, 'Warn without a restart for', 'days', "When Windows hasn't restarted in this many days. 0 = don't check."
-    LargeFolderReportBelowGB  = 0xE8B7, 'List the biggest folders below', 'GB', 'When C: has less than this much free. 0 = never.'
-    TrackFolderGrowth         = 0xE8B7, 'Track how folders grow', '', 'Measure the folders on every drive each run (a minute or two) and list those that grew since the last one; a drop in free space then names them.'
-    FolderGrowthMinGB         = 0xE8B7, 'Growth to list', 'GB', 'Folders that grew by this much or more since the last run are listed.'
-    DiskDropWarnGB            = 0xEDA2, 'Warn when free space drops by', 'GB', "Since the last run, on any drive. 0 = don't check."
-    DiskForecastDays          = 0xE9D2, 'Warn when a drive fills up within', 'days', "When, at the rate of the last 30 days, a drive will be below the free space needed for a run. 0 = don't check."
-    UnusedAppDays             = 0xE71D, 'Apps not used for', 'days', "Listed, biggest first (from the times Windows last started their programs). 0 = don't check."
-    UnusedAppsIgnore          = 0xE71D, 'Apps to leave out of that list', '', "Whole names or parts, e.g. 7-Zip. Runtimes, shell extensions and anti-cheat services are always left out. The menu's list can add them."
-    DownloadsOldDays          = 0xE896, 'Old downloads after', 'days', "List the installers in Downloads for apps that are installed now, and files of 100 MB or more there not changed for this long. 0 = don't check."
-    DuplicateFilesEveryDays   = 0xE8C8, 'Look for duplicate files every', 'days', 'Files of 100 MB or more stored more than once on your drives. 0 = never.'
-    BackupMaxAgeDays          = 0xE753, 'Backups no older than', 'days', "Warn when nothing backs up your documents: OneDrive folder backup, File History, or a system image newer than this. 0 = don't check."
-    ListOptionalUpdates       = 0xE895, 'List optional updates'
-    DefenderScanEveryDays     = 0xE83D, 'Defender quick scan every', 'days', '0 = never.'
-    CheckTasksAndServices     = 0xE713, 'New scheduled tasks and services'
-    CheckHostsAndDns          = 0xE774, 'Hosts file, DNS and proxy'
-    CheckWindowsFeatures      = 0xE782, 'Windows features'
-    LeftoversMinMB            = 0xE74D, 'Leftovers of uninstalled apps', 'MB', "List the folders of this size or more that they left behind. 0 = don't look."
-    CheckBrowserExtensions    = 0xEA86, 'Browser extensions'
-    CheckNetwork              = 0xE701, 'Network'
-    CheckTemperatures         = 0xE9CA, 'Temperatures'
-    CheckSleepWake            = 0xE708, 'Sleep and waking up'
-    CertificateWarnDays       = 0xEB95, 'Certificates that expire within', 'days', "Warn about yours. 0 = don't check."
-    GraphicsDriverMaxAgeDays  = 0xE7F4, 'Graphics driver older than', 'days', "Warn, with where to get a new one. 0 = don't check."
-    BiosMaxAgeDays            = 0xE950, 'BIOS older than', 'days', "Warn, with where to look for a newer one. 0 = don't check."
-    BoardDriverMaxAgeDays     = 0xE950, 'Motherboard drivers older than', 'days', "Chipset, network and sound: warn, with the board maker's download page. 0 = don't check."
-    StoreWaitWarnDays         = 0xE719, 'Store apps waiting for', 'days', 'Warn when one has waited this long for the Store to update it (winget can''t update some; the "Store apps, second look" step checks them). 0 = never warn.'
+    SystemFileCheckEveryDays  = 0xE9D9, 'System file check every', 'days', 'Finds damaged Windows files and repairs them. Takes 10-30 minutes. 0 = never.'
+    MaxDaysWithoutRestart     = 0xE777, 'Warn without a restart for', 'days', "When Windows hasn't restarted for this long. 0 = don't check."
+    LargeFolderReportBelowGB  = 0xE8B7, 'List the biggest folders below', 'GB', 'When C: has less than this free, the report lists its biggest folders. 0 = never.'
+    TrackFolderGrowth         = 0xE8B7, 'Track how folders grow', '', 'Measure the folders on every drive at each run (a minute or two), and list the ones that grew. It then also says where lost free space went.'
+    FolderGrowthMinGB         = 0xE8B7, 'Folder growth to list', 'GB', 'With the tracking above: list folders that grew by at least this since the last run.'
+    DiskDropWarnGB            = 0xEDA2, 'Warn when free space drops by', 'GB', "On any drive, since the last run. 0 = don't check."
+    DiskForecastDays          = 0xE9D2, 'Warn when a drive fills up within', 'days', 'Worked out from the last 30 days. "Full" is when less is free than a run needs (Checks before the run). 0 = don''t check.'
+    UnusedAppDays             = 0xE71D, 'Apps not used for', 'days', 'List apps that Windows hasn''t started for this long, biggest first. "Unused apps" in the menu can uninstall them. 0 = don''t check.'
+    UnusedAppsIgnore          = 0xE71D, 'Unused apps to leave out', '', 'Apps never to list as unused: names or parts of them, e.g. 7-Zip. "Unused apps" in the menu can add to it.'
+    DownloadsOldDays          = 0xE896, 'Old downloads after', 'days', "List big files (100 MB or more) in Downloads not changed for this long, and installers of apps you already have. Deletes nothing. 0 = don't check."
+    DuplicateFilesEveryDays   = 0xE8C8, 'Look for duplicate files every', 'days', 'Files of 100 MB or more stored more than once. Deletes nothing: "Duplicate files" in the menu shows them. 0 = never.'
+    BackupMaxAgeDays          = 0xE753, 'Backups: system image no older than', 'days', "Warn when nothing backs up your documents: no OneDrive folder backup, no File History and no system image (a copy of the whole PC) this recent. 0 = don't check."
+    ListOptionalUpdates       = 0xE895, 'List optional updates', '', 'Updates Windows Update has but only installs when you ask, such as some drivers and previews.'
+    DefenderScanEveryDays     = 0xE83D, 'Defender quick scan every', 'days', "Windows' own virus scan. Left out when you use another antivirus. 0 = never."
+    CheckTasksAndServices     = 0xE713, 'New scheduled tasks and services', '', 'Programs that apps set to run in the background. New ones since the last run are listed, with a warning if the program has no valid signature.'
+    CheckHostsAndDns          = 0xE774, 'Hosts file, DNS and proxy', '', "These decide where your internet traffic goes, and malware may change them. Warns when the hosts file or proxy changed, or a DNS server became one it doesn't know."
+    CheckWindowsFeatures      = 0xE782, 'Windows features', '', "List optional parts of Windows that are on but most PCs don't need. Changes nothing."
+    LeftoversMinMB            = 0xE74D, 'Leftovers of uninstalled apps', 'MB', 'List folders of at least this size that uninstalled apps left behind. Deletes nothing. Needs "Save lists of installed apps". 0 = don''t look.'
+    CheckBrowserExtensions    = 0xEA86, 'Browser extensions', '', 'List the extensions in Chrome, Edge, Brave and Firefox, and warn about new ones.'
+    CheckNetwork              = 0xE701, 'Network', '', 'Cable speed, Wi-Fi signal and lost connections, and how fast the router and the internet answer.'
+    CheckTemperatures         = 0xE9CA, 'Temperatures', '', 'How hot the drives and the PC are, if it reports that, and whether heat slowed the processor down.'
+    CheckSleepWake            = 0xE708, 'Sleep and waking up', '', 'What woke the PC up, what can wake it, and what keeps it from sleeping.'
+    CertificateWarnDays       = 0xEB95, 'Certificates and password that expire within', 'days', "Warn before your Windows password or a certificate (a digital ID, e.g. for work or VPN) expires. 0 = don't check either."
+    GraphicsDriverMaxAgeDays  = 0xE7F4, 'Graphics driver older than', 'days', "Warn, and say where to get a new one. 0 = don't check."
+    BiosMaxAgeDays            = 0xE950, 'BIOS older than', 'days', "The motherboard's built-in software. Warn, and say where to look for a newer one. 0 = don't check."
+    BoardDriverMaxAgeDays     = 0xE950, 'Motherboard drivers older than', 'days', "Chipset, network and sound. Warn, with the maker's download page. 0 = don't check."
+    StoreWaitWarnDays         = 0xE719, 'Store apps waiting for', 'days', 'Warn when a Microsoft Store app has had an update waiting this long. 0 = never.'
 
-    StepTimeoutMinutes        = 0xE916, 'Limit for a step', 'minutes', 'A step is stopped if it runs longer than this, unless it sets its own limit (Windows Update: 180, Disk cleanup: 90).'
-    StepTimeouts              = 0xE8FD, 'Your own limits for particular steps', '', 'They count instead of the limit above and of the ones steps set themselves.'
-    RetryOnNetworkError       = 0xE72C, 'Try again after a network problem', '', "A step that fails with what looks like one (no connection, a timeout, a server that didn't answer) is tried once more."
-    NetworkRetryDelaySeconds  = 0xE916, 'Wait before trying again', 'seconds', 'So the network can recover first.'
-    ParallelChecks            = 0xE8A9, 'Checks at the same time', '', 'Checks that only look (security, drives, network, startup apps, ...) run this many side by side, which makes a run shorter. 1 = one after another, as the other steps.'
+    StepTimeoutMinutes        = 0xE916, 'Limit for a step', 'minutes', "A step that runs longer is stopped, and the run goes on. Some have their own limit (Windows Update 180, Disk cleanup 90)."
+    StepTimeouts              = 0xE8FD, 'Your own limits for particular steps', '', "Used instead of the limit above and of a step's own limit."
+    RetryOnNetworkError       = 0xE72C, 'Try again after a network problem', '', 'A step that fails because of the connection is tried once more, unless it failed the same way in its last 3 runs.'
+    NetworkRetryDelaySeconds  = 0xE916, 'Wait before trying again', 'seconds', 'Gives the network time to recover. 0 = try again at once.'
+    ParallelChecks            = 0xE8A9, 'Checks at the same time', '', 'Checks that change nothing can run side by side, which makes a run shorter. 0 or 1 = one after another.'
 
-    LogRetentionMonths        = 0xE81C, 'Keep logs for', 'months', 'Older log folders (and run history) are deleted.'
-    CompressLogsAfterMonths   = 0xF012, 'Zip logs after', 'months', "They then take about a tenth of the space. The menu's log window shows the months not zipped yet. 0 = never zip."
-    SaveAppLists              = 0xE8FD, 'Save lists of installed apps'
-    Notifications             = 0xEA8F, 'Windows notification'
-    WriteEventLog             = 0xE7C3, 'Windows Event Log'
-    PushNotifyUrl             = 0xE8EA, 'Push notifications to your phone', '', "The address to send them to:`nntfy: https://ntfy.sh/<a long random topic name> (then subscribe to it in the ntfy app)`nDiscord: a channel webhook URL`nSlack: an incoming webhook URL`nTelegram: https://api.telegram.org/bot<token>/sendMessage?chat_id=<your chat id>"
-    PushNotifyWhen            = 0xE8BD, 'When to send one', '', 'A problem is a step that failed or a run that was cancelled.'
-    WeeklyDigest              = 0xE787, 'Weekly summary', '', 'Runs, apps updated, free space, crashes and startup time of the past week, on the first run on or after this day: a Windows notification, and a push notification when an address is set.'
-    HealthDropAlert           = 0xE95E, 'Warn when the health score drops by', 'points', 'Or more since the last run, with what took the points: a notification, and a push notification when an address is set. 0 = never.'
+    LogRetentionMonths        = 0xE81C, 'Keep logs for', 'months', 'Older logs, reports, app lists and run history are deleted. 0 = keep only this month.'
+    CompressLogsAfterMonths   = 0xF012, 'Zip logs after', 'months', 'Saves about nine tenths of the space, but "Step logs" in the menu no longer shows those months. 0 = never zip.'
+    SaveAppLists              = 0xE8FD, 'Save lists of installed apps', '', 'Before and after each run. Off: reports can''t say what changed, and "Go back to an older version" and "Install apps from a run''s lists" get nothing new.'
+    Notifications             = 0xEA8F, 'Windows notification', '', 'When a run finishes; click it for the report. Off also stops the weekly summary on the PC, but not the health score warning.'
+    WriteEventLog             = 0xE7C3, 'Windows Event Log', '', "Also write each run's result to Windows' own log, for tools that read it (Application log, source UpdateWindows: 1000 OK, 1001 warnings, 1002 a step failed, 1003 cancelled)."
+    PushNotifyUrl             = 0xE8EA, 'Push notifications to your phone', '', "The address of one of these services. Empty = none. Keep it private: anyone who has it can send to it.`nntfy (a free app): https://ntfy.sh/<a long random topic name>, then subscribe to that topic in the app`nDiscord: a channel webhook URL`nSlack: an incoming webhook URL`nTelegram: https://api.telegram.org/bot<token>/sendMessage?chat_id=<your chat id>"
+    PushNotifyWhen            = 0xE8BD, 'When to send a push notification', '', "For a run's results. A problem is a step that failed or a run that was cancelled. The weekly summary and health score warning below are always sent."
+    WeeklyDigest              = 0xE787, 'Weekly summary', '', 'Runs, updated apps, free space, crashes and startup time of the past week, after the first run on or after this day. On the PC (not in quiet hours), and on your phone when an address is set.'
+    HealthDropAlert           = 0xE95E, 'Warn when the health score drops by', 'points', "The score (0-100) says how the PC is doing. When it falls this much since the last run, you're told why, on the PC and on your phone when an address is set (not in quiet hours). 0 = never."
 
-    SuggestNewSteps           = 0xEA80, 'Suggest new steps'
-    IgnoredSuggestions        = 0xE711, "Suggestions you don't want", '', 'By name (parts work too), e.g. Azure CLI.'
+    SuggestNewSteps           = 0xEA80, 'Suggest new steps', '', 'When you install a tool this could update too (e.g. Scoop), the notification says so and a draft step is put in the suggested-steps folder. Nothing runs until you move it to steps.'
+    IgnoredSuggestions        = 0xE711, "Suggestions you don't want", '', 'Names of tools, or parts of them, e.g. Azure CLI.'
 }
 
 # What the choices are called (else the word itself).
@@ -225,7 +225,7 @@ function Get-SettingsFormValues($Editors) {
     $values = [ordered]@{}; $problems = [ordered]@{}
     foreach ($name in $Editors.Keys) {
         $values[$name] = Read-SettingEditor $Editors[$name]
-        if ($why = Test-SettingValue $name $values[$name]) { $problems[$name] = $why }
+        if ($why = Test-SettingValue $name $values[$name]) { $problems[$name] = if ($name -eq 'QuietHours') { 'needs two times like 22:00 and 07:00 (or switch it off)' } else { $why } }
         elseif ($values[$name] -is [hashtable] -and $values[$name].ContainsKey('')) { $problems[$name] = 'has minutes without a step' }
     }
     @{ Values = $values; Problems = $problems }
@@ -259,12 +259,14 @@ function New-SettingTimeBox([string]$Name) {
         $grid = $Source.Parent
         $list = $grid.Children[0]
         if (-not $list.Items.Count) { foreach ($h in 0..23) { foreach ($m in '00', '30') { [void]$list.Items.Add(('{0:00}:{1}' -f $h, $m)) } } }
-        $list.SelectedItem = $grid.Children[1].Text
+        # (Nothing picked when the time in the box isn't one of the list's.)
+        $list.SelectedIndex = $list.Items.IndexOf($grid.Children[1].Text)
+        $list.Tag = $list.SelectedItem
         $list.IsDropDownOpen = $true
     } 'Time box'
     Add-UiHandler $list 'DropDownClosed' {
         param($Source)
-        if ($Source.SelectedItem) { $Source.Parent.Children[1].Text = $Source.SelectedItem }
+        Set-TimeFromList $Source
         [void]$Source.Parent.Children[1].Focus()
     } 'Time box'
     # Up and down on the keyboard: half an hour.
@@ -277,6 +279,10 @@ function New-SettingTimeBox([string]$Name) {
     } 'Time box'
     @{ Root = $root; Box = $box }
 }
+
+# Puts the time picked in the list in its box, but only one picked since the list opened (its Tag: what
+# was picked then): closing it without picking keeps what was typed.
+function Set-TimeFromList($List) { if ($List.SelectedItem -and $List.SelectedItem -ne $List.Tag) { $List.Parent.Children[1].Text = $List.SelectedItem } }
 
 # A row of the step limits: the step, its minutes, and a button to take it out.
 function Add-TimeoutRow($Editor, [string]$Step, [string]$Minutes) {
@@ -329,8 +335,8 @@ function Add-SettingCard($Ui, $Editor) {
     $control = switch ($Editor.Kind) {
         'bool' { $right = New-Object Windows.Controls.Primitives.ToggleButton; $right.Style = Get-UiStyle 'Switch'; $right }
         'int' {
-            $max = if ($SettingRanges.ContainsKey($name)) { $SettingRanges[$name][1] } else { [int]::MaxValue }
-            $n = New-UiNumberBox 0 0 $max $(if ($look) { $look[2] }) $title
+            $range = if ($SettingRanges.ContainsKey($name)) { $SettingRanges[$name] } else { @(0, [int]::MaxValue) }
+            $n = New-UiNumberBox $range[0] $range[0] $range[1] $(if ($look) { $look[2] }) $title
             $right = $n.Root; $n.Box
         }
         'choice' {
@@ -397,7 +403,7 @@ function Add-SettingCard($Ui, $Editor) {
     $end.Orientation = 'Horizontal'
     $Editor.Reset = New-UiButton $Editor.ResetText 'LinkButton'
     $Editor.Reset.Visibility = 'Collapsed'
-    $Editor.Reset.ToolTip = "Back to $(ConvertTo-SettingText $Editor.Base) (settings.psd1)"
+    $Editor.Reset.ToolTip = "Back to the default: $(Get-SettingValueText $Editor)"
     [Windows.Automation.AutomationProperties]::SetName($Editor.Reset, "$($title): $($Editor.ResetText)")
     Add-UiHandler $Editor.Reset 'Click' {
         param($Source)
@@ -502,15 +508,15 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
     if ($ui.Sections.Contains('Cleanup')) {
         Add-SettingSlot $ui @{
             Name = ''; Section = 'Cleanup'; Title = 'Clean up now'; Text = 'clean up now cleanup disk'
-            Help = 'Runs the "Disk cleanup" step now, with the settings above: old temp files and Windows Update downloads, ' +
-                   'crash dumps, old Recycle Bin items, package caches and old Windows components. It opens in a window of its own.'
+            Help = 'Runs "Disk cleanup" now with the settings above, and clears old Windows components. What it deletes is gone for good. ' +
+                   'It opens a window of its own; Windows may ask for admin rights.'
         }
     }
 
     # Bottom left. Import: a file like the exported ones into the window (Save keeps it).
-    foreach ($b in @(@('ImportButton', 0xE8B5, 'Import...', 'Load settings from a file exported on this or another PC. Save keeps them.'),
-                     @('ExportButton', 0xEDE1, 'Export...', 'Save the settings in this window that differ from the defaults to a file, to use on another PC.'),
-                     @('DefaultsButton', 0xE72C, 'Restore all defaults', "Put every setting back to settings.psd1's value. Save keeps them."))) {
+    foreach ($b in @(@('ImportButton', 0xE8B5, 'Import...', 'Load settings from an exported file into this window. Nothing changes until you save.'),
+                     @('ExportButton', 0xEDE1, 'Export...', 'Put the settings that differ from the defaults in a file, to use on another PC.'),
+                     @('DefaultsButton', 0xE72C, 'Restore all defaults', 'Put every setting in this window back to its default. Nothing changes until you save.'))) {
         $button = New-Object Windows.Controls.Button
         $button.Style = Get-UiStyle 'NavButton'
         Set-MenuNavContent $ui $button $b[1] $b[2]
@@ -566,7 +572,20 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
     Set-SettingsLayout $ui $ui.Window.Width
     Update-SettingsView $ui
     Show-SettingsSection $ui @($ui.Sections.Keys)[0]
+    # The keyboard starts at the sections.
+    [Windows.Input.FocusManager]::SetFocusedElement($ui.Window, $ui.Sections[0].Nav)
     $ui
+}
+
+# A setting's default in words, for the link's tooltip.
+function Get-SettingValueText($Editor) {
+    $v = $Editor.Base
+    switch ($Editor.Kind) {
+        'bool' { if ($v) { 'On' } else { 'Off' } }
+        'choice' { if ($SettingChoiceTexts[$Editor.Name].$v) { $SettingChoiceTexts[$Editor.Name].$v } else { "$v" } }
+        'map' { if ($v.Count) { @($v.Keys | Sort-Object | ForEach-Object { "$_ $($v[$_])" }) -join ', ' } else { 'none' } }
+        default { if (@($v | Where-Object { "$_" }).Count) { @($v) -join ', ' } else { 'none' } }
+    }
 }
 
 # "Reset to 120", or just "Reset" (the link's tooltip says the value) when that would be long.
@@ -620,14 +639,26 @@ function Add-SettingSlot($Ui, $Editor) {
 function Set-SettingsLayout($Ui, [double]$Width) {
     Set-MenuLayout $Ui $Width
     # Wider than the menu's, for the counts.
-    if (-not $Ui.Compact) { $Ui.NavColumn.Width = New-Object Windows.GridLength 280 }
+    $Ui.NavColumn.Width = New-Object Windows.GridLength $(if ($Ui.Compact) { 104 } else { 280 })
+    # Narrow, there are more sections than fit with the buttons under them: those go side by side, as icons.
+    $bottom = $Ui.ImportButton, $Ui.ExportButton, $Ui.DefaultsButton
+    $Ui.NavBottom.Orientation = if ($Ui.Compact) { 'Horizontal' } else { 'Vertical' }
+    foreach ($w in $Ui.NavWords) {
+        if ($bottom -contains $w.Button) {
+            $w.Word.Visibility = if ($Ui.Compact) { 'Collapsed' } else { 'Visible' }
+            $w.Button.Width = if ($Ui.Compact) { 32 } else { [double]::NaN }
+            if ($Ui.Compact) { $w.Row.Width = [double]::NaN; $w.Button.MinHeight = 36 }
+        } elseif ($Ui.Compact) { $w.Row.Width = 88; $w.Word.Margin = '0,2,0,0'; $w.Button.MinHeight = 46 }
+        # (Into the room the style leaves at the sides of a button.)
+        $w.Row.Margin = if (-not $Ui.Compact) { '0' } elseif ($bottom -contains $w.Button) { '-4,0' } else { '-8,0' }
+    }
     foreach ($s in $Ui.Sections.Values) { $s.Count.Visibility = if ($Ui.Compact) { 'Collapsed' } else { 'Visible' } }
     Set-SettingsTips $Ui
 }
 
 # Narrow, only the icons are there: their tooltips say the rest.
 function Set-SettingsTips($Ui) {
-    foreach ($s in $Ui.Sections.Values) { $s.Nav.ToolTip = if ($Ui.Compact) { "$($s.Name)$(if ($s.Count.Text) { ", $($s.Count.Text)" })" } }
+    foreach ($s in $Ui.Sections.Values) { $s.Nav.ToolTip = if ($Ui.Compact) { "$($s.Name)$(if ($s.Count.Text) { ", $($s.Count.Text)" })" } elseif ($s.Count.Text -like '*changed') { 'Settings that differ from their default' } }
     foreach ($b in $Ui.ImportButton, $Ui.ExportButton, $Ui.DefaultsButton) {
         $help = [Windows.Automation.AutomationProperties]::GetHelpText($b)
         $b.ToolTip = if ($Ui.Compact) { "$([Windows.Automation.AutomationProperties]::GetName($b)) $help" } else { $help }
@@ -708,7 +739,9 @@ function Update-SettingsView($Ui, [string[]]$Names) {
     $Ui.UnsavedCount = $n
     $Ui.Unsaved.Text = if ($n) { "$n unsaved change$(if ($n -ne 1) { 's' })" } else { 'Nothing to save' }
     if ($Names -and -not $n) { $Ui.NoteText = '' }
-    $Ui.Note.Text = if ($Ui.NoteText) { $Ui.NoteText } else { 'Saved to settings.local.psd1, for this PC only.' }
+    $Ui.Note.Text = if (-not $Ui.NoteText) { 'Nothing changes until you save. The next run uses it.' }
+                    elseif ($n) { "$($Ui.NoteText), not saved yet: Save keeps them, Cancel doesn't." }
+                    else { "$($Ui.NoteText): the same as what's saved." }
     Set-UiColor $Ui.Note 'Foreground' $(if ($Ui.NoteText) { 'Warning' } else { 'Text2' })
     $Ui.SaveButton.IsEnabled = $n -gt 0
     $Ui.Bar.Visibility = if ($n -or $Ui.NoteText) { 'Visible' } else { 'Collapsed' }
@@ -726,7 +759,7 @@ function Update-SettingsCounts($Ui) {
     Set-SettingsTips $Ui
 }
 
-# Every setting to the value in $Values, in the window only: Save keeps them. $Note says so in the bar.
+# Every setting to the value in $Values, in the window only: Save keeps them. The bar says $Note (what was done).
 function Set-SettingsForm($Ui, $Values, [string]$Note) {
     $Ui.Busy = $true
     try { foreach ($e in $Ui.Editors.Values) { Set-SettingEditor $e $Values[$e.Name] } } finally { $Ui.Busy = $false }
@@ -734,7 +767,7 @@ function Set-SettingsForm($Ui, $Values, [string]$Note) {
     Update-SettingsView $Ui
 }
 
-function Reset-SettingsForm($Ui) { Set-SettingsForm $Ui $Ui.Base 'Defaults set: Save keeps them.' }
+function Reset-SettingsForm($Ui) { Set-SettingsForm $Ui $Ui.Base 'Defaults set' }
 
 # ----- What the buttons do -----
 
@@ -752,7 +785,7 @@ function Save-SettingsForm($Ui) {
     $values = Get-CheckedSettings $Ui
     if (-not $values) { return $false }
     try { [void](Save-LocalSettings $Ui.LocalPath $values $Ui.Base) }
-    catch { [void](Show-Message @($Ui.Window, "Couldn't save settings.local.psd1: $_", 'Settings', 'OK', 'Error')); return $false }
+    catch { [void](Show-Message @($Ui.Window, "Couldn't save the settings: $_", 'Settings', 'OK', 'Error')); return $false }
     $Ui.SavedValues = $values
     foreach ($e in $Ui.Editors.Values) { $e.SavedText = ConvertTo-SettingText $values[$e.Name] }
     $Ui.NoteText = ''
@@ -781,7 +814,8 @@ function Export-SettingsForm($Ui) {
         $names = @(Save-LocalSettings $dialog.FileName $values $Ui.Base @(
             "# Update Windows settings exported from $env:COMPUTERNAME on $(Get-Date -Format 'yyyy-MM-dd')."
             '# Import them in the settings window (Import...), or copy this file to settings.local.psd1.'))
-        [void](Show-Message @($Ui.Window, "Exported $($names.Count) setting(s) that differ from the defaults to:`n$($dialog.FileName)", 'Settings', 'OK', 'Information'))
+        [void](Show-Message @($Ui.Window, ("Exported $($names.Count) $(if ($names.Count -eq 1) { 'setting that differs' } else { 'settings that differ' }) from the defaults to:`n$($dialog.FileName)`n`nOn the other PC, open this window and press Import..." +
+            $(if ($names -contains 'PushNotifyUrl') { "`n`nThe address for your phone is in it: keep the file private." })), 'Settings', 'OK', 'Information'))
     } catch { [void](Show-Message @($Ui.Window, "Couldn't export the settings: $_", 'Settings', 'OK', 'Error')) }
 }
 
@@ -791,7 +825,7 @@ function Import-SettingsForm($Ui) {
     try {
         if (-not $dialog.ShowDialog($Ui.Window)) { return }
         $r = Import-SettingsFile $dialog.FileName $Ui.MainPath
-        Set-SettingsForm $Ui $r.Values 'Imported: Save keeps it.'
+        Set-SettingsForm $Ui $r.Values 'Imported'
         if ($r.Problems.Count) {
             [void](Show-Message @($Ui.Window, "Imported, except:`n`n$(($r.Problems | ForEach-Object { "- $_" }) -join "`n")", 'Settings', 'OK', 'Warning'))
         }
@@ -802,7 +836,7 @@ function Import-SettingsForm($Ui) {
 # changes first.
 function Start-SettingsCleanup($Ui) {
     if ($Ui.UnsavedCount) {
-        $answer = Show-Message @($Ui.Window, 'Save your changes first? The cleanup uses the saved settings.', 'Settings', 'YesNoCancel', 'Question')
+        $answer = Show-Message @($Ui.Window, 'Save your changes first? The cleanup uses the saved settings.', 'Settings', 'YesNoCancel', 'Question') -Labels @{ Yes = 'Save'; No = "Don't save" }
         if ($answer -eq 'Cancel') { return }
         if ($answer -eq 'Yes' -and -not (Save-SettingsForm $Ui)) { return }
     }

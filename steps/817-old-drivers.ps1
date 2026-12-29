@@ -1,7 +1,7 @@
 # Lists the old versions of drivers that Windows keeps in its driver store after installing newer
 # ones (graphics drivers leave a gigabyte or more each time), and with RemoveOldDrivers removes them.
 # The two newest versions of each driver stay, so Device Manager's Roll Back Driver has one to go to.
-# Windows refuses to remove one a device still uses, so only the unused go. The menu's "Remove old
+# Windows refuses to remove one a device still uses, so only the unused go. The menu's "Old
 # driver versions" removes the ones you tick.
 @{
     Name    = 'Old driver versions'
@@ -13,7 +13,7 @@
         Write-Host "Old versions of drivers in the driver store ($(Format-Size $total)):"
         foreach ($d in $old) { Write-Host ("  {0,-32} {1,-18} {2,-14} {3,9}  {4}" -f $d.Name, $d.Version, $d.Class, (Format-Size $d.Bytes), $d.Provider) }
         if (-not $Settings.RemoveOldDrivers) {
-            Write-Host 'The menu''s "Remove old driver versions" removes them (or set RemoveOldDrivers).'
+            Write-Host 'The menu''s "Old driver versions" (Clean up) removes them (or set RemoveOldDrivers).'
             Set-StepNote "$($old.Count) old driver version(s), $(Format-Size $total)"
             return
         }

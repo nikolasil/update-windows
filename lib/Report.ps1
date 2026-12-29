@@ -6,19 +6,39 @@
 
 function Get-HistoryPath { Join-Path $Run.LogRoot 'history.csv' }
 
+# A run's time as the logs hold it, the same whatever the region Windows is set to: '2026-12-28 17:27'.
+function Format-RunTime([datetime]$When, [string]$Format = 'yyyy-MM-dd HH:mm') { $When.ToString($Format, [Globalization.CultureInfo]::InvariantCulture) }
+
+# The time of a run's text, also with the dot some regions wrote ('2026-12-28 17.27'); $null when it isn't one.
+function ConvertTo-RunTime([string]$Text) {
+    $time = [datetime]::MinValue
+    $plain = $Text -replace '^(\d{4}-\d\d-\d\d \d\d)\D(\d\d)', '$1:$2'
+    if ([datetime]::TryParse($plain, [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$time)) { $time }
+}
+
+# Rows of a csv in the logs; times and minutes that an earlier version wrote the region's way
+# ('17.27', '1,5') are put right.
+function Repair-RunRows($Rows) {
+    foreach ($r in $Rows) {
+        if ($r.Run -match '^(\d{4}-\d\d-\d\d \d\d)[^\d:](\d\d)$') { $r.Run = "$($Matches[1]):$($Matches[2])" }
+        if ($r.PSObject.Properties['Minutes'] -and "$($r.Minutes)".Contains(',')) { $r.Minutes = "$($r.Minutes)".Replace(',', '.') }
+        $r
+    }
+}
+
 function Get-RunHistory {
     $path = Get-HistoryPath
-    if (Test-Path -LiteralPath $path) { @(Import-Csv -LiteralPath $path) } else { @() }
+    if (Test-Path -LiteralPath $path) { @(Repair-RunRows @(Import-Csv -LiteralPath $path)) } else { @() }
 }
 
 # Appends this run's steps to history.csv and drops rows older than LogRetentionMonths.
 function Add-RunHistory {
     $path = Get-HistoryPath
-    $runId = $Run.Started.ToString('yyyy-MM-dd HH:mm')
-    $keepFrom = (Get-Date).AddMonths(-$Run.Settings.LogRetentionMonths).ToString('yyyy-MM-dd')
+    $runId = Format-RunTime $Run.Started
+    $keepFrom = Format-RunTime (Get-Date).AddMonths(-$Run.Settings.LogRetentionMonths) 'yyyy-MM-dd'
     $rows = @(Get-RunHistory | Where-Object { $_.Run -ge $keepFrom })
     $rows += foreach ($name in $Run.Results.Keys) {
-        [pscustomobject]@{ Run = $runId; Step = $name; Status = $Run.Results[$name]; Minutes = $Run.Minutes[$name]; Note = $Run.Notes[$name] }
+        [pscustomobject]@{ Run = $runId; Step = $name; Status = $Run.Results[$name]; Minutes = [Convert]::ToString($Run.Minutes[$name], [Globalization.CultureInfo]::InvariantCulture); Note = $Run.Notes[$name] }
     }
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
     Write-FileSafely $path @($rows | ConvertTo-Csv -NoTypeInformation)
@@ -32,7 +52,7 @@ function Get-Median([double[]]$Values) {
 
 # Usual minutes per step: the median of its successful runs before this one (needs 3 or more).
 function Get-UsualMinutes($History) {
-    $runId = $Run.Started.ToString('yyyy-MM-dd HH:mm')
+    $runId = Format-RunTime $Run.Started
     $usual = @{}
     $History | Where-Object { $_.Run -ne $runId -and $_.Status -like 'OK*' } | Group-Object Step | ForEach-Object {
         if ($_.Count -ge 3) { $usual[$_.Name] = Get-Median @($_.Group | ForEach-Object { [double]$_.Minutes }) }
@@ -290,8 +310,8 @@ function Format-Span([timespan]$Span) {
 function Write-RunReport([hashtable]$Info) {
     $dir = Join-Path (Join-Path $Run.LogRoot 'Report') $Run.Month
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $path = Join-Path $dir "$($Run.Started.ToString('yyyy-MM-dd_HHmmss')).html"
-    $runId = $Run.Started.ToString('yyyy-MM-dd HH:mm')
+    $path = Join-Path $dir "$(Format-RunTime $Run.Started 'yyyy-MM-dd_HHmmss').html"
+    $runId = Format-RunTime $Run.Started
     $finished = Get-Date
     # Links to other runs' reports, from this one (two folders down from update-logs).
     $reports = Get-ReportLinks
@@ -359,7 +379,7 @@ function Write-RunReport([hashtable]$Info) {
         if (-not $changes.Count) { $b += '<p>No installed app or package changed version.</p>' }
         else {
             $b += '<p class="sub">If an update broke something, the last column puts back the version from before: <strong>Go back</strong> opens the menu''s window for it with the app picked (your browser asks first; nothing changes until you press Go back there), or run the command in a terminal.</p>'
-            $runId = $Run.Started.ToString('yyyy-MM-dd HH:mm')
+            $runId = Format-RunTime $Run.Started
             $b += '<div class="card"><table class="t-changes"><thead><tr><th>Where</th><th>Name</th><th>Before</th><th>After</th><th>What''s new</th><th>To go back</th></tr></thead><tbody>'
             foreach ($c in $changes) {
                 $undo = Get-UndoCommand $c

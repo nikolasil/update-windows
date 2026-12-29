@@ -103,7 +103,7 @@ $script:UiContrast = @{
     Good = 'WindowText'; Warning = 'WindowText'; Bad = 'WindowText'; WarningFill = 'Window'; GoodFill = 'Window'; BadFill = 'Window'
 }
 
-# A colour of the theme as '#RRGGBB', for what isn't WPF (the tray menu).
+# A colour of the theme as '#RRGGBB', for what isn't WPF (the tray icon).
 function Get-UiColor([string]$Name, [switch]$Dark = (Test-DarkMode)) { $script:UiPalette[$(if ($Dark) { 'dark' } else { 'light' })][$Name] }
 
 # The theme's colours as brushes, to look up by name in XAML.
@@ -111,17 +111,20 @@ function Get-UiColorSet([switch]$Dark) {
     Initialize-Ui
     $contrast = [Windows.SystemParameters]::HighContrast
     $name = if ($Dark) { 'dark' } else { 'light' }
-    if (-not $contrast -and $script:UiColorSets[$name]) { return $script:UiColorSets[$name] }
+    # High contrast has a set per choice of Windows colours.
+    if ($contrast) { $name = "contrast $([Windows.SystemColors]::WindowColor) $([Windows.SystemColors]::WindowTextColor) $([Windows.SystemColors]::HighlightColor) $([Windows.SystemColors]::HotTrackColor)" }
+    if ($script:UiColorSets[$name]) { return $script:UiColorSets[$name] }
     $set = New-Object Windows.ResourceDictionary
-    foreach ($k in $script:UiPalette[$name].Keys) {
+    $palette = $script:UiPalette[$(if ($Dark) { 'dark' } else { 'light' })]
+    foreach ($k in $palette.Keys) {
         $system = "$($script:UiContrast[$k])Color"
         $color = if ($contrast) { [Windows.SystemColors]::$system }
-                 else { [Windows.Media.ColorConverter]::ConvertFromString($script:UiPalette[$name][$k]) }
+                 else { [Windows.Media.ColorConverter]::ConvertFromString($palette[$k]) }
         $brush = New-Object Windows.Media.SolidColorBrush $color
         $brush.Freeze()
         $set.Add($k, $brush)
     }
-    if (-not $contrast) { $script:UiColorSets[$name] = $set }
+    $script:UiColorSets[$name] = $set
     $set
 }
 
@@ -664,14 +667,22 @@ function Show-HiddenUiWindow($Window) {
 }
 
 # Runs $Do on an event, as { param($Source, $E) ... }; an error is written to window-errors.log
-# with $Where instead of ending the program. $Do isn't a closure: it sees the variables of the
+# with $Where instead of ending the program, and after a click it's also shown. $Do isn't a closure: it sees the variables of the
 # function that's showing the window, and the script's functions.
 function Add-UiHandler($Control, [string]$On, [scriptblock]$Do, [string]$Where = 'Window') {
     $invoke = ${function:Invoke-UiHandler}
     $Control."add_$On"({ param($UiSource, $UiEvent) & $invoke $UiSource $UiEvent $Do $Where }.GetNewClosure())
 }
 function Invoke-UiHandler($UiSource, $UiEvent, [scriptblock]$UiDo, [string]$UiWhere) {
-    try { [void](& $UiDo $UiSource $UiEvent) } catch { Write-WindowError $UiWhere $_ }
+    try { [void](& $UiDo $UiSource $UiEvent) }
+    catch {
+        Write-WindowError $UiWhere $_
+        if ("$($UiEvent.RoutedEvent.Name)" -ne 'Click') { return }
+        try {
+            $owner = if ($UiSource -is [Windows.DependencyObject]) { [Windows.Window]::GetWindow($UiSource) }
+            [void](Show-Message @($owner, "That didn't finish: $($_.Exception.Message)`n`nSome of it may already be done, so look before you try again.", 'Update Windows', 'OK', 'Error'))
+        } catch { Write-WindowError $UiWhere $_ }
+    }
 }
 
 # Redraws the window during work on its own thread.

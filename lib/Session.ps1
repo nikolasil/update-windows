@@ -331,14 +331,14 @@ function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-Preflight
 
     $lowSpace = $State.FreeGB -lt $Settings.MinFreeSpaceGB
     if ($lowSpace) {
-        $problems += "Only $($State.FreeGB) GB free on $env:SystemDrive (need $($Settings.MinFreeSpaceGB) GB). Free up space, or lower MinFreeSpaceGB in settings.psd1."
+        $problems += "Only $($State.FreeGB) GB free on $env:SystemDrive (need $($Settings.MinFreeSpaceGB) GB). Free up space, or lower ""Free space needed on C:"" in Settings."
     }
 
     if ($State.OnBattery) {
         if ($Settings.RequireACPower) {
-            $problems += 'Running on battery. Plug in the charger, or set RequireACPower = $false in settings.psd1.'
+            $problems += 'Running on battery. Plug in the charger, or turn off "Only when plugged in" in Settings.'
         } elseif ($State.BatteryPercent -lt $Settings.MinBatteryPercent) {
-            $problems += "Battery at $($State.BatteryPercent)% (need $($Settings.MinBatteryPercent)% when not plugged in). Plug in the charger, or lower MinBatteryPercent in settings.psd1."
+            $problems += "Battery at $($State.BatteryPercent)% (need $($Settings.MinBatteryPercent)% when not plugged in). Plug in the charger, or lower ""Battery needed"" in Settings."
         } else {
             $warnings += "Running on battery ($($State.BatteryPercent)%). Keep the charger nearby - Windows updates can take a while."
         }
@@ -346,11 +346,11 @@ function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-Preflight
 
     if ($State.Metered) {
         if ($Settings.AllowMeteredConnection) { $warnings += 'The connection is metered - updates can download several GB.' }
-        else { $problems += 'The connection is metered (e.g. a phone hotspot). Updates can download several GB. Set AllowMeteredConnection = $true in settings.psd1 to run anyway.' }
+        else { $problems += 'The connection is metered (e.g. a phone hotspot). Updates can download several GB. To run anyway, turn on "Run on a metered connection" in Settings.' }
     }
 
     if ($State.RestartPending) {
-        if ($Settings.CancelIfRestartPending) { $problems += 'A restart is pending from earlier updates. Restart first, or set CancelIfRestartPending = $false in settings.psd1.' }
+        if ($Settings.CancelIfRestartPending) { $problems += 'A restart is pending from earlier updates. Restart first, or turn off "Cancel when a restart is waiting" in Settings.' }
         else { $warnings += 'A restart is pending from earlier updates - some updates may wait until after it.' }
     }
 
@@ -358,7 +358,7 @@ function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-Preflight
     if ($State.InstallerRunning) { $warnings += 'Another installation is running - some installers may wait for it or fail.' }
 
     if ($State.OnBattery -and $Settings.LightRunOnBattery -and -not $problems.Count) {
-        $warnings += 'On battery: the heavy checks (Defender scan, duplicate files, system file check) wait for a run on the charger (LightRunOnBattery).'
+        $warnings += 'On battery: the heavy checks (Defender scan, duplicate files, system file check) wait for a run on the charger.'
     }
     @{ Problems = $problems; Warnings = $warnings; LowSpace = $lowSpace; OnBattery = [bool]$State.OnBattery }
 }

@@ -78,7 +78,7 @@ Describe 'Morning summary' {
     It 'lists the updated apps' {
         $changes = @([pscustomobject]@{ Name = 'Git'; Before = '2.50'; After = '2.51' }, [pscustomobject]@{ Name = 'New app'; Before = $null; After = '1.0' })
         $s = New-MorningSummary @{ Warnings = @(); Changes = $changes }
-        $s.Title | Should -BeLike '*: 2 app(s) updated'
+        $s.Title | Should -BeLike '*: 2 apps updated'
         $s.News | Should -BeTrue
         $s.Lines | Should -Contain '  Git: 2.50 -> 2.51'
         $s.Lines | Should -Contain '  New app: new -> 1.0'
@@ -86,15 +86,16 @@ Describe 'Morning summary' {
     It 'puts failed steps, warnings and a restart first' {
         $Run.Results['npm'] = 'FAILED (exit code 1)'
         $s = New-MorningSummary @{ Warnings = @('C: is filling up'); Changes = @(); Restart = $true }
-        $s.Title | Should -BeLike '*: 1 step(s) failed'
+        $s.Title | Should -BeLike '*: 1 step failed'
         $s.Lines[0] | Should -Be 'FAILED  npm: FAILED (exit code 1)'
         $s.Lines | Should -Contain 'Warning  C: is filling up'
-        $s.Lines | Should -Contain 'Restart required to finish installing updates.'
+        $s.Lines | Should -Contain 'Restart the PC to finish installing the updates.'
     }
     It 'says why a run was cancelled' {
         $s = New-MorningSummary @{} @('Only 3 GB free on C:')
         $s.Title | Should -BeLike "Updates didn't run*"
-        $s.Lines | Should -Be 'Only 3 GB free on C:'
+        $s.Lines[0] | Should -Be 'Only 3 GB free on C:'
+        $s.Lines[1] | Should -BeLike 'Nothing was updated.*'
         $s.News | Should -BeTrue
     }
     It 'follows MorningSummary' {

@@ -1,5 +1,5 @@
 # Lists the apps none of whose programs Windows started in UnusedAppDays days, biggest first - ones
-# you may want to uninstall to free space. Changes nothing: the menu's "Show the unused apps"
+# you may want to uninstall to free space. Changes nothing: the menu's "Unused apps"
 # uninstalls the ones you tick (from the list saved in state\unused-apps.json). It goes by Windows'
 # Prefetch records, so an app only used as a background service or plug-in may show up too:
 # UnusedAppsIgnore leaves apps out, and runtimes, shell extensions and anti-cheat services never show.
@@ -28,7 +28,7 @@
             Apps = @($unused | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Bytes = $_.Bytes; LastUsed = $(if ($_.LastUsed) { $_.LastUsed.ToString('yyyy-MM-dd') }); Uninstall = $_.Uninstall; Key = $_.Key } })
         }
         if (-not $unused.Count) { Set-StepNote "every app was used in the last $($Settings.UnusedAppDays) days"; return }
-        Write-Host "Not used in $($Settings.UnusedAppDays)+ days (the menu's ""Show the unused apps"" uninstalls them):"
+        Write-Host "Not used in $($Settings.UnusedAppDays)+ days (the menu's ""Unused apps"" (Clean up) uninstalls them):"
         $width = [math]::Min(60, (($unused | ForEach-Object { $_.Name.Length }) | Measure-Object -Maximum).Maximum)
         foreach ($u in $unused) {
             $name = if ($u.Name.Length -gt $width) { $u.Name.Substring(0, $width - 3) + '...' } else { $u.Name }

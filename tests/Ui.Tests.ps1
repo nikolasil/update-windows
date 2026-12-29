@@ -127,10 +127,21 @@ Describe 'Pieces' {
     }
     It 'writes an error in a handler to the log instead of ending the program' {
         Mock Write-WindowError { }
+        Mock Show-Message { }
         $b = New-UiButton 'x'
         Add-UiHandler $b 'Click' { throw 'oops' } 'Here'
         { Invoke-Click $b } | Should -Not -Throw
         Should -Invoke Write-WindowError -Times 1 -Exactly -ParameterFilter { $Where -eq 'Here' -and "$ErrorRecord" -eq 'oops' }
+        Should -Invoke Show-Message -Times 1 -Exactly -ParameterFilter { "$($Parts[1])" -like "*didn't finish: oops*" }
+    }
+    It 'shows no message for an error nobody clicked for' {
+        Mock Write-WindowError { }
+        Mock Show-Message { }
+        $t = New-Object Windows.Controls.TextBox
+        Add-UiHandler $t 'TextChanged' { throw 'oops' } 'Here'
+        $t.Text = 'a'
+        Should -Invoke Write-WindowError -Times 1 -Exactly
+        Should -Invoke Show-Message -Times 0 -Exactly
     }
 }
 
@@ -138,11 +149,13 @@ Describe 'Morning summary window' {
     It 'shows each line, and a button for the report when there is one' {
         $report = Join-Path $TestTemp 'r.html'
         Set-Content $report 'x'
-        $ui = New-MorningSummaryWindow 'Updates: 1 step(s) failed' @('FAILED  pip: FAILED (x)', 'Warning  Backups', '', 'Updated (1):', '  Git: 1 -> 2') $report
+        $ui = New-MorningSummaryWindow 'Updates: 1 step(s) failed' @('FAILED  pip: FAILED (x)', 'Warning  Backups', '', 'Updated (2):', '  Git: 1 -> 2', '  Viber: new -> 24.1') $report
         $ui.Head.Text | Should -Be 'Updates: 1 step(s) failed'
-        $ui.Lines.Children.Count | Should -Be 4
-        $ui.Lines.Children[0].Children[1].Text | Should -Be 'pip: FAILED (x)'
-        $ui.Lines.Children[3].Text | Should -Be 'Git: 1 -> 2'
+        $ui.Lines.Children.Count | Should -Be 5
+        $ui.Lead.Text | Should -BeLike 'This is what the scheduled run did.*tries again what failed*'
+        $ui.Lines.Children[0].Children[1].Text | Should -Be 'pip: failed (x)'
+        $ui.Lines.Children[3].Text | Should -Be "Git: 1 $([char]0x2192) 2"
+        $ui.Lines.Children[4].Text | Should -Be 'Viber 24.1 (new)'
         $ui.OpenButton.Tag | Should -Be $report
         $ui.Window.Close()
         $ui = New-MorningSummaryWindow 'T' @('All 3 steps OK.') (Join-Path $TestTemp 'no.html')

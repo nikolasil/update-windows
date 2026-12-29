@@ -183,9 +183,9 @@ Describe 'Notifications' {
         $xml.toast.actions.action.arguments | Should -Be $xml.toast.launch
     }
     It "the health alert's opens the dashboard" {
-        $xml = [xml](New-ToastXml 'a' 'b' 'update-windows:dashboard' 'Open the dashboard')
+        $xml = [xml](New-ToastXml 'a' 'b' 'update-windows:dashboard' 'Open Update Windows')
         $xml.toast.launch | Should -Be 'update-windows:dashboard'
-        $xml.toast.actions.action.content | Should -Be 'Open the dashboard'
+        $xml.toast.actions.action.content | Should -Be 'Open Update Windows'
         (ConvertFrom-UpdateLink $xml.toast.launch).Action | Should -Be 'dashboard'
     }
     It 'their text is escaped' { ([xml](New-ToastXml 'T & co' 'Body <b>' $null)).toast.visual.binding.text[0] | Should -Be 'T & co' }
