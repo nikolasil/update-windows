@@ -61,6 +61,9 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
         @{ Key = 'month'; Page = 'Reports'; Icon = 0xE787; Title = 'This month'
            Label = "Open the month's summary"; Action = 'Month'
            Help = "The month's runs, steps that warned or failed, the apps updated, added or removed, free space, crashes and drive wear. Earlier months are in the history." }
+        @{ Key = 'reports'; Page = 'Reports'; Icon = 0xE8FD; Title = 'All reports'
+           Label = 'Show all reports'; Action = 'AllReports'
+           Help = 'Every page the runs wrote, to open any of them: the report of each run, the months, the history and the last comparison.' }
         @{ Key = 'compare'; Page = 'Reports'; Group = 'Look closer'; Icon = 0xE9D5; Title = 'Compare two runs'
            Label = 'Compare two runs'; Action = 'Compare'
            Help = 'Pick two runs to see side by side how each step went, the measurements, and the apps and packages that differ.' }
@@ -184,6 +187,7 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
             $page = Get-ChildItem -Path (Join-Path $Run.LogRoot 'Monthly') -Filter '????-??.html' -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
             if ($page) { Start-Process $page.FullName } else { return 'No monthly summary yet: a run writes it.' }
         }
+        'AllReports' { return Show-AllReports }
         'RestorePoints' { Show-RestorePoints }
         'UnusedApps' { return Show-UnusedApps $Root }
         'Undo' { return Show-UndoWindow $Root }

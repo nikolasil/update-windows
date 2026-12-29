@@ -357,6 +357,71 @@ function Show-CompareRuns {
     $null
 }
 
+# ----- All reports -----
+
+# Every HTML page in the logs folder, newest first in each group: @{ Path; Group; Title; Result; Sort }.
+# $History: history.csv rows, for how each run went. A page of a kind not known here is listed too.
+function Get-ReportPages([string]$LogRoot, $History) {
+    $en = [Globalization.CultureInfo]::InvariantCulture
+    $byRun = @{}
+    foreach ($r in @($History)) { if ($r) { if (-not $byRun["$($r.Run)"]) { $byRun["$($r.Run)"] = New-Object Collections.ArrayList }; [void]$byRun["$($r.Run)"].Add($r) } }
+    $order = 'Overview', 'Months', 'Runs', 'Others'
+    $root = (Get-Item -LiteralPath $LogRoot -ErrorAction SilentlyContinue).FullName
+    if (-not $root) { return }
+    $pages = foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -Filter '*.html' -File -ErrorAction SilentlyContinue) {
+        $rel = $f.FullName.Substring($root.Length).TrimStart('\')
+        $page = @{ Path = $f.FullName; Group = 'Others'; Title = $rel; Result = ''; Sort = $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm') }
+        if ($rel -eq 'History.html') { $page.Group = 'Overview'; $page.Title = 'History'; $page.Result = 'Every run, with charts' }
+        elseif ($rel -eq 'Compare.html') { $page.Group = 'Overview'; $page.Title = 'The last comparison of two runs'; $page.Result = "Made $(Format-When $f.LastWriteTime)" }
+        elseif ($rel -match '^Monthly\\(\d{4}-\d\d)\.html$') {
+            $page.Group = 'Months'; $page.Sort = $Matches[1]
+            $page.Title = [datetime]::ParseExact($Matches[1], 'yyyy-MM', $en).ToString('MMMM yyyy', $en)
+        } elseif ($rel -match '^Report\\.*?(\d{4}-\d\d-\d\d)_(\d\d)(\d\d)\d*\.html$') {
+            $page.Group = 'Runs'; $page.Sort = "$($Matches[1]) $($Matches[2]):$($Matches[3])"
+            $page.Title = "$(Format-ListDate $Matches[1]), $($page.Sort.Substring(11))"
+            $steps = @($byRun[$page.Sort] | Where-Object { $_ })
+            $failed = @($steps | Where-Object { "$($_.Status)" -like 'FAILED*' }).Count
+            $warned = @($steps | Where-Object { "$($_.Status)" -like '*warnings*' }).Count
+            $page.Result = if (-not $steps.Count) { '' } elseif ($failed) { "$failed failed$(if ($warned) { ", $warned with warnings" })" } elseif ($warned) { "$warned with warnings" } else { 'All OK' }
+        }
+        [pscustomobject]$page
+    }
+    foreach ($g in $order) { $pages | Where-Object { $_.Group -eq $g } | Sort-Object Sort -Descending }
+}
+
+# The window with $Pages (Get-ReportPages): a New-UiListWindow with OpenButton; each row's Data is the page.
+function New-AllReportsForm($Pages) {
+    $ui = New-UiListWindow -Title 'All reports' -Width 820 -Height 640 -Columns @(
+        @{ Title = 'Report'; Width = '*' }
+        @{ Title = 'How it went'; Width = 260 })
+    $ui.OpenButton = Add-UiBarButton $ui 'Open' -Accent
+    $ui.OpenButton.IsEnabled = $false
+    $ui.OpenButton.IsDefault = $true
+    Add-UiHandler $ui.List 'SelectionChanged' { param($Source) (Get-UiRoot $Source).OpenButton.IsEnabled = $null -ne $Source.SelectedItem } 'All reports'
+    $ui.Summary.Text = 'Pick one and press Open, or double-click it. They open in your browser.'
+    $ui.Empty.Text = 'No reports yet: each run writes one.'
+    Set-UiRows $ui @(foreach ($p in @($Pages | Where-Object { $_ })) {
+        $tone = @{}
+        if ($p.Result -match 'failed') { $tone.Tone = 'Bad' }
+        New-UiRow @($p.Title, $p.Result) -Data $p -Group $p.Group -Sort @($p.Sort, $null) @tone
+    })
+    $ui
+}
+
+function Show-AllReports {
+    $ui = New-AllReportsForm @(Get-ReportPages $Run.LogRoot (Get-RunHistory))
+    $open = { param($Page) if (Test-Path -LiteralPath $Page.Path) { Start-Process $Page.Path } else { Show-MenuMessage $ui "It's no longer there: $($Page.Path)" } }
+    Add-UiHandler $ui.OpenButton 'Click' { if ($ui.List.SelectedItem) { & $open $ui.List.SelectedItem.Data } } 'All reports'
+    # A double-click on a row, not on a header or the scroll bar.
+    Add-UiHandler $ui.List 'MouseDoubleClick' {
+        param($Source, $E)
+        $item = [Windows.Controls.ItemsControl]::ContainerFromElement($Source, $E.OriginalSource)
+        if ($item -is [Windows.Controls.ListViewItem]) { & $open $item.Content.Data }
+    } 'All reports'
+    [void](Show-UiWindow $ui)
+    $null
+}
+
 # ----- What starts with Windows -----
 
 # The startup apps window: a New-UiListWindow with ApplyButton (on once a switch was changed) - each

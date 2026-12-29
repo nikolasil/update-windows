@@ -1253,6 +1253,35 @@ Describe 'Dashboard' {
         Get-TestTexts (New-MenuDriveCard @{ Drive = 'C:'; Label = 'A & B'; FreeGB = 5; SizeGB = 100 }) | Should -Contain '5% free, almost full'
         Get-TestTexts (New-MenuDriveCard @{ Drive = 'C:'; Label = 'A & B'; FreeGB = 15; SizeGB = 100 }) | Should -Contain '15% free, running low'
     }
+    It 'lists every page the runs wrote, and opens the one picked' {
+        $root = Join-Path $TestTemp 'all-reports'
+        foreach ($f in 'History.html', 'Compare.html', 'Monthly\2026-11.html', 'Monthly\2026-12.html', 'Report\2026-11\2026-11-30_030000.html', 'Report\2026-12\2026-12-28_172710.html', 'Something new\x.html') {
+            New-Item -ItemType File -Force (Join-Path $root $f) | Out-Null
+        }
+        $history = @([pscustomobject]@{ Run = '2026-12-28 17:27'; Status = 'OK (warnings)' }, [pscustomobject]@{ Run = '2026-12-28 17:27'; Status = 'FAILED (exit code 1)' })
+        $pages = @(Get-ReportPages $root $history)
+        $pages.Count | Should -Be @(Get-ChildItem $root -Recurse -Filter *.html).Count
+        @($pages | Where-Object Group -eq 'Months').Title | Should -Be @('December 2026', 'November 2026')
+        @($pages | Where-Object Group -eq 'Runs').Title | Should -Be @('28 December 2026, 17:27', '30 November 2026, 03:00')
+        @($pages | Where-Object Group -eq 'Runs')[0].Result | Should -Be '1 failed, 1 with warnings'
+        ($pages | Where-Object Group -eq 'Others').Title | Should -Be 'Something new\x.html'
+        @(Get-ReportPages (Join-Path $TestTemp 'no-such-folder') @()).Count | Should -Be 0
+
+        $was = $Run.LogRoot
+        $Run.LogRoot = $root
+        Mock Start-Process { }
+        Mock Show-UiWindow {
+            $Ui.OpenButton.IsEnabled | Should -BeFalse
+            $Ui.List.SelectedItem = $Ui.Rows | Where-Object { $_.Data.Path -like '*2026-11-30_030000.html' }
+            $Ui.OpenButton.IsEnabled | Should -BeTrue
+            $Ui.OpenButton.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
+        }
+        try {
+            Invoke-MenuItem (Get-MenuItems $false | Where-Object Key -eq 'reports') $RepoRoot @() | Should -BeNullOrEmpty
+            Should -Invoke Show-UiWindow -Times 1 -Exactly
+            Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -like '*2026-11-30_030000.html' }
+        } finally { $Run.LogRoot = $was }
+    }
     It "opens the newest month's summary, or says there is none" {
         $was = $Run.LogRoot
         $Run.LogRoot = Join-Path $TestTemp 'month-logs'

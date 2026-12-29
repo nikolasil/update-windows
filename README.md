@@ -128,7 +128,8 @@ button to stop it.
 - **Old driver versions**: the old ones in the driver store, ticked, to remove.
 
 **Reports**
-- The last report, the history, comparing two runs side by side, each step's logs by day (with a
+- The last report, the history, this month's summary, **All reports** (every run's report, the months,
+  the history and the last comparison, to open any of them), comparing two runs side by side, each step's logs by day (with a
   filter box).
 - **Support bundle**: one zip (`update-logs\Support\support-<date>_<time>.zip`) to send to
   someone helping with a problem: the last run's report, transcript and summary, the logs of the

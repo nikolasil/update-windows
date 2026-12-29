@@ -65,6 +65,7 @@ function Get-TrayWindows {
         @{ Label = 'Unused apps'; Action = 'UnusedApps' }
         @{ Label = 'What starts with Windows'; Action = 'Startup' }
         @{ Label = 'Old driver versions'; Action = 'OldDrivers' }
+        @{ Label = 'All reports'; Action = 'AllReports' }
         @{ Label = "A step's log"; Action = 'Logs' }
         @{ Label = 'Restore points'; Action = 'RestorePoints' }
     ) | ForEach-Object { [pscustomobject]$_ }
