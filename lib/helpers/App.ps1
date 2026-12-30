@@ -87,6 +87,17 @@ function Install-WaitingUpdate([string]$Root = $AppRoot, [switch]$Open) {
     Start-Process $file -ArgumentList $options
 }
 
+# Whether the downloaded installer is at work, or about to be: a restart then could leave half a program.
+# $Worker: the run that starts it at its end.
+function Test-AppInstalling([string]$Root = $AppRoot, $Worker) {
+    [bool]((Get-WaitingUpdate $Root) -and (($Worker -and -not $Worker.HasExited) -or (Get-Process -Name 'UpdateWindows-Setup-*' -ErrorAction SilentlyContinue)))
+}
+# Waits for it, 3 minutes at most.
+function Wait-AppInstaller {
+    $p = @(Get-Process -Name 'UpdateWindows-Setup-*' -ErrorAction SilentlyContinue)
+    if ($p.Count) { Write-Host 'Waiting for the new version of Update Windows to be installed...'; $p | Wait-Process -Timeout 180 -ErrorAction SilentlyContinue }
+}
+
 # ----- What Home says about the version -----
 
 function Get-SeenVersionPath([string]$Root) { Join-Path (Get-DataFolder $Root) 'update-logs\state\seen-version.txt' }

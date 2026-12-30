@@ -15,11 +15,15 @@ function Hide-PrivateText([string]$Text, [string[]]$Private, [string[]]$Wifi) {
     foreach ($p in $Private) { foreach ($f in & $forms $p) { $Text = $Text.Replace($f, $out) } }
     $Text = $Text -replace '(?i)https?://(?:ntfy\.sh|hooks\.slack\.com|(?:\w+\.)?discord(?:app)?\.com/api/webhooks|api\.telegram\.org)/[^\s"''<>)]+', $out
     $Text = $Text -replace '(?i)\b((?:[\w-]*[_-])?(?:token|password|passwd|pwd|secret|api-?key)=)[^\s"''<>&;]+', "`$1$out"
+    $Text = $Text -replace '(?i)(https?://)[^/\s:@"''<>]+:[^/\s@"''<>]+@', "`$1$out@"
+    $Text = $Text -replace '(?i)\b(Bearer|Basic)\s+[\w.~+/=-]{16,}', "`$1 $out"
+    $Text = $Text -replace '(?i)\b[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}\b(?!\.\d)', '(email)'
     foreach ($n in @(@($env:USERPROFILE, '%USERPROFILE%'), @((Split-Path "$env:USERPROFILE" -Leaf), '(user)'), @($env:USERNAME, '(user)'), @($env:COMPUTERNAME, '(this PC)')) + @($Wifi | ForEach-Object { , @($_, '(Wi-Fi)') })) {
         if ("$($n[0])".Length -lt 3) { continue }
         foreach ($f in & $forms "$($n[0])") { $Text = $Text -replace "(?i)(?<![\w-])$([regex]::Escape($f))(?![\w-])", $n[1] }
     }
-    $Text
+    # The other accounts' folders on this PC.
+    $Text -replace '(?i)([A-Z]:(?:\\{1,2}|/)Users(?:\\{1,2}|/))(?!Public\b|Default\b|All Users\b|\(user\))[^\\/\s"''<>|:]+', '$1(user)'
 }
 
 # One zip to send to someone helping with a problem: the last run's report and transcript, the

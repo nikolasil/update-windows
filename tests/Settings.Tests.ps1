@@ -411,11 +411,6 @@ Describe 'Settings window' {
         Should -Invoke Restart-Elevated -Times 1 -Exactly -ParameterFilter { $Options.Schedule -and $ScriptPath -eq (Join-Path $folder 'update.ps1') }
         (Read-Settings $main (Join-Path $folder 'settings.local.psd1')).TempFileAgeDays | Should -Be 9
     }
-    It 'tells which settings differ from the saved ones' {
-        $saved = @{ A = 1; B = @('x'); C = @{ k = 2 } }
-        Get-ChangedSettings ([ordered]@{ A = 1; B = [string[]]@('x'); C = @{ k = 2 } }) $saved | Should -BeNullOrEmpty
-        Get-ChangedSettings ([ordered]@{ A = 2; B = [string[]]@('x', 'y'); C = @{ k = 2 } }) $saved | Should -Be @('A', 'B')
-    }
     It 'gets the steps from the steps folder, in the order they run' {
         $names = Get-StepNames $RepoRoot
         $names[0] | Should -Be 'Self-update'
@@ -1049,6 +1044,36 @@ Describe 'More menu windows' {
     }
 }
 
+Describe 'The menu after its steps changed' {
+    It 'lists a step that was switched on, keeps the ticks, and says what is wrong with a file' {
+        $root = Join-Path $TestTemp 'menu-steps'
+        New-Item -ItemType Directory -Force "$root\steps", "$root\my-steps" | Out-Null
+        Copy-Item "$RepoRoot\settings.psd1" $root
+        Set-Content "$root\steps\100-one.ps1" "@{ Name = 'One'; Run = { } }`n@{ Name = 'Two'; Run = { } }"
+        $was = $Run.Settings
+        try {
+            Update-RunSettings $root
+            $ui = New-MenuForm $root
+            @($ui.Steps.Keys) | Should -Be @('One', 'Two')
+            $parts = $ui.Pages['Update'].Children.Count
+            Update-MenuSteps $ui | Should -BeFalse
+            $ui.Steps['Two'].IsChecked = $true
+            Set-Content "$root\settings.local.psd1" "@{ ExtraSteps = @('Bun') }"
+            Set-Content "$root\my-steps\120-mine.ps1" "@{ Name = 'Mine'; Help = 'My own thing'; Run = { } }"
+            Update-MenuSteps $ui | Should -BeTrue
+            @($ui.Steps.Keys) | Should -Be @('One', 'Two', 'Mine', 'Bun')
+            Get-MenuTicks $ui | Should -Be 'Two'
+            $ui.Pages['Update'].Children.Count | Should -Be $parts
+            [Windows.Automation.AutomationProperties]::GetHelpText($ui.Steps['Mine']) | Should -Be 'My own thing'
+            [Windows.Automation.AutomationProperties]::GetHelpText($ui.Steps['Bun']) | Should -Be 'The Bun JavaScript runtime'
+            Set-Content "$root\my-steps\130-bad.ps1" '@{ Name = '
+            Update-MenuSteps $ui | Should -BeTrue
+            @($ui.StepParts | Where-Object { $_ -is [Windows.Controls.TextBlock] } | ForEach-Object Text) -match "^my-steps\\130-bad\.ps1 couldn't be loaded" | Should -Not -BeNullOrEmpty
+            $ui.Window.Close()
+        } finally { $Run.Settings = $was; $Run.StepProblems = @() }
+    }
+}
+
 Describe 'Extra steps window' {
     BeforeAll {
         $tools = @(@{ Name = 'Scoop apps'; Help = 'Programs' }, @{ Name = 'Bun'; Help = 'Bun'; Note = 'Mind' }, @{ Name = 'Deno'; Help = 'Deno' }, @{ Name = 'Conda'; Help = 'Conda' })
@@ -1066,6 +1091,7 @@ Describe 'Extra steps window' {
         $ui.Count.Text | Should -Be '1 change to apply'
         Set-ExtraStepsView $ui $tools @() @()
         $ui.Empty.Text | Should -BeLike 'Nothing more*'
+        $ui.Summary.Text | Should -Be ''
         $ui.Window.Close()
     }
     It 'saves what is switched on, and keeps names it does not list' {
@@ -1738,7 +1764,7 @@ Describe 'Saving settings without losing any' {
             Invoke-MenuItem $item $root @() | Should -BeNullOrEmpty
             Should -Invoke Register-UpdateTask -Times 2 -Exactly -ParameterFilter { $Settings.ScheduleTime -eq '05:15' }
             Mock Test-OtherAccount { $true }
-            Invoke-MenuItem $item $root @() | Should -BeLike 'This window runs as another account*'
+            Invoke-MenuItem $item $root @() | Should -BeLike "You opened this with another account's password*"
             Should -Invoke Register-UpdateTask -Times 2 -Exactly
         } finally { $Run.Settings = $was }
     }

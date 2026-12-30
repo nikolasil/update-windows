@@ -62,6 +62,8 @@ function Compress-OldLogs([string]$LogRoot, [int]$AfterMonths, [datetime]$Now = 
 # Log folders of steps that are gone: 'pip' was the one pip step before each Python got its own
 # ("pip (Python 3.12)", ...). Removed with what's in them; returns the names removed.
 function Remove-RetiredLogs([string]$LogRoot = $Run.LogRoot) {
+    # Not through a link: any program can put one there, and this deletes as administrator.
+    foreach ($p in $LogRoot, (Split-Path $LogRoot)) { if ((Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue).Attributes -band [IO.FileAttributes]::ReparsePoint) { return } }
     foreach ($name in 'pip') {
         $dir = Join-Path $LogRoot $name
         if (Test-Path -LiteralPath $dir) {

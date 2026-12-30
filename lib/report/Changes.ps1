@@ -186,10 +186,27 @@ function Get-AppListRuns([string]$LogRoot) {
 # the Programs list that another list has too (the same app updated by winget shows in both, from
 # the same version to the same version) is left out: each update is listed once.
 function Compare-AppLists([string]$BeforeDir, [string]$AfterDir) {
-    $rows = @(Compare-AppListFiles $BeforeDir $AfterDir)
+    $rows = @(Join-RenamedPrograms @(Compare-AppListFiles $BeforeDir $AfterDir))
     $elsewhere = @{}
     foreach ($r in $rows) { if ($r.List -ne 'Programs' -and $r.Before -and $r.After) { $elsewhere["$($r.Before)|$($r.After)"] = $true } }
     $rows | Where-Object { -not ($_.List -eq 'Programs' -and $_.Before -and $_.After -and $elsewhere["$($_.Before)|$($_.After)"]) }
+}
+
+# A program with its version in its name shows as one removed and one added: those two as one update, when there is
+# exactly one of each.
+function Join-RenamedPrograms($Rows) {
+    $gone = @{}; $new = @{}
+    foreach ($r in @($Rows | Where-Object { $_.List -eq 'Programs' -and [bool]$_.Before -ne [bool]$_.After })) {
+        $k = Hide-NameVersion $r.Name
+        if ($k -eq $r.Name) { continue }
+        $to = if ($r.Before) { $gone } else { $new }
+        $to[$k] = @($to[$k] | Where-Object { $_ }) + $r
+    }
+    foreach ($r in @($Rows)) {
+        $k = Hide-NameVersion $r.Name
+        if ($r.List -ne 'Programs' -or @($gone[$k]).Count -ne 1 -or @($new[$k]).Count -ne 1 -or -not $gone[$k] -or -not $new[$k] -or ($r -ne $gone[$k][0] -and $r -ne $new[$k][0])) { $r; continue }
+        if ($r -eq $new[$k][0]) { [pscustomobject]@{ List = 'Programs'; Name = $r.Name; Before = $gone[$k][0].Before; After = $r.After } }
+    }
 }
 
 # What a run changed (Compare-AppLists of a Get-AppListRuns entry), kept in changes.json next to its

@@ -259,7 +259,19 @@ function Test-OtherAccount {
         [bool]($sid -and $sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
     } catch { $false }
 }
-function Get-OtherAccountText { "This window runs as another account ($env:USERNAME) than yours, and scheduled runs would only start while that one is signed in. Make your own account an administrator first, in Windows Settings > Accounts > Other users." }
+function Get-OtherAccountText { "You opened this with another account's password ($env:USERNAME). Updating and cleaning up work, but the schedule, the shortcut, the icon by the clock and the settings would be that account's, not yours. For those, make your own account an administrator first, in Windows Settings > Accounts > Other users." }
+
+# The account that set up the scheduled runs, when that is another one than this: there is one schedule for the whole
+# PC, and it runs while that account is signed in. $null otherwise.
+function Get-OtherTaskOwner {
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if (-not $task) { return $null }
+    $id = "$($task.Principal.UserId)"
+    try {
+        $sid = if ($id -like 'S-1-*') { $id } else { (New-Object Security.Principal.NTAccount $id).Translate([Security.Principal.SecurityIdentifier]).Value }
+        if ($sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { ($id -split '\\')[-1] }
+    } catch { $null }   # an account that is gone: free to take over
+}
 
 # Registers a weekly Task Scheduler task that runs update.ps1 -Unattended as administrator while
 # you're signed in (so you see its notification; the run itself is hidden), on ScheduleDays at ScheduleTime.
@@ -299,7 +311,7 @@ function Get-UpdateTask([string]$Name = $TaskName) {
 
 function Get-UpdateTaskStatus {
     $task = Get-UpdateTask
-    if (-not $task) { return 'Not scheduled. Double-click enable-schedule.cmd to run it on a schedule.' }
+    if (-not $task) { return 'Not scheduled: runs start only when you start them. To change that: Update Windows > This tool > Scheduled runs.' }
     $line = "Scheduled: $($task.State)"
     if ($task.Next.Year -gt 2000) { $line += ", next run $($task.Next.ToString('ddd yyyy-MM-dd HH:mm'))" }
     if ($task.Last.Year -gt 2000) { $line += ", last run $($task.Last.ToString('yyyy-MM-dd HH:mm')) (result $($task.Result))" }
@@ -319,7 +331,7 @@ function Invoke-RestartIfNeeded([bool]$Needed, [hashtable]$Settings, [bool]$Unat
         Write-Host "Restarting in $minutes minute(s). To cancel, run:  shutdown /a" -ForegroundColor Yellow
     } elseif ($mode -eq 'ask' -and -not $Unattended -and -not $Run.Windowed) {   # the run's window has a button for it
         $answer = Read-Host 'A restart is needed to finish installing updates. Restart now? (y/N)'
-        if ($answer -match '^(y|yes)$') { shutdown.exe /r /t 5 /d p:2:17 /c 'Restarting to finish installing updates.' }
+        if ($answer -match '^(y|yes)$') { Wait-AppInstaller; shutdown.exe /r /t 5 /d p:2:17 /c 'Restarting to finish installing updates.' }
     } else {
         Write-Host 'Restart when convenient to finish installing updates.' -ForegroundColor Yellow
     }
@@ -376,6 +388,20 @@ function Disable-QuickEdit {
     [void][Win32.ConsoleMode]::SetConsoleMode($handle, ($mode -band -bnot $ENABLE_QUICK_EDIT_MODE) -bor $ENABLE_EXTENDED_FLAGS)
 }
 
+# Gives the programs a run starts an empty input: in a hidden window nobody can answer a question, and one would wait
+# for the answer until the step's time is up. Only for this process, which reads nothing itself then.
+function Disable-ConsoleInput {
+    try {
+        if (-not ('Win32.ConsoleInput' -as [type])) {
+            Add-Type -Namespace Win32 -Name ConsoleInput -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetStdHandle(int which, IntPtr handle);'
+        }
+        $file = Join-Path $Run.LogRoot 'state\no-input.txt'
+        New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+        [IO.File]::WriteAllText($file, '')
+        $script:noInput = [IO.File]::Open($file, 'Open', 'Read', [IO.FileShare]'ReadWrite, Inheritable')   # stays open
+        [void][Win32.ConsoleInput]::SetStdHandle(-10, $script:noInput.SafeFileHandle.DangerousGetHandle())
+    } catch { Write-Host "Programs could still wait for an answer: $_" }
+}
 function Restore-ConsoleInput {
     if ($null -eq $script:savedConsoleMode) { return }
     [void][Win32.ConsoleMode]::SetConsoleMode([Win32.ConsoleMode]::GetStdHandle(-10), $script:savedConsoleMode)
@@ -671,7 +697,7 @@ function Get-DoctorChecks([hashtable]$Settings, [string]$LogRoot, [string[]]$Pro
     if ($why) { & $row 'fail' 'Internet' "can't reach winget's servers ($why)" } else { & $row 'ok' 'Internet' "reaches winget's servers" }
 
     $task = Get-UpdateTaskStatus
-    if ($task -like 'Not scheduled*') { & $row 'warn' 'Schedule' $task }
+    if ($task -like 'Not scheduled*') { & $row 'ok' 'Schedule' $task }
     elseif ($task -match 'result (\d+)\)' -and $Matches[1] -notin '0', '267009', '267011') { & $row 'warn' 'Schedule' "$task - the last scheduled run ended with an error; see its report" }
     else { & $row 'ok' 'Schedule' $task }
 

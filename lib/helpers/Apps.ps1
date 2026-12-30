@@ -129,8 +129,10 @@ function Get-ReinstallCommands([string]$Dir, [bool]$SameVersions) {
     }
     if (Test-Path -LiteralPath (& $file 'chocolatey.config')) {
         $list = Read-AppList (& $file 'chocolatey.config')
-        $cmd = if ($SameVersions) { "choco install $(& $q (& $file 'chocolatey.config')) -y" } else { "choco install $((& $good $list) -join ' ') -y" }
-        $n = if ($SameVersions) { $list.Count } else { @(& $good $list).Count }
+        # Not the file itself: it can name other places to install from.
+        $names = @(& $good $list)
+        $cmd = if ($SameVersions) { @($names | ForEach-Object { "choco install $_ --version $($list[$_]) -y" }) -join "`n" } else { "choco install $($names -join ' ') -y" }
+        $n = $names.Count
         if ($n) { @{ Source = 'Chocolatey'; Count = $n; Command = $cmd; LeftOut = $list.Count - $n } }
     }
     if (Test-Path -LiteralPath (& $file 'npm-global.json')) {
@@ -149,9 +151,9 @@ function Get-ReinstallCommands([string]$Dir, [bool]$SameVersions) {
         if ($version -notmatch '^\d+\.\d+t?(-\w+)?\z') { continue }
         $list = Read-AppList $pip.FullName
         $all = @($list.Keys | Where-Object { $_ -notin 'pip', 'setuptools', 'wheel' })
-        $names = @($all | Where-Object { $SameVersions -or (Test-PackageText $_) } | Sort-Object)
+        $names = @($all | Where-Object { Test-PackageText $_ $(if ($SameVersions) { "$($list[$_])" }) } | Sort-Object)
         if (-not $names.Count) { continue }
-        $cmd = if ($SameVersions) { "py -$version -m pip install -r $(& $q $pip.FullName)" } else { "py -$version -m pip install $($names -join ' ')" }
+        $cmd = "py -$version -m pip install $(@($names | ForEach-Object { if ($SameVersions) { "$_==$($list[$_])" } else { $_ } }) -join ' ')"
         @{ Source = "pip (Python $version)"; Count = $names.Count; Command = $cmd; LeftOut = $all.Count - $names.Count }
     }
     if (Test-Path -LiteralPath (& $file 'powershell-modules.txt')) {
@@ -182,14 +184,18 @@ function Select-LogLines([string[]]$Lines, [string]$Filter) {
 
 # ----- Leftovers of uninstalled apps (steps\846-leftovers.ps1) -----
 
+# A program's name with the version in it as #: "7-Zip # (x64)".
+function Hide-NameVersion([string]$Name) { $Name -replace '\d+(\.\d+)+', '#' }
+
 # The programs in the saved app lists (update-logs\App lists\...\installed-programs.csv) that
 # aren't in $Installed (names) any more: Name, Publisher, LastSeen (the run folder's name).
 function Get-UninstalledPrograms([string]$LogRoot, [string[]]$Installed) {
-    $now = @{}; foreach ($n in @($Installed)) { if ($n) { $now[$n] = $true } }
+    # Also when only the version in its name is another one ("7-Zip 26.06 (x64)").
+    $now = @{}; foreach ($n in @($Installed)) { if ($n) { $now[$n] = $true; $now[(Hide-NameVersion $n)] = $true } }
     $seen = @{}
     foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $LogRoot 'App lists') -Recurse -File -Filter 'installed-programs.csv' -ErrorAction SilentlyContinue | Sort-Object { $_.Directory.Parent.Name }, { $_.Directory.Name })) {
         foreach ($row in @(Import-Csv -LiteralPath $f.FullName -ErrorAction SilentlyContinue)) {
-            if ($row.DisplayName -and -not $now.ContainsKey($row.DisplayName)) {
+            if ($row.DisplayName -and -not $now.ContainsKey($row.DisplayName) -and -not $now.ContainsKey((Hide-NameVersion $row.DisplayName))) {
                 $seen[$row.DisplayName] = [pscustomobject]@{ Name = $row.DisplayName; Publisher = "$($row.Publisher)"; LastSeen = $f.Directory.Parent.Name }
             }
         }

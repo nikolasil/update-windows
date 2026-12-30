@@ -142,10 +142,8 @@ function Write-HistoryPage {
     $runs = @($rows | Group-Object Run | Sort-Object Name -Descending)
     # Steps in the order they ran most recently, then any that only ran before.
     $steps = @($runs | ForEach-Object { $_.Group.Step } | Select-Object -Unique)
-    $usual = @{}
-    $rows | Where-Object { $_.Status -like 'OK*' } | Group-Object Step | ForEach-Object {
-        $usual[$_.Name] = Get-Median @($_.Group | ForEach-Object { [double]$_.Minutes })
-    }
+    $usual = Get-UsualMinutes $rows 1
+    $byName = @{}; foreach ($g in @($rows | Group-Object Step)) { $byName[$g.Name] = $g.Group }
     $reports = Get-ReportLinks
     $nav = [ordered]@{}   # id -> link text, in page order
     $b = @()
@@ -282,7 +280,7 @@ function Write-HistoryPage {
         # Each step's minutes over its runs, the dots coloured by how it went; hover a dot for its result.
         $b += '<h3>Each step over time</h3><div class="card">'
         foreach ($st in $stats) {
-            $mine = @($rows | Where-Object { $_.Step -eq $st.Step } | Sort-Object Run)
+            $mine = @($byName[$st.Step] | Sort-Object Run)
             $pts = @($mine | ForEach-Object {
                 [pscustomobject]@{ Date = [datetime]$_.Run; Value = [double]$_.Minutes; Class = Get-StatusClass $_.Status
                                    Label = "$($_.Run), $($_.Status)$(if ($_.Note) { " - $($_.Note)" })" } })

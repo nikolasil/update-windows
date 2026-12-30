@@ -5,7 +5,15 @@ $root = Split-Path $PSScriptRoot
 $version = "$(Get-Content -LiteralPath (Join-Path $root 'VERSION') -TotalCount 1)".Trim()
 $tags = @(gh release list --limit 1000 --json tagName --jq '.[].tagName')
 if ($LASTEXITCODE -ne 0) { Write-Host "::error::Couldn't read the releases"; exit 1 }
+$drafts = @(gh release list --limit 1000 --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName')
+if ($LASTEXITCODE -ne 0) { Write-Host "::error::Couldn't read the drafts"; exit 1 }
+if ($drafts -contains "v$version") { Write-Host "::error::v$version is only a draft, from a release that was cut off: publish or delete it"; exit 1 }
 if ($tags -contains "v$version") { Write-Host "v$version is already released."; exit 0 }
+
+# A release that was taken back (its tag stays) must not come back with the next change: every PC would install it.
+$refs = @(gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq '.[].ref')
+if ($LASTEXITCODE -ne 0) { Write-Host "::error::Couldn't read the tags"; exit 1 }
+if ($refs -contains "refs/tags/v$version") { Write-Host "::error::v$version was released before and taken back: raise VERSION"; exit 1 }
 
 $ErrorActionPreference = 'Stop'
 $setup = Get-Item -LiteralPath (Join-Path $root "dist\UpdateWindows-Setup-$version.exe")

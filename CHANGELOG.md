@@ -3,6 +3,20 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.5.1
+
+- **Extra steps work better**: the ones for Linux (WSL), Google Cloud, Azure, Composer and Android didn't work or got
+  stuck. The Lenovo one no longer installs updates that restart the PC by themselves. New ones: Julia and MSYS2.
+- **No step waits for an answer nobody can give**: a question ends at once instead of holding up the run.
+- **Without winget, a run says your apps weren't looked at**, instead of "Everything went well".
+- **Right numbers**: what Docker cleanup and small cleanups freed, folders that only seemed to grow, what is "usual" for
+  a step, and an app update that was listed three times.
+- **Shorter runs**: npm's cache is checked once a month, and the end of a run is faster.
+- **The Update page shows a step as soon as you switch it on**, and says what is wrong with a step of your own.
+- **Safer**: steps of your own that other programs could change are left out, the PC isn't restarted while a new
+  version is being installed, and the support bundle hides mail addresses and other accounts.
+- **Clearer when someone else's password or schedule is used** on the PC, and other texts put right.
+
 ## 1.5.0
 
 - **Extra steps, each with a switch** (Update, Extra steps): the app finds tools on your PC that it can update too, such

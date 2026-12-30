@@ -28,10 +28,11 @@
             foreach ($line in $out) { if ($line -match 'Total reclaimed space: (.+)') { $parts += $Matches[1] } }
             Set-StepNote "reclaimed $($parts -join ', ')"
         } else {
+            # (The build cache's line is just "Total:" in newer versions.)
             foreach ($job in @(@{ What = 'images'; Args = @('image', 'prune', '-f') }, @{ What = 'build cache'; Args = @('builder', 'prune', '-f') })) {
                 docker @($job.Args) | Tee-Object -Variable out
                 if ($LASTEXITCODE -ne 0) { $failed = $true; continue }
-                foreach ($line in $out) { if ($line -match 'Total reclaimed space: (.+)') { $parts += "$($Matches[1]) $($job.What)" } }
+                foreach ($line in $out) { if ($line -match '^\s*Total(?: reclaimed space)?:\s*(.+?)\s*$') { $parts += "$($Matches[1]) $($job.What)" } }
             }
             Set-StepNote $(if ($parts.Count) { "reclaimed $($parts -join ', ')" } else { 'nothing to reclaim' })
         }

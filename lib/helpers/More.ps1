@@ -7,6 +7,29 @@ function Test-ToolFound([hashtable]$Tool) {
     -not (@($Tool.Requires) | Where-Object { -not (Test-Tool $_) })
 }
 
+# Where some of them are, found without starting anything; $null when they aren't there.
+function Get-CondaPath {
+    if (Test-Tool conda) { return 'conda' }   # its installer advises against that
+    foreach ($base in $env:USERPROFILE, $env:ProgramData, $env:LOCALAPPDATA) {
+        foreach ($name in 'miniconda3', 'anaconda3', 'miniforge3') {
+            if ($base -and (Test-Path -LiteralPath "$base\$name\Scripts\conda.exe")) { return "$base\$name\Scripts\conda.exe" }
+        }
+    }
+}
+function Get-SdkManagerPath {
+    $own = "$env:LOCALAPPDATA\Android\Sdk\cmdline-tools\latest\bin\sdkmanager.bat"   # Android Studio's
+    if (Test-Path -LiteralPath $own) { $own } elseif (Test-Tool sdkmanager) { 'sdkmanager' }
+}
+function Get-DellUpdatePath {
+    @($env:ProgramFiles, ${env:ProgramFiles(x86)} | Where-Object { $_ } | ForEach-Object { "$_\Dell\CommandUpdate\dcu-cli.exe" } | Where-Object { Test-Path -LiteralPath $_ })[0]
+}
+# The Linux systems in WSL, without Docker Desktop's own.
+function Get-LinuxSystems {
+    if (-not (Test-WslInstalled)) { return }
+    Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss\*' -ErrorAction SilentlyContinue |
+        ForEach-Object { "$($_.DistributionName)" } | Where-Object { $_ -and $_ -notlike 'docker-desktop*' } | Sort-Object
+}
+
 # The names of the tools in the catalog $Path that are on this PC. $Stop: a CancellationToken.
 function Find-KnownTools([string]$Path, $Stop) {
     foreach ($tool in @(& $Path)) {

@@ -19,9 +19,6 @@ function Show-MenuMessage($Owner, [string]$Text, [string]$Icon = 'Information') 
 
 # ----- What the windows share -----
 
-# '1 app', '7 apps', '2 copies' ($Many: the word for more than one).
-function Format-Count([int]$Count, [string]$One, [string]$Many = "${One}s") { "$Count $(if ($Count -eq 1) { $One } else { $Many })" }
-
 # A date in a table: '14 August 2026'; what isn't a date stays as it is.
 function Format-ListDate($Date) {
     if (-not $Date) { return '' }
@@ -359,7 +356,7 @@ function Show-UndoWindow([string]$Root, [string]$PickRun, [string]$PickName) {
         $run = if ($command -like 'winget install *') { "$command --accept-package-agreements --accept-source-agreements --disable-interactivity" } else { $command }
         $what = "$($change.Name) $($change.Before)"
         $well = Show-CommandWindow "Going back to $what" $run $command "$what is back.$(if ($keep) { ' Later runs keep it at that version.' })"
-        if (-not $well) { return }
+        if (-not $well -and -not $script:CommandGoesOn) { return }   # closed early, it still goes back
         if ($keep) {
             try { [void](Add-LocalSettingItems $Root 'KeepPackages' @("$($change.Name)")) }
             catch { Show-MenuMessage $ui "It went back, but the settings couldn't be saved: $_" 'Error'; return }
@@ -573,6 +570,7 @@ function New-ExtraStepsForm {
 # Fills it. $Tools: the known ones; $Found: the names of those on this PC; $On: the names switched on.
 function Set-ExtraStepsView($Ui, $Tools, [string[]]$Found, [string[]]$On) {
     $shown = @($Tools | Where-Object { $Found -contains $_.Name -or $On -contains $_.Name })
+    if (-not $shown.Count) { $Ui.Summary.Text = '' }
     $Ui.Empty.Text = "Nothing more: runs already update all the tools they found on this PC.`nThey look for new ones at every run."
     $Ui.Note.Text = if ($shown.Count) { "Most of these couldn't be tested on a real PC yet: after switching one on, look at the first run's report. They run as administrator, like every step." }
     Set-UiRows $Ui @(foreach ($t in $shown) {
@@ -665,7 +663,7 @@ function Show-UnmanagedPrograms {
 # The reinstall window: a New-TextWindow with RunBox, SameBox, Sources (a panel with a check box per
 # list, its Tag the commands) and InstallButton (on while a list is ticked); Text shows the commands.
 function New-ReinstallForm($Runs) {
-    $ui = New-TextWindow "Install apps from a run's lists" ('Installs the apps a run found on the PC: to get back what went missing, or to set up a new PC (copy the whole update-windows folder there first). ' +
+    $ui = New-TextWindow "Install apps from a run's lists" ('Installs the apps a run found on the PC: to get back what went missing, or to set up a new PC (install Update Windows there, and first copy this folder to the same place on it: ' + (Join-Path $Run.LogRoot 'App lists') + '). ' +
         'Tick the lists you want. Install runs the commands at the right and shows what they say.') -Width 940 -Height 600 -SideWidth 270
     $ui.RunBox = New-UiComboBox @($Runs | ForEach-Object Run) -Name 'Run'
     $ui.RunBox.MinWidth = 170
@@ -746,6 +744,7 @@ function Show-ReinstallWindow {
 function New-LogForm($Logs) {
     $ui = New-TextWindow 'Step logs' "What each step of a run wrote while it worked. Pick a step and a day to see why it failed or warned. Months that were zipped to save space aren't listed." -Width 1060 -Height 680
     $ui.Logs = @($Logs)
+    $ui.Runnable = @(Get-StepNames $AppRoot)
     $ui.Steps = New-Object Windows.Controls.ListBox
     [Windows.Automation.AutomationProperties]::SetName($ui.Steps, 'Steps')
     foreach ($l in $ui.Logs) { [void]$ui.Steps.Items.Add($l.Step) }
@@ -783,7 +782,7 @@ function Set-LogButtons($Ui) {
     $fix = $StepFixes[$step]
     $Ui.FixButton.Visibility = if ($fix) { 'Visible' } else { 'Collapsed' }
     if ($fix) { $Ui.FixButton.Content = $fix[0]; $Ui.FixButton.Tag = $fix[1] }
-    $Ui.AgainButton.Visibility = if ((Get-StepHelp $step) -and $step -ne 'Disk cleanup') { 'Visible' } else { 'Collapsed' }
+    $Ui.AgainButton.Visibility = if ($Ui.Runnable -contains $step -and $step -ne 'Disk cleanup') { 'Visible' } else { 'Collapsed' }
 }
 
 # Shows the first warning or error of the log's last run, or where that run starts, instead of the top.

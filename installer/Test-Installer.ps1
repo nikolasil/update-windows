@@ -202,7 +202,23 @@ if (-not $p.WaitForExit(600000)) { $p.Kill() }
 Assert-That 'the program waits for a scheduled run and gives its result' ($p.ExitCode -eq 0)
 $view = Get-Content "$data\update-logs\state\run-view.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 Assert-That 'the run said how it went, for its window' ($view.Done -and -not $view.Outcome -and @($view.Steps).Count -eq 1 -and $view.Steps[0].State -like 'OK*')
-Assert-That 'both runs wrote their reports there' (@(Get-ChildItem "$data\update-logs\Report" -Recurse -Filter *.html -ErrorAction SilentlyContinue).Count -eq 2)
+# Steps of your own, in a real run: one that asks something, and one that was moved in and could still be changed.
+New-Item -ItemType Directory "$app\my-steps" -Force | Out-Null
+Set-Content "$app\my-steps\145-asks.ps1" '@{ Name = "Own question"; Run = { cmd /c "set /p x=Go on? & echo it went on"; Set-StepNote "went on" } }'
+Set-Content "$env:RUNNER_TEMP\146-moved.ps1" '@{ Name = "Own moved"; Run = { } }'
+icacls "$env:RUNNER_TEMP\146-moved.ps1" /grant "*S-1-5-32-545:(M)" | Out-Null
+Move-Item "$env:RUNNER_TEMP\146-moved.ps1" "$app\my-steps\146-moved.ps1"
+icacls "$app\my-steps\146-moved.ps1" /grant "*S-1-5-32-545:(M)" | Out-Null   # as after a move on one drive
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$p = Start-Process "$app\Update Windows.exe" -ArgumentList '-Only "Own question,Own moved" -Unattended' -PassThru
+if (-not $p.WaitForExit(300000)) { $p.Kill() }
+$mine = Get-Content "$data\update-logs\state\run-view.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+Write-Host "       ($([int]$clock.Elapsed.TotalSeconds) s: $(@($mine.Steps | ForEach-Object { "$($_.Name) $($_.State) $($_.Note)" }) -join '; '))"
+Assert-That 'a step of your own runs, and its question does not hold it up' (@($mine.Steps).Count -eq 1 -and $mine.Steps[0].Name -eq 'Own question' -and $mine.Steps[0].State -eq 'OK' -and $mine.Steps[0].Note -eq 'went on')
+Assert-That 'one that others can change is left out' ((Invoke-App '-List') -like '*146-moved.ps1 was left out*')
+$reports = @(Get-ChildItem "$data\update-logs\Report" -Recurse -Filter *.html -ErrorAction SilentlyContinue)
+Write-Host "       (reports: $($reports.Name -join ', '))"
+Assert-That 'all runs wrote their reports there' ($reports.Count -eq 3)
 
 # Again over itself, as an update does.
 Set-Content "$data\settings.local.psd1" "@{ TempFileAgeDays = 9 }"
@@ -223,6 +239,7 @@ Assert-That 'and opens again when asked to' ($open -ge 2)   # the one from befor
 Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*-Window*Dashboard*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 [void]$running.WaitForExit(15000)
 Assert-That 'the version is the new one' ((Get-Content "$app\VERSION" -TotalCount 1).Trim() -eq $version)
+Assert-That 'steps of your own stay' (Test-Path "$app\my-steps\145-asks.ps1")
 Assert-That 'files the new version lacks are gone' (-not (Test-Path "$app\lib\Gone.ps1"))
 Assert-That 'settings and reports stay' ((Get-Content "$data\settings.local.psd1" -Raw) -like '*TempFileAgeDays = 9*' -and (Test-Path "$data\update-logs\history.csv"))
 
@@ -240,11 +257,12 @@ $code = Invoke-Setup "$app\unins000.exe" "$env:RUNNER_TEMP\uninstall.log"
 foreach ($i in 1..60) { if (-not (Test-Path "$app\unins000.exe")) { break }; Start-Sleep 1 }   # it finishes in a copy of itself
 Assert-That 'uninstalls' ($code -eq 0)
 Assert-That 'and closes its windows' (-not @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like "*$app\update.ps1*" }).Count)
-Assert-That 'the program is gone' (-not (Test-Path $app))
+Assert-That 'the program is gone, and steps of your own stay' (-not (Test-Path "$app\update.ps1") -and (Test-Path "$app\my-steps\145-asks.ps1"))
 Assert-That 'and so are the schedule and the Start menu entry' (-not (Get-ScheduledTask -TaskName 'Update Windows*' -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Update Windows.lnk") -and -not (Get-Entry))
 Assert-That 'settings and reports are kept' (Test-Path "$data\update-logs\history.csv")
 if ($failed) {
     Write-Host $list; Write-Host $doctor
+    Get-ChildItem "$data\update-logs\Full run" -Recurse -Filter *.log | Sort-Object Name | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 80 }
     Get-ChildItem "$env:RUNNER_TEMP\*.log" | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_ -Tail 60 }
     throw "$failed check(s) failed"
 }
