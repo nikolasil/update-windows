@@ -3,6 +3,11 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.1.1
+
+- **The installer says what you have.** Its first page tells which version is installed already and what it will do:
+  update it, install the same one again, or go back to an older one.
+
 ## 1.1.0
 
 - **No more terminals.** A run has a window of its own: each step with how it went, what it's doing now, and what it

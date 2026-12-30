@@ -42,8 +42,45 @@ public static string[] Visible() {
         return true; }, IntPtr.Zero);
     return found.ToArray();
 }
+[DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr value);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr size, System.Text.StringBuilder text);
+// What a window of this class shows: the texts of the visible controls in it.
+public static string[] Texts(string windowClass) {
+    var found = new System.Collections.Generic.List<string>();
+    EnumWindows(delegate(IntPtr w, IntPtr v) {
+        var c = new System.Text.StringBuilder(200); GetClassName(w, c, 200);
+        if (IsWindowVisible(w) && c.ToString() == windowClass) EnumChildWindows(w, delegate(IntPtr child, IntPtr x) {
+            if (IsWindowVisible(child)) { var t = new System.Text.StringBuilder(2000); SendMessage(child, 13, (IntPtr)2000, t); if (t.Length > 0) found.Add(t.ToString()); }
+            return true; }, IntPtr.Zero);
+        return true; }, IntPtr.Zero);
+    return found.ToArray();
+}
 '@
 function Get-Terminals { @([Test.Windows]::Visible() | Where-Object { $_ -match '^(ConsoleWindowClass|CASCADIA)' }) }
+# The first page of the installer, opened as a person would: its texts. It is closed again without installing.
+function Get-FirstPage {
+    $old = @(Get-Process | ForEach-Object Id)
+    [void](Start-Process $Setup)
+    $text = ''
+    foreach ($i in 1..60) {
+        $text = [Test.Windows]::Texts('TWizardForm') -join "`n"
+        if ($text -match 'Next') { break }
+        Start-Sleep -Milliseconds 500
+    }
+    Get-Process 'UpdateWindows-Setup*' -ErrorAction SilentlyContinue | Where-Object { $_.Id -notin $old } | Stop-Process -Force
+    Start-Sleep -Seconds 1
+    $text
+}
+$page = Get-FirstPage
+Assert-That 'the installer says when this version is there already' ($page -like "*Version $version is already installed*" -and $page -like '*nothing to update*')
+Set-Content "$app\VERSION" '99.0.0'
+$page = Get-FirstPage
+Assert-That 'and when a newer one is' ($page -like '*You have a newer version*' -and $page -like '*You have version 99.0.0*')
+Set-Content "$app\VERSION" '0.0.1'
+$page = Get-FirstPage
+Assert-That 'and what it updates' ($page -like "*Update to version $version*" -and $page -like "*You have version 0.0.1. This replaces it with version $version*")
+Set-Content "$app\VERSION" $version
+
 $before = @(Get-Terminals).Count
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $exe = Start-Process "$app\Update Windows.exe" -PassThru
