@@ -17,6 +17,8 @@ report of what changed. Free, open source, no account.
 
 ![A run: each step, and how it went](docs/run.png)
 
+![The settings, a page of the main window](docs/settings.png)
+
 - [Getting started](#getting-started)
 - [What a run does](#what-a-run-does): [updates](#updates), [checks](#checks), [cleanup](#cleanup)
 - [The menu](#the-menu) and [the tray icon](#the-tray-icon)
@@ -125,7 +127,7 @@ the menu's **What cleanup removed** (on Clean up) opens the last one.
 
 ## The menu
 
-**Update Windows** in the Start menu (`menu.cmd` in a copy of the code) opens a window with its pages at the left, and a box to find a task by its words. Runs
+**Update Windows** in the Start menu (`menu.cmd` in a copy of the code) opens the main window: its pages at the left, and a box to find a task by its words. The tools and the settings open in it as pages too, with the way back at the top. Runs
 open in a window of their own that shows each step, and what it prints under **Show details**. You can
 close it: the run goes on, and **Show the run** opens it again. No terminal shows; only `update.cmd` with
 options runs in one, because it was typed there.
@@ -207,7 +209,7 @@ A double-click opens the last report. The panel has:
   a button to stop it (it asks first).
 - The menu's Home, the last report, the history, all reports and the settings.
 - **Tools**: the biggest files, duplicate files, unused apps, what starts with Windows, old driver
-  versions, step logs and restore points, each in a window of its own.
+  versions, step logs and restore points. Each opens in the main window; one that is open already is used.
 - **Close the tray icon**. Scheduled runs go on without it.
 
 It runs without admin rights; what needs them asks for them. The arrow keys, Tab and Enter work in it.
@@ -301,9 +303,9 @@ say so, with the line of its output that most likely says why.
 - **App lists** (`update-logs\App lists\<month>\<date>_<time>\before|after\`): winget, Chocolatey,
   npm, pip, VS Code, PowerShell module, Store app and installed-program lists, saved side by side.
 - **Go back links**: a run sets up `update-windows:` links for your user (in
-  `HKCU\Software\Classes\update-windows`), so a report's **Go back** opens the menu's "Go back to an
-  older version" window with that run and app picked. Your browser asks before opening one, and
-  nothing changes until you press Go back in the window. A link can't do anything else.
+  `HKCU\Software\Classes\update-windows`), so a report's **Go back** opens the main window at "Go back
+  to an older version" with that run and app picked. Your browser asks before opening one, and
+  nothing changes until you press Go back there. A link can't do anything else.
 - **Driver backups** (`update-logs\Driver backups\<date>\`): at most `DriverBackupsToKeep` of them
   and `DriverBackupsMaxGB` in all, zipped (`DriverBackupsCompress`), optionally without the graphics
   driver (`DriverBackupsSkipGraphics`). To put them back, unzip `drivers.zip` there, then:
@@ -333,7 +335,7 @@ that folder.
 .\update.cmd -History                 # the history of past runs
 .\update.cmd -Menu                    # the menu (menu.cmd)
 .\update.cmd -Settings                # the settings window (settings.cmd)
-.\update.cmd -Window Biggest          # one of the menu's windows by itself
+.\update.cmd -Window Biggest          # the main window with one of its tools open
 .\update.cmd -Window Run -Only winget # a run in its window instead of here
 .\update.cmd -Schedule                # run on a schedule (enable-schedule.cmd)
 .\update.cmd -Unschedule              # stop the scheduled runs (disable-schedule.cmd)
@@ -372,7 +374,7 @@ Setup 6.7).
 | `lib\Runner.ps1` | Loads step files and runs each step (own runspace, time limit, log, result). |
 | `lib\StepHelpers.ps1`, `lib\helpers\` | Functions the steps use (`Set-StepNote`, `Test-Tool`, ...); the ones for one step or the menu are in `lib\helpers\` by topic (the tool itself, apps, browsers, cleanup, drivers, files, system). |
 | `lib\Session.ps1` | Admin rights, settings, lock, keep-awake, checks before the run, scheduling, restarts, notifications. |
-| `lib\Settings.ps1`, `lib\SettingsWindow.ps1` | Checking and saving settings; the settings window. |
+| `lib\Settings.ps1`, `lib\SettingsWindow.ps1` | Checking and saving settings; the settings page (or window, opened by itself). |
 | `lib\Menu.ps1`, `lib\MenuWindows.ps1` | The menu, and its windows. |
 | `lib\RunWindow.ps1` | The window that shows a run, and the one that shows a command's output. |
 | `launcher\` | `Update Windows.exe`: starts it without a terminal and shows a spinner at once. `installer\Build-Launcher.ps1` builds it; a git copy works without it, but a terminal then shows for a moment. |

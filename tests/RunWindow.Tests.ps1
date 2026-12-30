@@ -169,6 +169,7 @@ Describe 'A command in a window' {
         @{ Command = "Write-Host 'one'; cmd /c 'echo two& echo three 1>&2'; 'four'"; Well = $true; Says = 'one|two|three|four' }
         @{ Command = "cmd /c 'exit 3'"; Well = $false; Says = '(It ended with code 3.)' }
         @{ Command = "Write-Error 'bad luck'; 'after'"; Well = $false; Says = 'bad luck|after' }
+        @{ Command = "Write-Host 'OK  ' -NoNewline; Write-Host 'all of it'; 'end'"; Well = $true; Says = 'OK  all of it|end' }
         @{ Command = "throw 'stop'"; Well = $false; Says = 'stop' }
         @{ Command = "`$x = cmd /c 'set /p a= & echo went on'; `$x"; Well = $true; Says = 'went on' }   # a question gets no answer, and doesn't hang
     ) {
@@ -209,5 +210,10 @@ Describe 'Starting without a terminal' {
         $exe = & "$copy\installer\Build-Launcher.ps1"
         $exe.VersionInfo.FileVersion | Should -Be "$(Get-AppVersion).0"
         $exe.Name | Should -Be $LauncherName
+        # Its spinner is as big as the window that comes.
+        $size = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($exe.FullName)).GetType('Launcher').GetMethod('SizeFor', [Reflection.BindingFlags]'NonPublic, Static')
+        foreach ($x in @(@('-Window', 'Dashboard'), 1116), @(@('-Window', 'Logs'), 1116), @(@('-Link', 'update-windows:dashboard'), 1116), @(@('-Settings'), 1116), @(@('-Window', 'Run', '-Only', 'winget'), 860), @(@('-Window', 'Doctor'), 860)) {
+            $size.Invoke($null, @(, [string[]]$x[0])).Width | Should -Be $x[1] -Because ($x[0] -join ' ')
+        }
     }
 }

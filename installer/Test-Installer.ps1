@@ -233,6 +233,7 @@ $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Tuesday -At '04:44'
 [void](Disable-ScheduledTask -TaskName $task.TaskName)
 $account = (Get-ScheduledTask -TaskName $task.TaskName).Principal.UserId
 $running = Start-Process "$app\Update Windows.exe" -PassThru
+foreach ($i in 1..60) { if (@([Test.Windows]::Visible() | Where-Object { $_ -match '^HwndWrapper.*\|Update Windows$' }).Count) { break }; Start-Sleep 1 }
 Assert-That 'installs over an older version' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\again.log" '/OPENAFTER=1') -eq 0)   # as Check for a new version does
 foreach ($i in 1..60) { $open = @([Test.Windows]::Visible() | Where-Object { $_ -match '^HwndWrapper.*\|Update Windows$' }).Count; if ($open -ge 2) { break }; Start-Sleep 1 }
 Assert-That 'and opens again when asked to' ($open -ge 2)   # the one from before, and the new one

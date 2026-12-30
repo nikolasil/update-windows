@@ -120,6 +120,15 @@ function New-TextWindow([string]$Title, [string]$Summary, [double]$Width = 1000,
     $ui
 }
 
+# Whether a window with switches may close: with $Changes not applied yet it asks once what to do with them.
+# $Apply gets $Ui, and gives $false when that didn't work.
+function Confirm-ListClose($Ui, [int]$Changes, [scriptblock]$Apply) {
+    if (-not $Changes -or $Ui.Leaving) { return $true }
+    $answer = Show-MenuQuestion $Ui "Apply your changes?`n`n$(Format-Count $Changes 'change') not applied yet." 'YesNoCancel' 'Question' -Yes 'Apply' -No "Don't apply"
+    if ($answer -eq 'Yes') { return (& $Apply $Ui) -ne $false }
+    $answer -eq 'No'
+}
+
 # ----- Unused apps -----
 
 # The unused apps state (Read-UnusedAppsState) without the apps named in $Names.
@@ -162,30 +171,40 @@ function Set-UnusedAppsView($Ui, [hashtable]$State) {
     $Ui.Note.Text = if ($apps.Count) { "Last used: when Windows last started one of its programs (its records go back to $(Format-ListDate $State.Since)). An app that only works in the background can be listed while you still need it." }
     $Ui.CountNote.Text = if ($apps.Count) { "Uninstall asks for each app. Leave out keeps it and hides it here." }
     Set-UiRows $Ui @(foreach ($a in $apps) {
-        New-UiRow @("$($a.Name)", (Format-Size ([double]$a.Bytes)), $(if ($a.LastUsed) { Format-ListDate $a.LastUsed } else { 'not since the records began' })) `
+        New-UiRow @("$($a.Name)", (Format-Size ([double]$a.Bytes)), $(if ("$($a.LastUsed)") { Format-ListDate $a.LastUsed } else { 'not since the records began' })) `
             -Data $a -Tip "$($a.Name)" -Sort @($null, [double]$a.Bytes, "$($a.LastUsed)")
     })
 }
 
 # Runs a helper ($Command, with $Parameters) in the background while the window waits: it can still be moved, and
-# closing it ends the work ($Command has to take -Stop). Returns what it gives.
+# closing it ends the work ($Command has to take -Stop). Returns what it gives. Closed meanwhile, it ends the handler it's
+# called from instead (OperationCanceledException: see Invoke-UiHandler), so nothing is done with half an answer.
 function Invoke-UiJob($Ui, [string]$Command, [hashtable]$Parameters) {
     $stop = New-Object Threading.CancellationTokenSource
     $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
     $ps = [powershell]::Create(); $ps.Runspace = $rs
     [void]$ps.AddScript('param($Helpers, $Command, $Parameters) . $Helpers; & $Command @Parameters').AddArgument((Join-Path $PSScriptRoot 'StepHelpers.ps1')).AddArgument($Command).AddArgument($Parameters + @{ Stop = $stop.Token })
-    $shown = $Ui.Window.IsVisible
-    Set-UiBusy $Ui $true
+    $shown = Test-UiShown $Ui
+    # Those left before, once they have ended.
+    foreach ($old in @($script:UiLeftJobs)) { if ($old.Job.IsCompleted) { $old.Shell.Dispose(); $old.Runspace.Dispose(); [void]$script:UiLeftJobs.Remove($old) } }
+    $left = $false
+    Set-UiBusy $Ui $true -PageOnly
     try {
         $job = $ps.BeginInvoke()
-        while (-not $job.IsCompleted) {
+        while (-not $job.IsCompleted -and -not $left) {
             Update-UiNow
-            if ($shown -and -not $Ui.Window.IsVisible) { $stop.Cancel(); $shown = $false }
-            [void]$job.AsyncWaitHandle.WaitOne(30)
+            if ($shown -and -not (Test-UiShown $Ui)) { $left = $true; $stop.Cancel() }
+            [void]$job.AsyncWaitHandle.WaitOne($(if ($left) { 300 } else { 30 }))
         }
+        if ($left) { throw (New-Object OperationCanceledException) }
         $ps.EndInvoke($job)
-    } finally { Set-UiBusy $Ui $false; $ps.Dispose(); $rs.Dispose(); $stop.Dispose() }
+    } finally {
+        Set-UiBusy $Ui $false -PageOnly
+        # One that can't stop at once (winget is answering, say) isn't waited for: the next page opens now.
+        if ($left -and -not $job.IsCompleted) { [void]$script:UiLeftJobs.Add(@{ Job = $job; Shell = $ps; Runspace = $rs }) } else { $ps.Dispose(); $rs.Dispose(); $stop.Dispose() }
+    }
 }
+$script:UiLeftJobs = New-Object Collections.ArrayList
 
 # Runs an uninstall command (from ConvertTo-UninstallCommand) and waits for it, except for a link
 # (steam://...), which hands it to the app that owns it.
@@ -271,11 +290,11 @@ function Show-UnusedApps([string]$Root) {
 # back is picked); each row's Data is the change. $Runs: Get-AppListRuns entries that have both lists.
 function New-UndoForm($Runs) {
     $ui = New-UiListWindow -Title 'Go back to an older version' -Width 1040 -Height 620 -Columns @(
-        @{ Title = 'Name'; Width = '*' }
-        @{ Title = 'Installed with'; Width = 160 }
-        @{ Title = 'Before the run'; Width = 140 }
-        @{ Title = 'After the run'; Width = 140 }
-        @{ Title = 'Can it go back?'; Width = 270 })
+        @{ Title = 'Name'; Width = '*'; Min = 140 }
+        @{ Title = 'Installed with'; Width = 110 }
+        @{ Title = 'Before the run'; Width = 130 }
+        @{ Title = 'After the run'; Width = 130 }
+        @{ Title = 'Can it go back?'; Width = 170 })
     $ui.RunBox = New-UiComboBox @($Runs | ForEach-Object Run) -Name 'Run'
     $ui.RunBox.MinWidth = 170
     Add-WindowFilter $ui 'Run' $ui.RunBox
@@ -308,7 +327,7 @@ function Set-UndoView($Ui, $Entry) {
     $Ui.Empty.Text = "Nothing changed version in the run on $($Entry.Run)."
     Set-UiRows $Ui @(foreach ($c in $rows) {
         $command = Get-UndoCommand $c
-        New-UiRow @("$($c.Name)", "$($c.List)", $(if ($c.Before) { "$($c.Before)" } else { 'new' }), $(if ($c.After) { "$($c.After)" } else { 'removed' }), $(if ($command) { 'Yes' } elseif (-not $c.Before) { 'No, it was new' } else { "No, older versions aren't available" })) `
+        New-UiRow @("$($c.Name)", "$($c.List)", $(if ($c.Before) { "$($c.Before)" } else { 'new' }), $(if ($c.After) { "$($c.After)" } else { 'removed' }), $(if ($command) { 'Yes' } elseif (-not $c.Before) { 'No, it was new' } else { 'No older version available' })) `
             -Data $c -Tone $(if ($command) { '' } else { 'Dim' }) -Tip $command
     })
     Update-UndoPick $Ui
@@ -374,12 +393,12 @@ function Show-UndoWindow([string]$Root, [string]$PickRun, [string]$PickName) {
 function New-CompareForm([string[]]$Runs) {
     $ui = New-UiWindow -Title 'Update Windows - compare two runs' -Width 480 -Fixed -Xaml @'
 <Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <StackPanel Margin="24,12,24,24">
+  <StackPanel Margin="24,12,24,24" VerticalAlignment="Top">
     <TextBlock Style="{StaticResource Title}" Text="Compare two runs"/>
     <TextBlock Style="{StaticResource Lead}" Text="Side by side: how each step went, the measurements, and the apps and packages that differ. It opens in your browser."/>
-    <Grid x:Name="Fields" Margin="0,20,0,0">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="8"/><RowDefinition/></Grid.RowDefinitions>
+    <Grid x:Name="Fields" Margin="0,20,0,0" HorizontalAlignment="Left">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="8"/><RowDefinition/><RowDefinition Height="20"/><RowDefinition/></Grid.RowDefinitions>
       <TextBlock Text="Compare the run on" VerticalAlignment="Center" Margin="0,0,16,0"/>
       <TextBlock Text="with the run on" Grid.Row="2" VerticalAlignment="Center" Margin="0,0,16,0"/>
     </Grid>
@@ -394,10 +413,13 @@ function New-CompareForm([string[]]$Runs) {
     $fields = $ui.Window.FindName('Fields')
     foreach ($c in $ui.First, $ui.Second) { [Windows.Controls.Grid]::SetColumn($c, 1); [void]$fields.Children.Add($c) }
     [Windows.Controls.Grid]::SetRow($ui.Second, 2)
-    $ui.CompareButton = Add-UiBarButton $ui 'Compare' -Accent
-    $ui.CompareButton.IsDefault = $true
+    $ui.CompareButton = New-UiButton 'Compare' 'AccentButton'
+    $ui.CompareButton.IsDefault = $true; $ui.CompareButton.MinWidth = 88; $ui.CompareButton.HorizontalAlignment = 'Left'
+    [Windows.Controls.Grid]::SetRow($ui.CompareButton, 4); [Windows.Controls.Grid]::SetColumn($ui.CompareButton, 1)
+    [void]$fields.Children.Add($ui.CompareButton)
     $ui.CloseButton = Add-UiBarButton $ui 'Close'
     $ui.CloseButton.IsCancel = $true
+    $ui.Fixed = $false   # a page over the main window, small only by itself
     Set-FirstFocus $ui $ui.First
     $ui
 }
@@ -514,7 +536,7 @@ function New-StartupAppsForm($Apps) {
     $ui.CountText = {
         $n = @(Get-StartupChanges $Ui.Rows).Count
         $Ui.ApplyButton.IsEnabled = $n -gt 0
-        $Ui.CountNote.Text = if ($n) { 'Close without Apply changes nothing.' }
+        $Ui.CountNote.Text = if ($n) { 'Nothing changes before you press Apply.' }
         if ($n) { "$(Format-Count $n 'change') to apply" }
     }
     Set-ButtonTip $ui.ApplyButton 'Switches what you changed, from the next sign-in'
@@ -539,17 +561,20 @@ function Get-StartupChanges($Rows) {
 function Show-StartupApps {
     $ui = New-StartupAppsForm
     Set-UiFill $ui { Set-StartupAppsView $ui @(Get-StartupApps) } 'What starts with Windows'
-    Add-UiHandler $ui.ApplyButton 'Click' {
-        $changes = @(Get-StartupChanges $ui.Rows)
-        if (-not $changes.Count) { Show-MenuMessage $ui 'Nothing changed.'; return }
+    $apply = {
+        param($Ui)
+        $changes = @(Get-StartupChanges $Ui.Rows)
         $failed = @()
         foreach ($c in $changes) {
             try { Set-StartupAppEnabled $c.App $c.Enabled } catch { $failed += "$($c.App.Name): $_" }
         }
-        Set-StartupAppsView $ui @(Get-StartupApps)
+        Set-StartupAppsView $Ui @(Get-StartupApps)
         $done = $changes.Count - $failed.Count
-        Show-MenuMessage $ui ($(if ($done) { "Switched $(Format-Count $done 'app'). It counts from the next sign-in." } else { 'Nothing was switched.' }) + $(if ($failed.Count) { "`n`nCouldn't switch:`n$($failed -join "`n")" }))
-    } 'What starts with Windows'
+        Show-MenuMessage $Ui ($(if ($done) { "Switched $(Format-Count $done 'app'). It counts from the next sign-in." } else { 'Nothing was switched.' }) + $(if ($failed.Count) { "`n`nCouldn't switch:`n$($failed -join "`n")" }))
+        -not $failed.Count
+    }
+    Add-UiHandler $ui.ApplyButton 'Click' { [void](& $apply $ui) } 'What starts with Windows'
+    Add-UiHandler $ui.Window 'Closing' { param($Source, $E) if (-not (Confirm-ListClose $Source.Tag @(Get-StartupChanges $Source.Tag.Rows).Count $apply)) { $E.Cancel = $true } } 'What starts with Windows'
     [void](Show-UiWindow $ui)
     $null
 }
@@ -569,7 +594,7 @@ function New-ExtraStepsForm {
     $ui.CountText = {
         $n = @(Get-ExtraStepChanges $Ui.Rows).Count
         $Ui.ApplyButton.IsEnabled = $n -gt 0
-        $Ui.CountNote.Text = if ($n) { 'Close without Apply changes nothing.' }
+        $Ui.CountNote.Text = if ($n) { 'Nothing changes before you press Apply.' }
         if ($n) { "$(Format-Count $n 'change') to apply" }
     }
     $ui.ApplyButton.IsEnabled = $false
@@ -602,16 +627,20 @@ function Show-ExtraSteps([string]$Root) {
         $box.Found = @(Invoke-UiJob $ui 'Find-KnownTools' @{ Path = $KnownToolsPath })
         Set-ExtraStepsView $ui $box.Tools $box.Found @($Run.Settings.ExtraSteps)
     } 'Extra steps'
-    Add-UiHandler $ui.ApplyButton 'Click' {
-        $n = @(Get-ExtraStepChanges $ui.Rows).Count
+    $apply = {
+        param($Ui)
+        $n = @(Get-ExtraStepChanges $Ui.Rows).Count
         # Names that aren't in the list (typed in the settings) stay.
-        $listed = @($ui.Rows | ForEach-Object { $_.Data.Name })
-        $on = @($Run.Settings.ExtraSteps | Where-Object { $_ -and $listed -notcontains $_ }) + @($ui.Rows | Where-Object { $_.Ticked } | ForEach-Object { $_.Data.Name })
+        $listed = @($Ui.Rows | ForEach-Object { $_.Data.Name })
+        $on = @($Run.Settings.ExtraSteps | Where-Object { $_ -and $listed -notcontains $_ }) + @($Ui.Rows | Where-Object { $_.Ticked } | ForEach-Object { $_.Data.Name })
         try { $Run.Settings.ExtraSteps = @(Add-LocalSettingItems $Root 'ExtraSteps' $on -Replace) }
-        catch { Show-MenuMessage $ui "Couldn't save the settings: $_" 'Error'; return }
-        Set-ExtraStepsView $ui $box.Tools $box.Found $on
-        Show-MenuMessage $ui "Saved $(Format-Count $n 'change'). It counts from the next run."
-    } 'Extra steps'
+        catch { Show-MenuMessage $Ui "Couldn't save the settings: $_" 'Error'; return $false }
+        Set-ExtraStepsView $Ui $box.Tools $box.Found $on
+        Show-MenuMessage $Ui "Saved $(Format-Count $n 'change'). It counts from the next run."
+        $true
+    }
+    Add-UiHandler $ui.ApplyButton 'Click' { [void](& $apply $ui) } 'Extra steps'
+    Add-UiHandler $ui.Window 'Closing' { param($Source, $E) if (-not (Confirm-ListClose $Source.Tag @(Get-ExtraStepChanges $Source.Tag.Rows).Count $apply)) { $E.Cancel = $true } } 'Extra steps'
     [void](Show-UiWindow $ui)
     $null
 }
@@ -860,7 +889,7 @@ function New-OldDriversForm($Drivers) {
         @{ Title = 'Date'; Width = 140 }
         @{ Title = 'For'; Width = 100 }
         @{ Title = 'Size'; Width = 90; Align = 'Right' }
-        @{ Title = 'Maker'; Width = '*' })
+        @{ Title = 'Maker'; Width = '*'; Min = 110 })
     $ui.Empty.Text = 'Looking at the drivers Windows has. This takes a few seconds...'
     $ui.Note.Text = "Removing can't be undone from here. Windows refuses to remove one that a device still uses, and your driver backups stay."
     $ui.RemoveButton = Add-UiBarButton $ui 'Remove...' -NeedsTicks
@@ -963,7 +992,8 @@ function Show-BiggestFiles {
     $ui = New-BiggestFilesForm $drives
     Add-UiHandler $ui.ScanButton 'Click' {
         $drive = "$($ui.DriveBox.SelectedItem)"
-        $ui.Summary.Text = "Looking at $drive ..."
+        $ui.Summary.Text = "Looking at $drive ... This can take a minute. $(if ($ui.Host) { 'Going back' } else { 'Closing this window' }) stops it."
+        $ui.Empty.Text = 'Looking...'
         Set-BiggestFilesView $ui @(Invoke-UiJob $ui 'Get-BiggestFiles' @{ Root = "$drive\"; SkipApps = [bool]$ui.SkipBox.IsChecked }) $drive
     } 'Biggest files'
     Add-UiHandler $ui.OpenButton 'Click' { if ($ui.List.SelectedItem) { Show-FileInExplorer $ui.List.SelectedItem.Data } } 'Biggest files'
@@ -1056,14 +1086,23 @@ function Show-DuplicateFiles {
     $null
 }
 
-# ----- Opening a menu window by itself (from the tray icon) -----
+# ----- Opening from outside (shortcuts, the tray icon, links) -----
 
-# Opens the window of the menu entry whose Action is $Action, without the menu; a message it
-# returns is shown in a box.
-function Show-MenuWindow([string]$Root, [string]$Action) {
+# Opens the main window with the menu entry whose Action is $Action, in the one that is open already if there is one.
+# $Link: the update-windows: link that asked for it. An entry that shows no page is only done; a message it returns is
+# shown in a box.
+function Show-MenuWindow([string]$Root, [string]$Action, [string]$Link) {
     Add-Type -AssemblyName System.Windows.Forms
     [Windows.Forms.Application]::EnableVisualStyles()
     $item = Get-MenuItems $false | Where-Object { $_.Action -eq $Action } | Select-Object -First 1
+    if ($item.Key -eq 'dashboard' -or $MenuPageKeys -contains $item.Key) {
+        # Starting the app once more (no page asked for) only brings the open window to the front, as it was left.
+        $what = if ($Link) { $Link } elseif ($item.Key -ne 'dashboard') { $item.Key }
+        if (Send-MenuRequest $what) { Close-Splash; return }
+        $open = ConvertFrom-MenuRequest $what
+        if ($item.Key -eq 'dashboard' -or -not $open) { Show-Menu $Root } else { Show-Menu $Root -Open $open.Key -Pick $open.Pick }
+        return
+    }
     $msg = if ($item) { Invoke-MenuItem $item $Root @() } else { "No menu entry '$Action'." }
     if ($msg) { [void](Show-Message @("$msg", 'Update Windows')) }
     Close-Splash   # what opened may be no window of ours

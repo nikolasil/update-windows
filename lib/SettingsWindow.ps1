@@ -1,17 +1,12 @@
-# The settings window (settings.cmd, update.ps1 -Settings): the sections of settings.psd1 at the left,
-# a card for each setting with its help. Saving writes the settings that differ from settings.psd1 to
-# settings.local.psd1 and, when the schedule changed, offers to apply it.
+# The settings: a page of the main window, or a window of its own (settings.cmd, update.ps1 -Settings). The sections of
+# settings.psd1 in a list at the left, a card for each setting with its help. Saving writes the settings that differ from
+# settings.psd1 to settings.local.psd1 and, when the schedule changed, offers to apply it. The window closes with that;
+# the page stays, and asks about unsaved changes when it's left.
 #
 # Each setting has an editor, a hashtable: Name, Section, Kind (Get-SettingKind), Slot (its place on the
 # page) and Value. Its card is made when it's first shown (so the window opens quickly); from then on the
 # value is what its control holds. Read-SettingEditor and Set-SettingEditor work either way. What only a card, the
 # search or a list of steps needs (reading the steps' files takes a while) is also worked out when it's first needed.
-
-# The sections' icons.
-$SettingSectionIcons = @{
-    'Schedule' = 0xE787; 'Restarting' = 0xE777; 'Checks before the run' = 0xE73E; 'What gets updated' = 0xE895; 'Cleanup' = 0xEA99
-    'Health checks' = 0xE95E; 'Time limits' = 0xE916; 'Reports and alerts' = 0xEA8F; 'Suggestions' = 0xEA80
-}
 
 # How a setting looks on its card: icon, title, unit (numbers) and help: what it does, what the value
 # means, and what 0 or off does. (The comments in settings.psd1 say the same for people who edit the
@@ -369,7 +364,7 @@ function Add-SettingCard($Ui, $Editor) {
         'list' {
             if ($name -eq 'DisabledSteps') {
                 $below = New-Object Windows.Controls.Primitives.UniformGrid
-                $below.Columns = if ($Ui.Window.Width -lt 1000) { 2 } else { 3 }
+                $below.Columns = $Ui.Columns
                 $Ui.StepGrids += $below
             } else {
                 $below = New-Object Windows.Controls.TextBox
@@ -467,43 +462,43 @@ function Add-CleanupCard($Ui, $Editor) {
 
 # Builds the window, filled with $Current; Reset puts a setting back to $Base (settings.psd1). The steps to pick from:
 # $StepNames, or without them those of the copy in $StepRoot.
-# Returns @{ Window; Editors (name -> editor); Sections (name -> @{ Panel; Editors; Nav; Count; Head });
-# Section (the one shown); SaveButton; Bar; Unsaved; Note; Search; Found; ... }. Show-SettingsWindow shows it.
+# Returns @{ Window; Editors (name -> editor); Sections (name -> @{ Panel; Editors; Nav; Count });
+# Section (the one shown); SaveButton; UndoButton (a page's) or CancelButton (a window's); Bar; Unsaved; Note; Search;
+# Found; ... }. Show-SettingsWindow shows it.
 function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[]]$StepNames = @(), [string]$StepRoot, [switch]$Dark = (Test-DarkMode)) {
     $theme = @{}; if ($PSBoundParameters.ContainsKey('Dark')) { $theme.Dark = $Dark }
     $ui = New-UiWindow -Title 'Update Windows - settings' -Width 1116 -Height 720 -MinWidth 860 -MinHeight 560 @theme -Xaml @'
 <Grid>
-  <Grid.ColumnDefinitions><ColumnDefinition x:Name="NavColumn" Width="248"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-  <DockPanel x:Name="NavPanel" Margin="8,8,8,4">
-    <Grid x:Name="SearchPlace" DockPanel.Dock="Top" Margin="4,0,4,12">
-      <Grid x:Name="SearchBox"><TextBox x:Name="Search" Tag="Find a setting" Padding="8,0,28,0" AutomationProperties.Name="Find a setting"/>
-        <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="12" Foreground="{DynamicResource Text2}" HorizontalAlignment="Right" Margin="0,0,11,0" IsHitTestVisible="False"/></Grid>
-    </Grid>
-    <StackPanel x:Name="NavBottom" DockPanel.Dock="Bottom"/>
-    <ScrollViewer Style="{StaticResource PageScroll}"><StackPanel x:Name="NavTop"/></ScrollViewer>
-  </DockPanel>
-  <Grid Grid.Column="1">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <Grid x:Name="SearchTop" Margin="24,8,32,4"/>
-    <ScrollViewer x:Name="Scroll" Grid.Row="1" Style="{StaticResource PageScroll}">
-      <Grid Margin="24,8,32,24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="1000"/></Grid.ColumnDefinitions>
-        <StackPanel x:Name="PageHost"><TextBlock x:Name="Found" Style="{StaticResource Title}" AutomationProperties.LiveSetting="Polite"/>
-          <TextBlock x:Name="FoundHint" Style="{StaticResource Lead}"/><Border Height="14"/></StackPanel>
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Grid Margin="24,8,32,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <TextBlock Style="{StaticResource Title}" Text="Settings"/>
+    <Grid Grid.Column="1" Width="260" VerticalAlignment="Center"><TextBox x:Name="Search" Tag="Find a setting" Padding="8,0,28,0" AutomationProperties.Name="Find a setting"/>
+      <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="12" Foreground="{DynamicResource Text2}" HorizontalAlignment="Right" Margin="0,0,11,0" IsHitTestVisible="False"/></Grid>
+  </Grid>
+  <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition x:Name="ListColumn" Width="208"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <DockPanel Margin="12,0,12,16">
+      <StackPanel x:Name="FileLinks" DockPanel.Dock="Bottom" Margin="12,10,0,0"/>
+      <ScrollViewer Style="{StaticResource PageScroll}"><StackPanel x:Name="SectionList"/></ScrollViewer>
+    </DockPanel>
+    <ScrollViewer x:Name="Scroll" Grid.Column="1" Style="{StaticResource PageScroll}">
+      <Grid Margin="4,0,32,24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="1000"/></Grid.ColumnDefinitions>
+        <StackPanel x:Name="PageHost"><TextBlock x:Name="Found" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock x:Name="FoundHint" Style="{StaticResource Lead}"/><Border Height="16"/></StackPanel>
       </Grid>
     </ScrollViewer>
-    <Border x:Name="Bar" Grid.Row="2" Style="{StaticResource BarBorder}" Visibility="Collapsed"><DockPanel Margin="24,12,32,12">
-      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
-        <Button x:Name="SaveButton" Style="{StaticResource AccentButton}" Content="Save" MinWidth="72" IsDefault="True"/>
-        <Button x:Name="CancelButton" Content="Cancel" MinWidth="72" Margin="8,0,0,0" ToolTip="Close without saving"/>
-      </StackPanel>
-      <StackPanel VerticalAlignment="Center"><TextBlock x:Name="Unsaved" LineHeight="20" AutomationProperties.LiveSetting="Polite"/><TextBlock x:Name="Note" Style="{StaticResource Caption}"/></StackPanel>
-    </DockPanel></Border>
   </Grid>
+  <Border x:Name="Bar" Grid.Row="2" Style="{StaticResource BarBorder}" Visibility="Collapsed"><DockPanel Margin="24,12,32,12">
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+      <Button x:Name="SaveButton" Style="{StaticResource AccentButton}" Content="Save" MinWidth="72" IsDefault="True"/>
+      <Button x:Name="UndoButton" Content="Discard" MinWidth="72" Margin="8,0,0,0" ToolTip="Put back what is saved" Visibility="Collapsed"/>
+      <Button x:Name="CancelButton" Content="Cancel" MinWidth="72" Margin="8,0,0,0" ToolTip="Close without saving"/>
+    </StackPanel>
+    <StackPanel VerticalAlignment="Center"><TextBlock x:Name="Unsaved" LineHeight="20" AutomationProperties.LiveSetting="Polite"/><TextBlock x:Name="Note" Style="{StaticResource Caption}"/></StackPanel>
+  </DockPanel></Border>
 </Grid>
 '@
-    foreach ($n in 'NavColumn', 'NavPanel', 'SearchPlace', 'SearchBox', 'Search', 'SearchTop', 'NavTop', 'NavBottom', 'Scroll', 'PageHost', 'Found', 'FoundHint', 'Bar', 'SaveButton', 'CancelButton', 'Unsaved', 'Note') { $ui[$n] = $ui.Window.FindName($n) }
-    # (NavWords, StepGrids and Compact are what Set-MenuLayout works with.)
-    $ui.NavWords = @(); $ui.StepGrids = @(); $ui.Compact = $null
+    foreach ($n in 'ListColumn', 'SectionList', 'FileLinks', 'Search', 'Scroll', 'PageHost', 'Found', 'FoundHint', 'Bar', 'SaveButton', 'UndoButton', 'CancelButton', 'Unsaved', 'Note') { $ui[$n] = $ui.Window.FindName($n) }
+    $ui.StepGrids = @(); $ui.Columns = 3; $ui.JustSaved = $false
     $ui.Editors = [ordered]@{}; $ui.Sections = [ordered]@{}; $ui.Section = $null; $ui.All = @()
     $ui.Base = $Base; $ui.Settings = $Current; $ui.Busy = $false; $ui.Close = $false; $ui.SavedValues = $null; $ui.NoteText = ''
     $ui.Root = $null; $ui.MainPath = $null; $ui.LocalPath = $null   # Show-SettingsWindow
@@ -522,7 +517,7 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
         # Most settings are at their default: those needn't be converted twice.
         if ([object]::Equals($Current[$name], $Base[$name])) { $e.Value = $e.Base; $e.OpenedText = $e.BaseText }
         else { $e.Value = ConvertTo-SettingValue $e $Current[$name]; $e.OpenedText = ConvertTo-SettingText $e.Value }
-        $e.SavedText = $e.OpenedText
+        $e.SavedText = $e.OpenedText; $e.SavedValue = $e.Value
         $e.Changed = $e.OpenedText -cne $e.BaseText
         $e.Unsaved = $false
         $e.FileHelp = $Help[$name].Help   # for the search
@@ -537,24 +532,25 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
         }
     }
 
-    # Bottom left. Import: a file like the exported ones into the window (Save keeps it).
-    foreach ($b in @(@('ImportButton', 0xE8B5, 'Import...', 'Load settings from an exported file into this window. Nothing changes until you save.'),
-                     @('ExportButton', 0xEDE1, 'Export...', 'Put the settings that differ from the defaults in a file, to use on another PC.'),
-                     @('DefaultsButton', 0xE72C, 'Restore all defaults', 'Put every setting in this window back to its default. Nothing changes until you save.'))) {
-        $button = New-Object Windows.Controls.Button
-        $button.Style = Get-UiStyle 'NavButton'
-        Set-MenuNavContent $ui $button $b[1] $b[2]
-        [Windows.Automation.AutomationProperties]::SetHelpText($button, $b[3])
-        $button.ToolTip = $b[3]
+    # Under the sections. Import: the values in a file like the exported ones (Save keeps them).
+    foreach ($b in @(@('ImportButton', 'Import...', 'Load settings from an exported file. Nothing changes until you save.'),
+                     @('ExportButton', 'Export...', 'Put the settings that differ from the defaults in a file, to use on another PC.'),
+                     @('DefaultsButton', 'Restore all defaults', 'Put every setting back to its default. Nothing changes until you save.'))) {
+        $button = New-UiButton $b[1] 'LinkButton'
+        $button.HorizontalAlignment = 'Left'; $button.Margin = '0,5'
+        [Windows.Automation.AutomationProperties]::SetName($button, $b[1])
+        [Windows.Automation.AutomationProperties]::SetHelpText($button, $b[2])
+        $button.ToolTip = $b[2]
         $ui[$b[0]] = $button
-        [void]$ui.NavBottom.Children.Add($button)
+        [void]$ui.FileLinks.Children.Add($button)
     }
     Add-UiHandler $ui.ImportButton 'Click' { param($Source) Import-SettingsForm (Get-UiRoot $Source) } 'Settings (import)'
     Add-UiHandler $ui.ExportButton 'Click' { param($Source) Export-SettingsForm (Get-UiRoot $Source) } 'Settings (export)'
     Add-UiHandler $ui.DefaultsButton 'Click' { param($Source) Reset-SettingsForm (Get-UiRoot $Source) } 'Settings'
-    Add-UiHandler $ui.SaveButton 'Click' { param($Source) $ui = Get-UiRoot $Source; if (Save-SettingsForm $ui) { $ui.Close = $true; $ui.Window.Close() } } 'Settings (save)'
+    Add-UiHandler $ui.SaveButton 'Click' { param($Source) $ui = Get-UiRoot $Source; if ((Save-SettingsPage $ui) -and -not $ui.Host) { $ui.Close = $true; $ui.Window.Close() } } 'Settings (save)'
+    Add-UiHandler $ui.UndoButton 'Click' { param($Source) Undo-SettingsForm (Get-UiRoot $Source) } 'Settings'
     Add-UiHandler $ui.CancelButton 'Click' { param($Source) $ui = Get-UiRoot $Source; $ui.Close = $true; $ui.Window.Close() } 'Settings'
-    # (Stays open if the question can't be asked: Cancel still closes it.)
+    # (Stays open if the question can't be asked: Cancel, or for a page Discard, still lets it close.)
     Add-UiHandler $ui.Window 'Closing' { param($Source, $E) $E.Cancel = $true; $E.Cancel = -not (Confirm-SettingsClose $Source.Tag) } 'Settings (close)'
 
     # Whatever changes in a card bubbles up to the page.
@@ -575,7 +571,7 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
 
     Add-UiHandler $ui.Search 'TextChanged' { param($Source) [void](Set-SettingsFilter (Get-UiRoot $Source) $Source.Text) } 'Settings search'
     # Ctrl+F searches, and Enter there goes to the first one found. Esc ends the search, or else closes
-    # the window (an open list handles its own Esc before it gets here).
+    # it (an open list handles its own Esc before it gets here).
     Add-UiHandler $ui.Window 'PreviewKeyDown' {
         param($Source, $E)
         $ui = $Source.Tag
@@ -592,8 +588,7 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
         $E.Handled = $true
         if ($Source.Tag.Search.Text) { $Source.Tag.Search.Text = '' } else { $Source.Close() }
     } 'Settings'
-    Add-UiHandler $ui.Window 'SizeChanged' { param($Source) Set-SettingsLayout $Source.Tag $Source.ActualWidth } 'Settings'
-    Set-SettingsLayout $ui $ui.Window.Width
+    Add-UiHandler $ui.Window 'SizeChanged' { param($Source) Set-SettingsLayout $Source.Tag (Get-UiWidth $Source.Tag) } 'Settings'
     Update-SettingsBar $ui
     Show-SettingsSection $ui @($ui.Sections.Keys)[0]
     # The keyboard starts at the sections.
@@ -624,30 +619,30 @@ function Get-ResetText($Editor) {
     if ($text -and $text.Length -le 12) { "Reset to $text" } else { 'Reset' }
 }
 
-# A section: its entry at the left, and its (still empty) page.
+# A section: its entry in the list, and its (still empty) page.
 function Add-SettingsSection($Ui, [string]$Name) {
     $nav = New-Object Windows.Controls.RadioButton
     $nav.Style = Get-UiStyle 'NavItem'; $nav.GroupName = 'Sections'; $nav.Tag = $Name
-    Set-MenuNavContent $Ui $nav $(if ($SettingSectionIcons[$Name]) { $SettingSectionIcons[$Name] } else { 0xE713 }) $Name
-    # The number of settings changed (or found) at the right.
-    $row = $nav.Content
-    $nav.Content = $null
-    $line = New-Object Windows.Controls.DockPanel
+    $nav.Height = [double]::NaN; $nav.MinHeight = 34; $nav.Margin = '0,0,0,2'
+    $line = New-Object Windows.Controls.StackPanel
+    $line.Margin = '0,5'
+    $word = New-UiText $Name
+    $word.TextWrapping = 'Wrap'
+    # Under it, the number of settings changed (or found).
     $count = New-UiText '' 'Caption'
-    $count.FontWeight = 'Normal'; $count.VerticalAlignment = 'Center'; $count.Margin = '8,0,0,0'
-    [Windows.Controls.DockPanel]::SetDock($count, 'Right')
-    [void]$line.Children.Add($count); [void]$line.Children.Add($row)
+    $count.FontWeight = 'Normal'
+    [void]$line.Children.Add($word); [void]$line.Children.Add($count)
     $nav.Content = $line
     Add-UiHandler $nav 'Click' { param($Source) $ui = Get-UiRoot $Source; $ui.Search.Text = ''; Show-SettingsSection $ui $Source.Tag } 'Settings'
-    [void]$Ui.NavTop.Children.Add($nav)
+    [void]$Ui.SectionList.Children.Add($nav)
 
     $panel = New-Object Windows.Controls.StackPanel
     $panel.Visibility = 'Collapsed'
-    $head = New-UiText $Name 'Title'
-    $head.Margin = '0,0,0,14'
+    $head = New-UiText $Name 'Heading'
+    $head.Margin = '0,7,0,8'
     [void]$panel.Children.Add($head)
     [void]$Ui.PageHost.Children.Add($panel)
-    $Ui.Sections[$Name] = @{ Name = $Name; Panel = $panel; Head = $head; Nav = $nav; Count = $count; Editors = @() }
+    $Ui.Sections[$Name] = @{ Name = $Name; Panel = $panel; Nav = $nav; Count = $count; Editors = @() }
 }
 
 # The place of a setting's card on its section's page.
@@ -660,33 +655,12 @@ function Add-SettingSlot($Ui, $Editor) {
     $Ui.All += $Editor
 }
 
+# In little room, a narrower list of sections and the steps in two columns.
 function Set-SettingsLayout($Ui, [double]$Width) {
-    Set-MenuLayout $Ui $Width
-    # Wider than the menu's, for the counts.
-    $Ui.NavColumn.Width = New-Object Windows.GridLength $(if ($Ui.Compact) { 104 } else { 280 })
-    # Narrow, there are more sections than fit with the buttons under them: those go side by side, as icons.
-    $bottom = $Ui.ImportButton, $Ui.ExportButton, $Ui.DefaultsButton
-    $Ui.NavBottom.Orientation = if ($Ui.Compact) { 'Horizontal' } else { 'Vertical' }
-    foreach ($w in $Ui.NavWords) {
-        if ($bottom -contains $w.Button) {
-            $w.Word.Visibility = if ($Ui.Compact) { 'Collapsed' } else { 'Visible' }
-            $w.Button.Width = if ($Ui.Compact) { 32 } else { [double]::NaN }
-            if ($Ui.Compact) { $w.Row.Width = [double]::NaN; $w.Button.MinHeight = 36 }
-        } elseif ($Ui.Compact) { $w.Row.Width = 88; $w.Word.Margin = '0,2,0,0'; $w.Button.MinHeight = 46 }
-        # (Into the room the style leaves at the sides of a button.)
-        $w.Row.Margin = if (-not $Ui.Compact) { '0' } elseif ($bottom -contains $w.Button) { '-4,0' } else { '-8,0' }
-    }
-    foreach ($s in $Ui.Sections.Values) { $s.Count.Visibility = if ($Ui.Compact) { 'Collapsed' } else { 'Visible' } }
-    Set-SettingsTips $Ui
-}
-
-# Narrow, only the icons are there: their tooltips say the rest.
-function Set-SettingsTips($Ui) {
-    foreach ($s in $Ui.Sections.Values) { $s.Nav.ToolTip = if ($Ui.Compact) { "$($s.Name)$(if ($s.Count.Text) { ", $($s.Count.Text)" })" } elseif ($s.Count.Text -like '*changed') { 'Settings that differ from their default' } }
-    foreach ($b in $Ui.ImportButton, $Ui.ExportButton, $Ui.DefaultsButton) {
-        $help = [Windows.Automation.AutomationProperties]::GetHelpText($b)
-        $b.ToolTip = if ($Ui.Compact) { "$([Windows.Automation.AutomationProperties]::GetName($b)) $help" } else { $help }
-    }
+    if (-not $Width) { return }
+    $Ui.ListColumn.Width = New-Object Windows.GridLength $(if ($Width -lt 800) { 168 } else { 208 })
+    $Ui.Columns = if ($Width -lt 1000) { 2 } else { 3 }
+    foreach ($g in $Ui.StepGrids) { $g.Columns = $Ui.Columns }
 }
 
 # Shows one section.
@@ -695,11 +669,11 @@ function Show-SettingsSection($Ui, [string]$Name) {
     $s = $Ui.Sections[$Name]
     Show-SettingCards $Ui $s.Editors
     foreach ($e in $s.Editors) { $e.Slot.Visibility = 'Visible' }
-    $s.Head.Style = Get-UiStyle 'Title'; $s.Head.Margin = '0,0,0,14'
     foreach ($o in $Ui.Sections.Values) { $o.Panel.Visibility = if ($o -eq $s) { 'Visible' } else { 'Collapsed' } }
     foreach ($c in 0..2) { $Ui.PageHost.Children[$c].Visibility = 'Collapsed' }
     $s.Nav.IsChecked = $true
     $Ui.Scroll.ScrollToTop()
+    if ($Ui.JustSaved) { $Ui.JustSaved = $false; Update-SettingsBar $Ui }
 }
 
 # Makes the cards that aren't there yet (without taking that for changes).
@@ -712,8 +686,8 @@ function Show-SettingCards($Ui, $Editors) {
 # Makes the other sections' cards while the open window has nothing else to do, one at a time, so that a section or the
 # search shows at once too. (Not "Clean up now": its card starts measuring.)
 function Start-SettingCards($Ui) {
-    $next = ${function:Add-NextSettingCard}
-    $Ui.MakeNext = [Action]{ if ($Ui.Window.IsVisible -and -not $Ui.Leaving) { & $next $Ui } }.GetNewClosure()
+    $next = ${function:Add-NextSettingCard}; $shown = ${function:Test-UiShown}
+    $Ui.MakeNext = [Action]{ if ((& $shown $Ui) -and -not $Ui.Leaving) { & $next $Ui } }.GetNewClosure()
     Add-NextSettingCard $Ui
 }
 function Add-NextSettingCard($Ui) {
@@ -762,15 +736,12 @@ function Set-SettingsFilter($Ui, [string]$Text) {
     $hits = @($Ui.All | Where-Object { $_.Hit })
     Show-SettingCards $Ui $hits
     foreach ($e in $Ui.All) { $e.Slot.Visibility = if ($e.Hit) { 'Visible' } else { 'Collapsed' } }
-    $first = $true
     foreach ($s in $Ui.Sections.Values) {
         $any = @($s.Editors | Where-Object { $_.Hit }).Count -gt 0
         $s.Panel.Visibility = if ($any) { 'Visible' } else { 'Collapsed' }
-        $s.Head.Style = Get-UiStyle 'Heading'
-        $s.Head.Margin = if ($any -and $first) { '0,0,0,8' } else { '0,20,0,8' }
-        if ($any) { $first = $false }
         $s.Nav.IsChecked = $false
     }
+    $Ui.Found.Margin = '0,7,0,0'
     $Ui.Found.Text = if ($hits.Count) { "$($hits.Count) found" } else { 'Nothing found' }
     $Ui.FoundHint.Text = if ($hits.Count) { '' } else { 'Try another word, or fewer of them.' }
     $Ui.FoundHint.ClearValue([Windows.UIElement]::VisibilityProperty)
@@ -795,35 +766,42 @@ function Update-SettingsView($Ui, [string[]]$Names) {
 
 function Test-SettingsUnsaved($Ui) { foreach ($e in $Ui.Editors.Values) { if ($e.Unsaved) { return $true } }; $false }
 
-# The counts, and the bar with Save.
+# The counts, and the bar with Save. After saving, the page's bar says so, until something else is changed or opened.
 function Update-SettingsBar($Ui) {
     Update-SettingsCounts $Ui
     $n = 0
     foreach ($e in $Ui.Editors.Values) { if ($e.Unsaved) { $n++ } }
     $Ui.UnsavedCount = $n
-    $Ui.Unsaved.Text = if ($n) { "$n unsaved change$(if ($n -ne 1) { 's' })" } else { 'Nothing to save' }
-    $Ui.Note.Text = if (-not $Ui.NoteText) { 'Nothing changes until you save. The next run uses it.' }
-                    elseif ($n) { "$($Ui.NoteText), not saved yet: Save keeps them, Cancel doesn't." }
+    if ($n -or $Ui.NoteText) { $Ui.JustSaved = $false }
+    $undo = if ($Ui.Host) { $Ui.UndoButton } else { $Ui.CancelButton }
+    $said = if ($n) { "$n unsaved change$(if ($n -ne 1) { 's' })" } elseif ($Ui.JustSaved) { 'Saved' } else { 'Nothing to save' }
+    $Ui.Note.Text = if ($Ui.JustSaved) { 'The next run uses it.' }
+                    elseif (-not $Ui.NoteText) { 'Nothing changes until you save. The next run uses it.' }
+                    elseif ($n) { "$($Ui.NoteText), not saved yet: Save keeps them, $($undo.Content) doesn't." }
                     else { "$($Ui.NoteText): the same as what's saved." }
     Set-UiColor $Ui.Note 'Foreground' $(if ($Ui.NoteText) { 'Warning' } else { 'Text2' })
+    # The keyboard mustn't be left on a button that goes.
+    if (-not $n -and $Ui.Section -and $Ui.Bar.IsKeyboardFocusWithin) { [void]$Ui.Sections[$Ui.Section].Nav.Focus() }
     $Ui.SaveButton.IsEnabled = $n -gt 0
-    $Ui.Bar.Visibility = if ($n -or $Ui.NoteText) { 'Visible' } else { 'Collapsed' }
+    foreach ($b in $Ui.SaveButton, $Ui.UndoButton, $Ui.CancelButton) { $b.Visibility = if (-not $Ui.JustSaved -and $b -in $Ui.SaveButton, $undo) { 'Visible' } else { 'Collapsed' } }
+    $Ui.Bar.Visibility = if ($n -or $Ui.NoteText -or $Ui.JustSaved) { 'Visible' } else { 'Collapsed' }
+    Set-UiLiveText $Ui.Unsaved $said
 }
 
 function Set-SettingMark($Editor) { if ($Editor.Reset) { $Editor.Reset.Visibility = if ($Editor.Changed) { 'Visible' } else { 'Collapsed' } } }
 
-# At the left: how many settings differ from the defaults, or during a search, how many it found.
+# In the list: how many settings differ from the defaults, or during a search, how many it found.
 function Update-SettingsCounts($Ui) {
     foreach ($s in $Ui.Sections.Values) {
         $n = 0
         foreach ($e in $s.Editors) { if ($(if ($Ui.Searching) { $e.Hit } else { $e.Changed })) { $n++ } }
         $s.Count.Text = if ($n) { "$n $(if ($Ui.Searching) { 'found' } else { 'changed' })" } else { '' }
+        $s.Nav.ToolTip = if ($n -and -not $Ui.Searching) { 'Settings that differ from their default' }
         [Windows.Automation.AutomationProperties]::SetName($s.Nav, "$($s.Name)$(if ($n) { ", $($s.Count.Text)" })")
     }
-    Set-SettingsTips $Ui
 }
 
-# Every setting to the value in $Values, in the window only: Save keeps them. The bar says $Note (what was done).
+# Every setting to the value in $Values, here only: Save keeps them. The bar says $Note (what was done).
 function Set-SettingsForm($Ui, $Values, [string]$Note) {
     $Ui.Busy = $true
     try { foreach ($e in $Ui.Editors.Values) { Set-SettingEditor $e $Values[$e.Name] } } finally { $Ui.Busy = $false }
@@ -832,6 +810,14 @@ function Set-SettingsForm($Ui, $Values, [string]$Note) {
 }
 
 function Reset-SettingsForm($Ui) { Set-SettingsForm $Ui $Ui.Base 'Defaults set' }
+
+# "Discard": the changed settings back to what's saved.
+function Undo-SettingsForm($Ui) {
+    $Ui.Busy = $true
+    try { foreach ($e in $Ui.Editors.Values) { if ($e.Unsaved) { Set-SettingEditor $e $e.SavedValue } } } finally { $Ui.Busy = $false }
+    $Ui.NoteText = ''
+    Update-SettingsView $Ui
+}
 
 # ----- What the buttons do -----
 
@@ -872,20 +858,65 @@ function Save-SettingsForm($Ui) {
         $Ui.FileValues = $write
     }
     catch { [void](Show-Message @($Ui.Window, "Couldn't save the settings: $_", 'Settings', 'OK', 'Error')); return $false }
-    $Ui.SavedValues = $values
-    foreach ($e in $Ui.Editors.Values) { $e.SavedText = ConvertTo-SettingText $values[$e.Name] }
+    $Ui.SavedValues = $write
+    # What the file has now is shown too: also what was added to it meanwhile, or the next Save would take that out.
+    $Ui.Busy = $true
+    try {
+        foreach ($e in $Ui.Editors.Values) {
+            $e.SavedValue = ConvertTo-SettingValue $e $write[$e.Name]
+            $e.SavedText = ConvertTo-SettingText $e.SavedValue
+            if ((ConvertTo-SettingText (Read-SettingEditor $e)) -cne $e.SavedText) { Set-SettingEditor $e $e.SavedValue }
+        }
+    } finally { $Ui.Busy = $false }
     $Ui.NoteText = ''
     Update-SettingsView $Ui
     $true
 }
 
-# Whether the window may close: with unsaved changes it asks what to do with them.
+# Saves. The page stays, so there the rest comes with it: it says so, asks about a changed schedule, and the main window
+# shows what's new. True when it's saved.
+function Save-SettingsPage($Ui) {
+    if (-not (Save-SettingsForm $Ui)) { return $false }
+    if ($Ui.Host) {
+        $Ui.JustSaved = $true
+        Update-SettingsBar $Ui
+        [void](Confirm-SettingsSchedule $Ui)
+        $main = $Ui.Host
+        Update-RunSettings $Ui.Root
+        $main.Cache.Stamp = $null
+        [void](Update-MenuSteps $main)
+        [void](Update-MenuForm $main)
+    }
+    $true
+}
+
+# Whether it may close: with unsaved changes it asks what to do with them.
 function Confirm-SettingsClose($Ui) {
     if ($Ui.Close -or $Ui.Leaving -or -not $Ui.UnsavedCount) { return $true }
     $n = $Ui.UnsavedCount
-    $answer = Show-Message @($Ui.Window, "Save your changes?`n`n$n setting$(if ($n -ne 1) { 's' }) changed and not saved yet.", 'Settings', 'YesNoCancel', 'Question') -Labels @{ Yes = 'Save'; No = "Don't save" }
-    if ($answer -eq 'Yes') { return Save-SettingsForm $Ui }
+    $answer = Show-Message @($Ui.Window, "Save your changes?`n`n$n setting$(if ($n -ne 1) { 's' }) changed and not saved yet.", 'Settings', 'YesNoCancel', 'Question') -Labels @{ Yes = 'Save'; No = "Don't save"; Cancel = 'Stay' }
+    if ($answer -eq 'Yes') { return Save-SettingsPage $Ui }
     $answer -eq 'No'
+}
+
+# The schedule that's saved, to see whether it changed.
+function Get-SettingsSchedule($Ui) { @('ScheduleDays', 'ScheduleTime', 'ScheduleWakePC' | ForEach-Object { $Ui.Editors[$_].SavedText }) -join ' ' }
+
+# A new schedule only applies once the task is registered again (that needs admin rights): asks, once for each change saved.
+function Confirm-SettingsSchedule($Ui) {
+    $schedule = Get-SettingsSchedule $Ui
+    if ($schedule -eq $Ui.Schedule) { return }
+    $Ui.Schedule = $schedule
+    $scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+    $question = if ($scheduled) { 'The schedule changed. Apply it now? (Windows asks for admin rights.)' }
+                else { 'Scheduled runs are off. Turn them on with this schedule now? (Windows asks for admin rights.)' }
+    if ((Show-Message @($question, 'Settings', 'YesNo', 'Question')) -eq 'Yes') {
+        $script = Join-Path $Ui.Root 'update.ps1'
+        try { if (Test-IsAdmin) { Register-UpdateTask $script (Read-Settings $Ui.MainPath $Ui.LocalPath) } else { Restart-Elevated $script @{ Schedule = $true; Windowed = $true } } }
+        catch { [void](Show-Message @("Your settings are saved, but the schedule wasn't changed: $($_.Exception.Message)`n`nSwitch Scheduled runs off and on again (on the This tool page) to try again.", 'Settings', 'OK', 'Warning')) }
+    } else {
+        Write-Host 'The new schedule applies once Scheduled runs is switched off and on again (on the This tool page).'
+    }
 }
 
 $SettingsFileFilter = 'Settings (*.psd1)|*.psd1|All files (*.*)|*.*'
@@ -896,11 +927,11 @@ function Export-SettingsForm($Ui) {
     $dialog = New-Object Microsoft.Win32.SaveFileDialog
     $dialog.Filter = $SettingsFileFilter; $dialog.FileName = "update-windows-settings-$env:COMPUTERNAME.psd1"
     try {
-        if (-not $dialog.ShowDialog($Ui.Window)) { return }
+        if (-not $dialog.ShowDialog((Get-UiTop $Ui).Window)) { return }
         $names = @(Save-LocalSettings $dialog.FileName $values $Ui.Base @(
             "# Update Windows settings exported from $env:COMPUTERNAME on $(Get-Date -Format 'yyyy-MM-dd')."
-            '# Import them in the settings window (Import...), or copy this file to settings.local.psd1.'))
-        [void](Show-Message @($Ui.Window, ("Exported $($names.Count) $(if ($names.Count -eq 1) { 'setting that differs' } else { 'settings that differ' }) from the defaults to:`n$($dialog.FileName)`n`nOn the other PC, open this window and press Import..." +
+            '# Import them in the settings (Import...), or copy this file to settings.local.psd1.'))
+        [void](Show-Message @($Ui.Window, ("Exported $($names.Count) $(if ($names.Count -eq 1) { 'setting that differs' } else { 'settings that differ' }) from the defaults to:`n$($dialog.FileName)`n`nOn the other PC, open the settings and press Import..." +
             $(if ($names -contains 'PushNotifyUrl') { "`n`nThe address for your phone is in it: keep the file private." })), 'Settings', 'OK', 'Information'))
     } catch { [void](Show-Message @($Ui.Window, "Couldn't export the settings: $_", 'Settings', 'OK', 'Error')) }
 }
@@ -909,7 +940,7 @@ function Import-SettingsForm($Ui) {
     $dialog = New-Object Microsoft.Win32.OpenFileDialog
     $dialog.Filter = $SettingsFileFilter
     try {
-        if (-not $dialog.ShowDialog($Ui.Window)) { return }
+        if (-not $dialog.ShowDialog((Get-UiTop $Ui).Window)) { return }
         $r = Import-SettingsFile $dialog.FileName $Ui.MainPath
         Set-SettingsForm $Ui $r.Values 'Imported'
         if ($r.Problems.Count) {
@@ -924,7 +955,7 @@ function Start-SettingsCleanup($Ui) {
     if ($Ui.UnsavedCount) {
         $answer = Show-Message @($Ui.Window, 'Save your changes first? The cleanup uses the saved settings.', 'Settings', 'YesNoCancel', 'Question') -Labels @{ Yes = 'Save'; No = "Don't save" }
         if ($answer -eq 'Cancel') { return }
-        if ($answer -eq 'Yes' -and -not (Save-SettingsForm $Ui)) { return }
+        if ($answer -eq 'Yes' -and -not (Save-SettingsPage $Ui)) { return }
     }
     $question = Get-CleanupQuestion (Read-Settings $Ui.MainPath $Ui.LocalPath)
     if ((Show-Message @($Ui.Window, $question, 'Settings', 'YesNo', 'Warning') -Labels @{ Yes = 'Clean up' }) -ne 'Yes') { return }
@@ -961,29 +992,16 @@ function Show-SettingsWindow([string]$Root) {
     $problems = @($SettingProblems | Where-Object { $_ }); $unreadable = $SettingsUnreadable
     $ui = New-SettingsForm (Get-SettingsHelp $mainPath) $current $base -StepRoot $Root
     $ui.Root = $Root; $ui.MainPath = $mainPath; $ui.LocalPath = $localPath; $ui.FileValues = $current
+    $ui.MenuKey = 'settings'   # its button at the left of the main window
+    $ui.Schedule = Get-SettingsSchedule $ui
     if ($problems.Count) {
-        $ui.Trouble = if ($unreadable) { "$unreadable`n`nThis window shows the standard settings instead. Save keeps the old file next to the new one, as settings.local.psd1.broken- and the time." }
-                      else { "Some settings were left out.`n`n$(($problems | ForEach-Object { "- $_" }) -join "`n")`n`nThis window shows what is used instead." }
+        $ui.Trouble = if ($unreadable) { "$unreadable`n`nThe standard settings are shown here instead. Save keeps the old file next to the new one, as settings.local.psd1.broken- and the time." }
+                      else { "Some settings were left out.`n`n$(($problems | ForEach-Object { "- $_" }) -join "`n")`n`nWhat is used instead is shown here." }
         Add-UiHandler $ui.Window 'ContentRendered' { param($Source) $u = $Source.Tag; if ($u.Trouble) { $text = $u.Trouble; $u.Trouble = $null; [void](Show-Message @($Source, $text, 'Settings', 'OK', 'Warning')) } } 'Settings'
     }
     Set-UiFill $ui { Start-SettingCards $ui } 'Settings'
     try { [void](Show-UiWindow $ui) } finally { if ($ui.Timer) { $ui.Timer.Stop() } }
     if (-not $ui.SavedValues) { return }
-    $saved = $ui.SavedValues
     Write-Host 'Settings saved to settings.local.psd1.' -ForegroundColor Green
-
-    # A new schedule only applies once the task is registered again (that needs admin rights).
-    $scheduleChanged = @('ScheduleDays', 'ScheduleTime', 'ScheduleWakePC') |
-        Where-Object { (ConvertTo-SettingText $saved[$_]) -ne $ui.Editors[$_].OpenedText }
-    if (-not $scheduleChanged) { return }
-    $scheduled = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
-    $question = if ($scheduled) { 'The schedule changed. Apply it now? (Windows asks for admin rights.)' }
-                else { 'Scheduled runs are off. Turn them on with this schedule now? (Windows asks for admin rights.)' }
-    if ((Show-Message @($question, 'Settings', 'YesNo', 'Question')) -eq 'Yes') {
-        $script = Join-Path $Root 'update.ps1'
-        try { if (Test-IsAdmin) { Register-UpdateTask $script (Read-Settings $mainPath $localPath) } else { Restart-Elevated $script @{ Schedule = $true; Windowed = $true } } }
-        catch { [void](Show-Message @("Your settings are saved, but the schedule wasn't changed: $($_.Exception.Message)`n`nSwitch Scheduled runs off and on again (on the This tool page) to try again.", 'Settings', 'OK', 'Warning')) }
-    } else {
-        Write-Host 'The new schedule applies once Scheduled runs is switched off and on again (on the This tool page).'
-    }
+    Confirm-SettingsSchedule $ui
 }

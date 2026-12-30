@@ -170,7 +170,7 @@ Describe 'Settings window' {
     It 'has a control for every setting, on one page per section' {
         $ui.Editors.Count | Should -Be (Get-DefaultSettings).Count
         $ui.Sections.Count | Should -Be 9
-        $ui.NavTop.Children.Count | Should -Be 9
+        $ui.SectionList.Children.Count | Should -Be 9
         # Only the first section's cards are made when it opens.
         $ui.Editors.ScheduleDays.Control | Should -Not -BeNullOrEmpty
         $ui.Editors.WingetExclude.Control | Should -BeNullOrEmpty
@@ -496,6 +496,185 @@ Describe 'Settings window' {
         $script:asked | Should -Be @('Scheduled runs are off. Turn them on with this schedule now? (Windows asks for admin rights.)')
         Should -Invoke Restart-Elevated -Times 1 -Exactly -ParameterFilter { $Options.Schedule -and $ScriptPath -eq (Join-Path $folder 'update.ps1') }
         (Read-Settings $main (Join-Path $folder 'settings.local.psd1')).TempFileAgeDays | Should -Be 9
+    }
+    Context 'as a page of the main window' {
+        BeforeAll {
+            # Opens the settings in $menu and does each of $Steps ({ param($w) }: the settings' $ui) once the one before is
+            # done; then they are closed, if they weren't yet. $script:asked: the questions, answered with $script:reply.
+            function Show-TestPage([scriptblock[]]$Steps) {
+                $script:asked = @(); $script:wrong = @()
+                $script:todo = New-Object Collections.Queue
+                foreach ($s in $Steps) { $script:todo.Enqueue($s) }
+                $script:next = [Action]{
+                    $w = $menu.View
+                    if (-not $w) { return }
+                    if (-not $script:todo.Count) { $script:reply = 'No'; $w.Window.Close(); return }
+                    try { & $script:todo.Dequeue() $w } catch { $script:wrong += "$_ $(@($_.ScriptStackTrace -split "`n")[3])" }
+                    [void]$menu.Window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background, $script:next)
+                }
+                [void]$menu.Window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background, $script:next)
+                Show-SettingsWindow $folder
+                $script:wrong | Should -BeNullOrEmpty
+                $menu.View | Should -BeNullOrEmpty
+            }
+            function Get-Saved([string]$Name) { (Read-Settings $main (Join-Path $folder 'settings.local.psd1'))[$Name] }
+            $wasSettings = $Run.Settings
+        }
+        BeforeEach {
+            $folder = Join-Path $TestTemp "page-$(Get-Random)"
+            [void](New-Item -ItemType Directory -Force $folder)
+            Copy-Item $main $folder
+            Mock Get-StepNames { 'winget apps', 'Docker cleanup', 'Disk cleanup' }
+            Mock Get-ScheduledTask { }
+            Mock Test-IsAdmin { $true }
+            Mock Register-UpdateTask { }
+            Mock Write-Host { }
+            Mock Write-WindowError { $script:wrong += "$args $Where $What" }
+            Mock Update-MenuForm { }
+            Mock Get-StepStamp { 'same' }
+            Mock Show-Message { $script:asked += "$(@($Parts | Where-Object { $_ -is [string] })[0])"; $script:reply }
+            $script:reply = 'Cancel'
+            $menu = New-MenuForm $folder
+            Mock Show-UiWindow { Show-UiView $Ui $menu }
+        }
+        AfterEach { $menu.Window.Close(); $Run.Settings = $wasSettings }
+
+        It 'is marked at the left while it is open, without a line to go back' {
+            Show-TestPage @(
+                {
+                    $menu.Buttons['settings'].IsChecked | Should -BeTrue
+                    $menu.Nav['Home'].IsChecked | Should -BeFalse
+                    "$($menu.ViewBack.Visibility)" | Should -Be 'Collapsed' })
+            $menu.Buttons['settings'].IsChecked | Should -BeFalse
+            $menu.Nav['Home'].IsChecked | Should -BeTrue
+            $script:asked | Should -BeNullOrEmpty
+        }
+        It 'saves and stays, says so, and saves again without losing anything, cards made or not' {
+            $other = @{ UnusedAppsIgnore = @('7-Zip'); StepTimeouts = @{ 'Old step' = 30 }; DisabledSteps = @('Docker'); PushNotifyUrl = 'https://ntfy.sh/Abc'; MinFreeSpaceGB = 33; KeepPackages = @('one') }
+            $values = Read-Settings $main $null
+            foreach ($k in $other.Keys) { $values[$k] = $other[$k] }
+            [void](Save-LocalSettings (Join-Path $folder 'settings.local.psd1') $values (Read-Settings $main $null))
+            Show-TestPage @(
+                { param($w)
+                    $w.MakeNext = [Action]{ }
+                    $w.Editors.MinFreeSpaceGB.Card | Should -BeNullOrEmpty
+                    $w.Editors.WaitWhileInUseMinutes.Control.Text = '90'
+                    $w.Unsaved.Text | Should -Be '1 unsaved change'
+                    Invoke-Click $w.SaveButton
+                    $w.Gone | Should -BeFalse
+                    $w.Unsaved.Text | Should -Be 'Saved'
+                    "$($w.Bar.Visibility) $($w.SaveButton.Visibility) $($w.UndoButton.Visibility)" | Should -Be 'Visible Collapsed Collapsed'
+                    Get-Saved 'WaitWhileInUseMinutes' | Should -Be 90
+                    $Run.Settings.WaitWhileInUseMinutes | Should -Be 90   # what the main window works with
+                    Should -Invoke Update-MenuForm }
+                { param($w)
+                    # A list elsewhere adds to the file meanwhile.
+                    [void](Add-LocalSettingItems $folder 'KeepPackages' @('two'))
+                    $w.Editors.WaitWhileInUseMinutes.Control.Text = '80'
+                    "$($w.SaveButton.Visibility) $($w.Unsaved.Text)" | Should -Be 'Visible 1 unsaved change'
+                    Invoke-Click $w.SaveButton
+                    Show-SettingsSection $w 'What gets updated'
+                    "$($w.Bar.Visibility)" | Should -Be 'Collapsed' }
+                { param($w)
+                    @(Read-SettingEditor $w.Editors.KeepPackages | ForEach-Object { $_ }) | Should -Be @('one', 'two')
+                    Set-SettingEditor $w.Editors.KeepPackages @('one', 'two', 'three'); Update-SettingsView $w
+                    Invoke-Click $w.SaveButton })
+            $script:asked | Should -BeNullOrEmpty
+            Get-Saved 'WaitWhileInUseMinutes' | Should -Be 80
+            Get-Saved 'KeepPackages' | Should -Be @('one', 'two', 'three')
+            Get-Saved 'StepTimeouts' | ForEach-Object { $_['Old step'] } | Should -Be 30
+            foreach ($k in 'UnusedAppsIgnore', 'DisabledSteps', 'PushNotifyUrl', 'MinFreeSpaceGB') { Get-Saved $k | Should -Be $other[$k] }
+            @(Get-Content (Join-Path $folder 'settings.local.psd1') | Where-Object { $_ -match ' = ' }).Count | Should -Be 7
+        }
+        It 'puts everything back with Discard, and stays' {
+            Show-TestPage @(
+                { param($w)
+                    $w.MakeNext = [Action]{ }
+                    $w.Editors.WaitWhileInUseMinutes.Control.Text = '90'
+                    Invoke-Click $w.SaveButton
+                    $values = Read-Settings $main $null; $values.MinFreeSpaceGB = 99; $values.StepTimeouts = @{ x = 5 }
+                    Set-SettingsForm $w $values 'Imported'
+                    $w.Editors.ScheduleTime.Control.Text = 'late'
+                    $w.UnsavedCount | Should -Be 4
+                    $w.Note.Text | Should -BeLike "*Discard doesn't."
+                    "$($w.UndoButton.Visibility) $($w.CancelButton.Visibility)" | Should -Be 'Visible Collapsed'
+                    Invoke-Click $w.UndoButton
+                    $w.UnsavedCount | Should -Be 0
+                    "$($w.Bar.Visibility)" | Should -Be 'Collapsed'
+                    $w.Editors.ScheduleTime.Control.Text | Should -Be '03:00'
+                    $w.Editors.WaitWhileInUseMinutes.Control.Text | Should -Be '90'
+                    Read-SettingEditor $w.Editors.MinFreeSpaceGB | Should -Be (Read-Settings $main $null).MinFreeSpaceGB
+                    (Read-SettingEditor $w.Editors.StepTimeouts).Count | Should -Be 0 })
+            $script:asked | Should -BeNullOrEmpty
+        }
+        It 'asks once before another page, and stays marked when told to stay' {
+            Show-TestPage @(
+                { param($w)
+                    $w.Editors.WaitWhileInUseMinutes.Control.Text = '90'
+                    $menu.Nav['Reports'].IsChecked = $true; Invoke-Click $menu.Nav['Reports']   # as a real click does
+                    $w.Gone | Should -BeFalse
+                    $script:asked.Count | Should -Be 1
+                    $script:asked[0] | Should -BeLike 'Save your changes?*'
+                    $menu.Page | Should -Be 'Home'
+                    $menu.Buttons['settings'].IsChecked | Should -BeTrue
+                    $menu.Nav['Reports'].IsChecked | Should -BeFalse
+                    Invoke-Click $menu.Nav['Home']
+                    $script:asked.Count | Should -Be 1
+                    $script:reply = 'No'
+                    $menu.Nav['Home'].IsChecked = $true   # a screen reader: the page under it, without a click
+                    $w.Gone | Should -BeTrue })
+            $script:asked.Count | Should -Be 2
+            $menu.Nav['Home'].IsChecked | Should -BeTrue
+            Test-Path (Join-Path $folder 'settings.local.psd1') | Should -BeFalse
+        }
+        It 'asks before a run that is started meanwhile, and when the main window closes' {
+            Mock Invoke-MenuItem { }
+            Show-TestPage @(
+                { param($w)
+                    $w.Editors.WaitWhileInUseMinutes.Control.Text = '90'
+                    Invoke-MenuKey $menu 'update'
+                    $script:asked.Count | Should -Be 1
+                    Should -Invoke Invoke-MenuItem -Times 0 -Exactly
+                    Close-UiViews $menu | Should -BeFalse
+                    $script:asked.Count | Should -Be 2
+                    $script:reply = 'Yes'
+                    Close-UiViews $menu | Should -BeTrue })
+            Get-Saved 'WaitWhileInUseMinutes' | Should -Be 90
+        }
+        It 'asks to apply a changed schedule right after saving, also when it is saved on leaving, and once' {
+            $script:reply = 'Yes'
+            Show-TestPage @(
+                { param($w)
+                    $w.Editors.ScheduleTime.Control.Text = '04:00'
+                    Invoke-Click $w.SaveButton
+                    $script:asked | Should -Be @('Scheduled runs are off. Turn them on with this schedule now? (Windows asks for admin rights.)')
+                    Should -Invoke Register-UpdateTask -Times 1 -Exactly -ParameterFilter { $Settings.ScheduleTime -eq '04:00' }
+                    $w.Editors.WaitWhileInUseMinutes.Control.Text = '90'
+                    Invoke-Click $w.SaveButton
+                    $script:asked.Count | Should -Be 1 }
+                { param($w)
+                    $w.Editors.ScheduleTime.Control.Text = '05:00'
+                    $w.Window.Close()
+                    $w.Gone | Should -BeTrue })
+            $script:asked.Count | Should -Be 3
+            Should -Invoke Register-UpdateTask -Times 1 -Exactly -ParameterFilter { $Settings.ScheduleTime -eq '05:00' }
+        }
+        It 'opens from its button at the left, once for a click' {
+            Mock Invoke-MenuItem { Show-SettingsWindow $folder }
+            Mock Get-UpdateTask { }; Mock Test-Shortcut { $false }
+            $script:seen = 0
+            $menu.Search.Text = 'driver'
+            $menu.Buttons['settings'].IsChecked = $true; Invoke-Click $menu.Buttons['settings']
+            $frame = New-Object Windows.Threading.DispatcherFrame
+            $look = New-Object Windows.Threading.DispatcherTimer
+            $look.Interval = [timespan]::FromMilliseconds(50)
+            $look.add_Tick({ if ($menu.View) { $script:seen++; $menu.View.Window.Close() } elseif ($script:seen) { $look.Stop(); $frame.Continue = $false } })
+            $look.Start()
+            [Windows.Threading.Dispatcher]::PushFrame($frame)
+            $script:seen | Should -Be 1
+            $menu.Search.Text | Should -Be ''
+            $menu.Nav['Home'].IsChecked | Should -BeTrue
+        }
     }
     It 'gets the steps from the steps folder, in the order they run' {
         $names = Get-StepNames $RepoRoot
@@ -973,7 +1152,7 @@ Describe 'Menu' {
             $ui = New-UndoForm $runs
             Set-UndoView $ui $runs[0]
             $ui.List.Items[0].Cells | Should -Be @('typescript', 'npm', '5.3.0', '5.4.0', 'Yes')
-            $ui.List.Items[1].Cells[4] | Should -Be "No, older versions aren't available"
+            $ui.List.Items[1].Cells[4] | Should -Be 'No older version available'
             $ui.Summary.Text | Should -BeLike '2 changes in the run on 2026-12-04 03:00; 1 can go back*'
             $ui.GoButton.IsEnabled | Should -BeFalse
             Select-UndoApp $ui 'typescript'
@@ -1411,11 +1590,6 @@ Describe 'Duplicates window and the tray windows' {
     It 'offers only windows the menu has' {
         $actions = @(Get-MenuItems $false | ForEach-Object Action)
         foreach ($w in Get-TrayWindows) { $actions | Should -Contain $w.Action }
-    }
-    It 'opens a menu window by itself' {
-        Mock Invoke-MenuItem { $null }
-        Show-MenuWindow $RepoRoot 'Logs'
-        Should -Invoke Invoke-MenuItem -Times 1 -Exactly -ParameterFilter { $Item.Action -eq 'Logs' }
     }
 }
 

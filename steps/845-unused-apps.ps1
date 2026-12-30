@@ -25,7 +25,7 @@
         $since = $runs.Since.ToString('yyyy-MM-dd')
         Save-UnusedAppsState $LogRoot @{
             Run = (Get-Date -Format 'yyyy-MM-dd HH:mm'); Days = $Settings.UnusedAppDays; Since = $since
-            Apps = @($unused | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Bytes = $_.Bytes; LastUsed = $(if ($_.LastUsed) { $_.LastUsed.ToString('yyyy-MM-dd') }); Uninstall = $_.Uninstall; Key = $_.Key } })
+            Apps = @($unused | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Bytes = $_.Bytes; LastUsed = $(if ($_.LastUsed) { $_.LastUsed.ToString('yyyy-MM-dd') } else { $null }); Uninstall = $_.Uninstall; Key = $_.Key } })
         }
         if (-not $unused.Count) { Set-StepNote "every app was used in the last $($Settings.UnusedAppDays) days"; return }
         Write-Host "Not used in $($Settings.UnusedAppDays)+ days (the menu's ""Unused apps"" (Clean up) uninstalls them):"

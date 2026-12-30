@@ -8,7 +8,7 @@
 #   -History              open the page with every past run (update-logs\History.html)
 #   -Menu                 a menu of everything below (menu.cmd)
 #   -Settings             a window to change the settings (settings.cmd)
-#   -Window Biggest       one of the menu's windows by itself (the tray icon's Tools)
+#   -Window Biggest       the main window (the menu) with one of its tools open (the tray icon's Tools)
 #   -Window Run           a run in a window instead of the terminal; also with -Only, -Skip or -Check
 #   -Window Progress      the window of the run going on
 #   -Schedule             run by itself on ScheduleDays at ScheduleTime (enable-schedule.cmd)
@@ -36,7 +36,7 @@ param(
     [switch]$Doctor,          # quick checks of what runs depend on (winget, internet, schedule, ...)
     [string]$Link,            # an update-windows: link (the report's Go back links)
     [switch]$Quiet,           # with -Uninstall: don't ask, and leave the logs (the installer's uninstaller)
-    [string]$Window,          # one of the menu's windows by itself: Biggest, Duplicates, Logs, Run, ...
+    [string]$Window,          # the main window at one of its tools (Biggest, Duplicates, Logs, ...), or Run or Progress
     [switch]$Windowed,        # a window shows this run (lib\RunWindow.ps1): ask nothing in the terminal
     [switch]$AfterInstall,    # from the installer: Update-OwnSetup
     [string]$Splash           # from Update Windows.exe: what tells it a window is on the screen
@@ -134,15 +134,9 @@ if ($EditSettings) {
     exit
 }
 if ($Link) {
-    # Only the dashboard, or the undo window with a run and an app picked (ConvertFrom-UpdateLink checks the link).
+    # Only the main window at Home, or going back with a run and an app picked (ConvertFrom-UpdateLink checks the link).
     $what = ConvertFrom-UpdateLink $Link
-    if ($what -and $what.Action -eq 'dashboard') { Show-MenuWindow $PSScriptRoot 'Dashboard' }
-    elseif ($what) {
-        Add-Type -AssemblyName System.Windows.Forms
-        [Windows.Forms.Application]::EnableVisualStyles()
-        $msg = Show-UndoWindow $PSScriptRoot $what.Run $what.Name
-        if ($msg) { [void](Show-Message @("$msg", 'Update Windows')) }
-    }
+    if ($what) { Show-MenuWindow $PSScriptRoot $what.Action $Link }
     exit
 }
 if ($Doctor) {
@@ -156,7 +150,7 @@ foreach ($p in $SettingProblems) { Write-Host $p -ForegroundColor Yellow }
 if (($Menu -or $Window -eq 'Dashboard') -and (Test-FirstStart $PSScriptRoot) -and -not (Show-FirstStart $PSScriptRoot)) { exit }
 
 if ($Menu) {
-    Show-Menu $PSScriptRoot
+    Show-MenuWindow $PSScriptRoot 'Dashboard'
     exit
 }
 if ($Window -in 'Run', 'Progress') {

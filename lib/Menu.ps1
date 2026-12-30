@@ -1,7 +1,7 @@
 # The menu (menu.cmd, update.ps1 -Menu): the main window, with everything in one place. Its pages are
 # at the left; Home says how the PC is (it's also the dashboard of the tray icon and of
 # update.ps1 -Window Dashboard). It runs as administrator, so the runs it starts don't ask again; each
-# opens in a window of its own while the menu stays open and keeps its status up to date.
+# opens as a page over the one it's on (Show-UiView in lib\Ui.ps1); a run has a window of its own.
 
 # The menu's entries: Label, Help, and what to do - Args for update.ps1 (Wait: keep its window open at
 # the end), or an Action name. The labels of switches say what a click will do.
@@ -16,7 +16,7 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = 'Runs every step below: updates Windows and your apps, checks the PC and cleans up. Usually takes 5-30 minutes.' }
         @{ Key = 'check'; Page = 'Update'; Icon = 0xE721; Title = 'Check what would update'; Button = 'Check'
            Label = 'Check what would update'; Args = @('-Check')
-           Help = 'Lists the updates that are waiting, in a window. Installs nothing.' }
+           Help = 'Lists the updates that are waiting. Installs nothing.' }
         @{ Key = 'stop'; Page = 'Update'; Yes = 'Stop the run'
            Label = 'Stop the run'; Action = 'Stop'
            Help = 'While a run is going on: stops the step running now, and the rest are not run. The report says what was done.' }
@@ -31,7 +31,7 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = 'Runs every step except the ones ticked on the Update page.' }
         @{ Key = 'list'; Page = 'Update'
            Label = 'Show the steps'; Action = 'List'
-           Help = "Opens a window with every step, whether it would run on this PC, and its time limit; and tools found that aren't updated yet." }
+           Help = "Lists every step, whether it would run on this PC, and its time limit; and tools found that aren't updated yet." }
         @{ Key = 'extra'; Page = 'Update'; Group = 'Update more'; Icon = 0xE710; Title = 'Extra steps'
            Label = 'Switch on extra steps'; Action = 'ExtraSteps'
            Help = 'Developer tools, Office, and Dell, Lenovo or HP drivers: what runs can update too, if this PC has it. Each has a switch.' }
@@ -126,13 +126,13 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Help = 'What changed in each version. Opens the page on GitHub in your browser.' }
         @{ Key = 'doctor'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE95E; Title = 'Check this setup'; Button = 'Check'
            Label = 'Check this setup'; Action = 'Doctor'
-           Help = "When runs don't work: looks at the internet, the schedule, the settings, the free space and more, and says in a window what to do. Changes nothing." }
+           Help = "When runs don't work: looks at the internet, the schedule, the settings, the free space and more, and says what to do. Changes nothing." }
         @{ Key = 'uninstall'; Page = 'This tool'; Group = 'Remove'; Icon = 0xE74D; Title = 'Remove Update Windows from this PC'; Button = 'Remove...'; Yes = 'Remove'
            Label = 'Remove Update Windows from this PC'; Action = 'Uninstall'
            Help = 'Lists what this tool set up (the schedule, shortcuts, tray icon and such), and asks before removing it. Your settings and reports go only if you want.' }
         @{ Key = 'settings'; Page = 'Settings'
            Label = 'Settings'; Args = @('-Settings')
-           Help = 'Change the settings in a window: schedule, restarting, checks, what gets updated, alerts.' }
+           Help = 'Change the settings: schedule, restarting, checks, what gets updated, alerts.' }
     )
 }
 
@@ -165,7 +165,7 @@ function Get-CleanupQuestion([hashtable]$Settings) {
     "Clean up now?`n`nThis deletes for good:`n$(($what | ForEach-Object { "- $_" }) -join "`n")`n`nYour documents, pictures and apps are not touched. The settings, under Cleanup, say what to delete."
 }
 
-# The settings as they are saved now: the settings window is a program of its own. While the file can't be
+# The settings as they are saved now: another window of this program may have saved some. While the file can't be
 # read, the ones from before stay.
 function Update-RunSettings([string]$Root) {
     $now = Read-Settings (Join-Path $Root 'settings.psd1') (Get-LocalSettingsPath $Root)
@@ -174,15 +174,16 @@ function Update-RunSettings([string]$Root) {
 
 # Does what a menu entry says. $Steps: the steps ticked for "Update only the ticked steps".
 # $AskYesNo: asks a yes/no question (the window shows a message box), true for yes; without it,
-# nothing that asks first is done. Returns a message to show, or $null.
-function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scriptblock]$AskYesNo = { $false }) {
+# nothing that asks first is done. $Pick: a run and an app in it (Run, Name), for going back to an older version.
+# Returns a message to show, or $null.
+function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scriptblock]$AskYesNo = { $false }, [switch]$InWindow, [hashtable]$Pick) {
     $script = Join-Path $Root 'update.ps1'
     Update-RunSettings $Root
     $command = { param([string]$Option) "& '$($script -replace "'", "''")' $Option" }
     # Installed: Windows' own way, which also removes the program.
     if ($Item.Key -eq 'uninstall' -and (Test-Installed $Root)) { Start-Process (Join-Path $Root 'unins000.exe'); return $null }
     # A run, in a window of its own, or the settings.
-    if ($Item.Key -eq 'settings') { Start-App $Root $Item.Args; return $null }
+    if ($Item.Key -eq 'settings') { if ($InWindow) { Show-SettingsWindow $Root } else { Start-App $Root $Item.Args }; return $null }
     if ($Item.Key -eq 'cleanup' -and -not (& $AskYesNo (Get-CleanupQuestion (Read-Settings (Join-Path $Root 'settings.psd1') (Get-LocalSettingsPath $Root))))) { return $null }
     if ($Item.ContainsKey('Args')) { Start-App $Root (@('-Window', 'Run') + $Item.Args); return $null }
     switch ($Item.Action) {
@@ -200,8 +201,8 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
             if (-not (Test-RunInProgress)) { return 'No run is going on.' }
             Start-App $Root @('-Window', 'Progress')
         }
-        'List' { [void](Show-CommandWindow 'The steps' (& $command '-List') 'Every step, and whether it would run on this PC.' 'Every step, and whether it would run on this PC.') }
-        'Doctor' { [void](Show-CommandWindow 'Check this setup' (& $command '-Doctor') 'Looking at what runs depend on. This takes a few seconds.' 'What runs depend on. Lines with LOOK or FIX say what to do.') }
+        'List' { [void](Show-CommandWindow -OnlyLooks 'The steps' (& $command '-List') 'Looking at which steps would run on this PC. This takes a few seconds.' 'Every step, and whether it would run on this PC.') }
+        'Doctor' { [void](Show-CommandWindow -OnlyLooks 'Check this setup' (& $command '-Doctor') 'Looking at what runs depend on. This takes a few seconds.' 'What runs depend on. Lines with LOOK or FIX say what to do.') }
         'NewVersion' {
             $now = Get-AppVersion $Root
             Set-UiWait $true
@@ -261,7 +262,7 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
         'AllReports' { return Show-AllReports }
         'RestorePoints' { Show-RestorePoints }
         'UnusedApps' { return Show-UnusedApps $Root }
-        'Undo' { return Show-UndoWindow $Root }
+        'Undo' { return Show-UndoWindow $Root $Pick.Run $Pick.Name }
         'Compare' { return Show-CompareRuns }
         'OldDrivers' { return Show-OldDrivers }
         'Biggest' { return Show-BiggestFiles }
@@ -444,6 +445,12 @@ function New-MenuForm([string]$Root, [switch]$Dark = (Test-DarkMode)) {
     <ScrollViewer x:Name="Scroll" Grid.Row="1" Style="{StaticResource PageScroll}">
       <Grid Margin="24,8,32,24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="1000"/></Grid.ColumnDefinitions><Grid x:Name="PageHost"/></Grid>
     </ScrollViewer>
+    <DockPanel x:Name="ViewPlace" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed">
+      <Button x:Name="ViewBack" DockPanel.Dock="Top" Style="{StaticResource BackButton}" HorizontalAlignment="Left" Margin="16,8,24,0"><StackPanel Orientation="Horizontal">
+        <TextBlock Style="{StaticResource Icon}" Text="&#xE72B;" FontSize="12" Margin="0,0,10,0"/><TextBlock x:Name="ViewBackText"/></StackPanel></Button>
+      <Grid x:Name="ViewArea"/>
+    </DockPanel>
+    <StackPanel x:Name="Wait" Grid.Row="1" Grid.RowSpan="2" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
     <Border x:Name="Bar" Grid.Row="2" Style="{StaticResource BarBorder}" Visibility="Collapsed"><DockPanel Margin="24,0,32,0">
       <StackPanel x:Name="BarButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"/>
       <TextBlock x:Name="Ticked" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
@@ -452,7 +459,7 @@ function New-MenuForm([string]$Root, [switch]$Dark = (Test-DarkMode)) {
   </Grid>
 </Grid>
 '@
-    foreach ($n in 'NavColumn', 'NavPanel', 'SearchPlace', 'SearchBox', 'Search', 'SearchTop', 'NavTop', 'NavBottom', 'Scroll', 'PageHost', 'Bar', 'BarButtons', 'Ticked', 'ClearTicks') { $ui[$n] = $ui.Window.FindName($n) }
+    foreach ($n in 'NavColumn', 'NavPanel', 'SearchPlace', 'SearchBox', 'Search', 'SearchTop', 'NavTop', 'NavBottom', 'Scroll', 'PageHost', 'Bar', 'BarButtons', 'Ticked', 'ClearTicks', 'ViewPlace', 'ViewArea', 'ViewBack', 'ViewBackText', 'Wait') { $ui[$n] = $ui.Window.FindName($n) }
     $ui.Root = $Root; $ui.Page = 'Home'; $ui.Compact = $null
     $ui.Pages = @{}; $ui.Nav = @{}; $ui.NavWords = @(); $ui.Buttons = @{}; $ui.Helps = @{}; $ui.Facts = @{}; $ui.Steps = [ordered]@{}
     $ui.Runners = @(); $ui.RunCards = @(); $ui.StepTips = @{}; $ui.Pending = @{}; $ui.Cache = @{}; $ui.HomeShown = $null; $ui.AllProblems = $false
@@ -474,14 +481,26 @@ function New-MenuForm([string]$Root, [switch]$Dark = (Test-DarkMode)) {
         $ui.Pages[$p.Name] = $page
         [void]$ui.PageHost.Children.Add($page)
     }
-    Add-UiHandler $ui.Nav.Values 'Click' { param($Source) $ui = Get-UiRoot $Source; $ui.Search.Text = ''; Set-MenuPage $ui $Source.Tag } 'Menu'
+    # (Not marked although it was clicked: the settings stay open, see below.)
+    Add-UiHandler $ui.Nav.Values 'Click' { param($Source) $ui = Get-UiRoot $Source; if ($ui.View -and -not $Source.IsChecked) { return }; $ui.Search.Text = ''; Set-MenuPage $ui $Source.Tag } 'Menu'
     # Screen readers and voice control pick it without a click.
-    Add-UiHandler $ui.Nav.Values 'Checked' { param($Source) $ui = Get-UiRoot $Source; if ($ui.Page -ne $Source.Tag) { $ui.Search.Text = ''; Set-MenuPage $ui $Source.Tag } } 'Menu'
+    Add-UiHandler $ui.Nav.Values 'Checked' { param($Source) $ui = Get-UiRoot $Source; if (-not $ui.Marking -and ($ui.Page -ne $Source.Tag -or $ui.View)) { $ui.Search.Text = ''; Set-MenuPage $ui $Source.Tag } } 'Menu'
     $ui.Buttons['dashboard'] = $ui.Nav['Home']
-    $settings = New-Object Windows.Controls.Button
-    $settings.Style = Get-UiStyle 'NavButton'
+    # The settings: a page too, but one that is made when it's opened and asks before it goes.
+    $settings = New-Object Windows.Controls.RadioButton
+    $settings.Style = Get-UiStyle 'NavItem'
+    $settings.GroupName = 'Pages'; $settings.Tag = 'settings'
     Set-MenuNavContent $ui $settings 0xE713 'Settings'
-    Connect-MenuEntry $ui $settings 'settings'
+    $ui.Buttons['settings'] = $settings
+    Add-UiHandler $settings 'Checked' {
+        param($Source)
+        $ui = Get-UiRoot $Source
+        if (-not $ui -or $ui.Marking -or $ui.View.MenuKey -eq 'settings') { return }
+        # Not in here: that would last until the settings are closed, and the click with it.
+        $go = ${function:Invoke-UiHandler}
+        $do = { param($Source) if ($Source.Leaving) { return }; $Source.Search.Text = ''; Invoke-MenuKey $Source 'settings'; Show-MenuMark $Source }
+        [void]$Source.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background, [Action]{ & $go $ui $null $do 'Menu' }.GetNewClosure())
+    } 'Menu'
     [void]$ui.NavBottom.Children.Add($settings)
     # What the search finds, instead of a page.
     $ui.Found = New-Object Windows.Controls.StackPanel
@@ -503,19 +522,43 @@ function New-MenuForm([string]$Root, [switch]$Dark = (Test-DarkMode)) {
     }
     Add-UiHandler $ui.ClearTicks 'Click' { param($Source) $ui = Get-UiRoot $Source; foreach ($s in $ui.Steps.Values) { $s.IsChecked = $false }; Update-MenuTicks $ui } 'Menu'
 
+    # What opens over a page (Show-UiView): the button at the top goes back to it, like Alt+Left and the mouse's back
+    # button, and closing the window closes it first.
+    Add-UiHandler $ui.ViewBack 'Click' { param($Source) $v = (Get-UiRoot $Source).View; if ($v) { $v.Window.Close() } } 'Menu (back)'
+    Add-UiHandler $ui.Window 'PreviewMouseDown' {
+        param($Source, $E)
+        if ("$($E.ChangedButton)" -eq 'XButton1' -and $Source.Tag.View) { $E.Handled = $true; $Source.Tag.View.Window.Close() }
+    } 'Menu (back)'
+    Add-UiHandler $ui.Window 'Closing' { param($Source, $E) if (-not (Close-UiViews $Source.Tag)) { $E.Cancel = $true } } 'Menu (closing)'
+
     Add-UiHandler $ui.Search 'TextChanged' { param($Source) Set-MenuSearch (Get-UiRoot $Source) $Source.Text } 'Menu search'
     Add-UiHandler $ui.Window 'PreviewKeyDown' {
         param($Source, $E)
         $ui = $Source.Tag
+        if ($ui.Leaving) { return }
+        if ($ui.View -and (Test-UiBackKey "$($E.Key)" "$($E.SystemKey)")) { $E.Handled = $true; $ui.View.Window.Close(); return }
+        if ($ui.View -and -not $ui.Search.IsKeyboardFocused) { Send-UiEvent $ui.View 'PreviewKeyDown' $E; if ($E.Handled) { return } }
         # Ctrl+F searches; Enter there opens the first result, Esc ends the search, or else closes the window.
         switch ("$($E.Key)") {
             'F' { if ("$([Windows.Input.Keyboard]::Modifiers)" -eq 'Control') { [void]$ui.Search.Focus(); $E.Handled = $true } }
-            'Escape' { if ($ui.Search.Text) { $ui.Search.Text = '' } else { $Source.Close() }; $E.Handled = $true }
+            'Escape' { if ($ui.Search.Text) { $ui.Search.Text = '' } elseif ($ui.View) { return } else { $Source.Close() }; $E.Handled = $true }
             'Return' {
+                if (-not $ui.Search.IsKeyboardFocused) { return }
+                $E.Handled = $true   # or else it would press the button that Enter is for in what is open over the page
                 $first = @($ui.Found.Children | Where-Object { $_ -is [Windows.Controls.Button] })[0]
-                if ($ui.Search.IsKeyboardFocused -and $first) { $E.Handled = $true; Open-MenuResult $ui $first.Tag }
+                if ($first -and $ui.Search.Text.Trim()) { Open-MenuResult $ui $first.Tag }
             }
         }
+    } 'Menu'
+    # Back from what opened over a page; not before what is in it had the key (an open list closes on Esc).
+    Add-UiHandler $ui.Window 'KeyDown' {
+        param($Source, $E)
+        $v = $Source.Tag.View
+        if (-not $v) { return }
+        Send-UiEvent $v 'KeyDown' $E
+        if (-not $E.Handled -and "$($E.Key)" -eq 'Escape') { $E.Handled = $true; $v.Window.Close() }
+        # Enter at the left doesn't press the button that Enter is for in there (Save, say).
+        if ("$($E.Key)" -eq 'Return' -and $Source.Tag.NavPanel.IsKeyboardFocusWithin) { $E.Handled = $true }
     } 'Menu'
     # The other pages, while nothing else goes on.
     $ui.Maker = New-Object Windows.Threading.DispatcherTimer 'ApplicationIdle'
@@ -738,12 +781,13 @@ function Get-MenuTicks($Ui) { [string[]]@($Ui.Steps.Keys | Where-Object { $Ui.St
 # The bar at the bottom: there on the Update page while steps are ticked.
 function Update-MenuTicks($Ui) {
     $n = @(Get-MenuTicks $Ui).Count
-    $Ui.Bar.Visibility = if ($n -and $Ui.Page -eq 'Update' -and -not $Ui.Search.Text.Trim()) { 'Visible' } else { 'Collapsed' }
+    $Ui.Bar.Visibility = if ($n -and $Ui.Page -eq 'Update' -and -not $Ui.View -and -not $Ui.Search.Text.Trim()) { 'Visible' } else { 'Collapsed' }
     Set-UiLiveText $Ui.Ticked "$n step$(if ($n -ne 1) { 's' }) ticked"
 }
 
 # Shows a page.
 function Set-MenuPage($Ui, [string]$Page) {
+    if (-not (Close-UiViews $Ui)) { Show-MenuMark $Ui; return }
     Initialize-MenuPage $Ui $Page
     $Ui.Page = $Page
     foreach ($p in $Ui.Pages.Keys) { $Ui.Pages[$p].Visibility = if ($p -eq $Page) { 'Visible' } else { 'Collapsed' } }
@@ -752,6 +796,46 @@ function Set-MenuPage($Ui, [string]$Page) {
     $Ui.Scroll.ScrollToTop()
     Update-MenuTicks $Ui
     if ($Page -ne 'Home' -and $Ui.HomeData.HomeOnly) { Update-MenuForm $Ui }   # opened before it was filled in
+}
+
+# The page, or what opened over it, whose way back is at the top (called by Show-UiView and Hide-UiView).
+function Show-UiViewPlace($Ui) {
+    $view = [bool]$Ui.View
+    $Ui.Waits = $false; $Ui.Wait.Visibility = 'Collapsed'; $Ui.Wait.Children.Clear()   # Show-MenuWait
+    $Ui.ViewPlace.Visibility = if ($view) { 'Visible' } else { 'Collapsed' }
+    $Ui.Scroll.Visibility = if ($view) { 'Collapsed' } else { 'Visible' }
+    Show-MenuMark $Ui
+    if ($view) {
+        $Ui.ViewBack.Visibility = if ($Ui.View.MenuKey) { 'Collapsed' } else { 'Visible' }   # the marks at the left say it
+        # Where it goes: the page, or the one this was opened from ('Update windows - step logs').
+        $to = if ($Ui.View.Under) { $name = "$($Ui.View.Under.Window.Title)" -replace '^Update Windows - '; $name.Substring(0, 1).ToUpper() + $name.Substring(1) } else { $Ui.Page }
+        $Ui.ViewBackText.Text = $to
+        [Windows.Automation.AutomationProperties]::SetName($Ui.ViewBack, "Back to $to")
+        $Ui.ViewBack.ToolTip = "Back to $to (Alt+Left)"
+        $Ui.Bar.Visibility = 'Collapsed'
+    } else { Update-MenuTicks $Ui }
+}
+
+# Marks at the left what is shown: the page, or the settings (which have a search of their own: in a narrow window it would
+# be right under this one).
+function Show-MenuMark($Ui) {
+    $key = $Ui.View.MenuKey
+    $mark = if ($key) { $Ui.Buttons[$key] } elseif ("$($Ui.Found.Visibility)" -ne 'Visible') { $Ui.Nav[$Ui.Page] }
+    $Ui.Marking = $true
+    try { if ($mark) { $mark.IsChecked = $true } else { foreach ($n in @($Ui.Nav.Values) + $Ui.Buttons['settings']) { $n.IsChecked = $false } } } finally { $Ui.Marking = $false }
+    $Ui.SearchTop.Visibility = if ($Ui.Compact -and -not $key) { 'Visible' } else { 'Collapsed' }
+}
+
+# Alt+Left (Alt makes it a system key), or a keyboard's own back key.
+function Test-UiBackKey([string]$Key, [string]$SystemKey) { $Key -eq 'BrowserBack' -or ($Key -eq 'System' -and $SystemKey -eq 'Left') }
+
+# Until what the window was opened for is there: a quiet spinner in the page's place.
+function Show-MenuWait($Ui) {
+    $Ui.Waits = $true
+    $text = New-UiText 'Opening...'
+    $text.HorizontalAlignment = 'Center'; $text.Margin = '0,18,0,0'
+    [void]$Ui.Wait.Children.Add((New-UiSpinner 48)); [void]$Ui.Wait.Children.Add($text)
+    $Ui.Wait.Visibility = 'Visible'; $Ui.Scroll.Visibility = 'Collapsed'
 }
 
 # Narrow windows: the pages' names small under their icons, and the search above the page.
@@ -775,7 +859,7 @@ function Set-MenuLayout($Ui, [double]$Width) {
     if ($from.Children.Contains($Ui.SearchBox)) { $from.Children.Remove($Ui.SearchBox) }
     if (-not $to.Children.Contains($Ui.SearchBox)) { [void]$to.Children.Add($Ui.SearchBox) }
     $Ui.SearchPlace.Visibility = if ($compact) { 'Collapsed' } else { 'Visible' }
-    $Ui.SearchTop.Visibility = if ($compact) { 'Visible' } else { 'Collapsed' }
+    $Ui.SearchTop.Visibility = if ($compact -and -not $Ui.View.MenuKey) { 'Visible' } else { 'Collapsed' }
 }
 
 # Other words people use for what an entry does, so that the search finds it.
@@ -805,6 +889,7 @@ function Find-MenuItems([string]$Text) {
 # Shows the entries found instead of the page, or with nothing to look for, the page again.
 function Set-MenuSearch($Ui, [string]$Text) {
     if (-not $Text.Trim()) { if ($Ui.Found.Visibility -eq 'Visible') { Set-MenuPage $Ui $Ui.Page }; return }
+    if (-not (Close-UiViews $Ui)) { $Ui.Search.Text = ''; return }
     foreach ($p in $Ui.Pages.Values) { $p.Visibility = 'Collapsed' }
     foreach ($n in $Ui.Nav.Values) { $n.IsChecked = $false }
     $found = @(Find-MenuItems $Text)
@@ -1294,26 +1379,156 @@ function Update-MenuForm($Ui, [switch]$HomeOnly) {
 # Opens the log window at a step.
 function Open-MenuLog($Ui, [string]$Step) {
     try { $message = Show-LogWindow $Step } catch { $message = "That didn't work: $_`n`nTry it once more. If it keeps happening, Check this setup (on the This tool page) may say why." }
-    if ($message) { [void](Show-Message @($Ui.Window, $message, 'Update Windows', 'OK', 'Information')) }
+    if ($message -and -not $Ui.Leaving) { [void](Show-Message @($Ui.Window, $message, 'Update Windows', 'OK', 'Information')) }
 }
 
-# Does what the menu entry $Key says (a click on it), and shows what came of it.
-function Invoke-MenuKey($Ui, [string]$Key) {
+# Does what the menu entry $Key says (a click on it), and shows what came of it. Nothing while a question is open: that
+# needs its answer first. $Pick: see Invoke-MenuItem. -AtPage: on the entry's own page, so that Back goes there.
+function Invoke-MenuKey($Ui, [string]$Key, [hashtable]$Pick, [switch]$AtPage) {
+    if ($Ui.Leaving -or (Test-UiAsking $Ui)) { return }
+    # Something is open over the page: that goes first, and once its code has ended comes this. (Not before: it may still
+    # ask something, or wait for work that it stops.)
+    if ($Ui.View -or $Ui.Opening) {
+        if (($Ui.View.Key -eq $Key -and -not $Pick) -or -not (Close-UiViews $Ui)) { return }
+        Start-MenuKey $Ui $Key $Pick -AtPage:$AtPage
+        return
+    }
+    $Ui.Opening = $Key
+    try { Invoke-MenuEntry $Ui $Key $Pick -AtPage:$AtPage } finally { $Ui.Opening = $null; Start-MenuNext $Ui }
+}
+
+# Invoke-MenuKey in a moment: once the code that runs now has ended.
+function Start-MenuKey($Ui, [string]$Key, [hashtable]$Pick, [switch]$AtPage) {
+    $Ui.Next = @{ Key = $Key; Pick = $Pick; AtPage = [bool]$AtPage }
+    Start-MenuNext $Ui
+}
+function Start-MenuNext($Ui) {
+    if (-not $Ui.Next) { return }
+    $go = ${function:Invoke-UiHandler}
+    $do = {
+        param($Source)
+        $n = $Source.Next
+        # While the entry before still asks or says something, this waits for its end (Invoke-MenuKey starts it again).
+        if (-not $n -or $Source.Leaving -or ($Source.Opening -and -not $Source.View)) { return }
+        $Source.Next = $null
+        Invoke-MenuKey $Source $n.Key $n.Pick -AtPage:$n.AtPage
+    }
+    [void]$Ui.Window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ContextIdle, [Action]{ & $go $Ui $null $do 'Menu' }.GetNewClosure())
+}
+
+function Invoke-MenuEntry($Ui, [string]$Key, [hashtable]$Pick, [switch]$AtPage) {
     if ($Key -eq 'dashboard') { Set-MenuPage $Ui 'Home'; return }
     $scheduled = [bool](Get-UpdateTask)
     $desktop = Test-Shortcut 'Desktop'; $tray = Test-Shortcut 'Tray'
     $item = Get-MenuItems $scheduled $desktop $tray | Where-Object { $_.Key -eq $Key }
+    if ($AtPage -and ($Ui.Page -ne $item.Page -or $Ui.Found.Visibility -eq 'Visible')) { $Ui.Search.Text = ''; Set-MenuPage $Ui $item.Page }
     if ($Key -eq 'schedule') { $Ui.Pending[$Key] = @{ On = -not $scheduled; Until = (Get-Date).AddSeconds(15) } }
     $ask = { param($Question) (Show-Message @($Ui.Window, $Question, 'Update Windows', 'YesNo', 'Warning') -Labels @{ Yes = $item.Yes }) -eq 'Yes' }
     $script:MenuCloses = $false   # set when a new version is being installed
-    try { $message = Invoke-MenuItem $item $Ui.Root (Get-MenuTicks $Ui) $ask }
+    try { $message = Invoke-MenuItem $item $Ui.Root (Get-MenuTicks $Ui) $ask -InWindow -Pick $Pick }
     catch { $message = "That didn't work: $_`n`nTry it once more. If it keeps happening, Check this setup (on the This tool page) may say why." }
+    if ($Ui.Leaving) { return }
+    if ($Ui.Waits) { Show-UiViewPlace $Ui }   # nothing opened
     if ($script:MenuCloses) { $Ui.Window.Close(); return }
     if ($message) { [void](Show-Message @($Ui.Window, $message, 'Update Windows', 'OK', 'Information')) }
     if ($message) { $Ui.Pending.Remove($Key) }   # it wasn't done
     $Ui.Cache.Stamp = $null   # it may have changed what the pages say
     [void](Update-MenuSteps $Ui)
     Update-MenuForm $Ui
+}
+
+# ----- Only one main window -----
+#
+# The first main window of this copy holds a mutex for as long as it's there; Windows frees it also after a crash.
+# Another start finds it taken: it writes what to open in update-logs\state\open-<process>.txt, sets an event the
+# window looks at, and ends once the window has taken that file away. (Per copy: the names hold its data folder.)
+
+# What may be asked for from outside: only entries that show a page. Any program can write such a file, and the window
+# is administrator: never add one that starts, stops, removes or switches something, or runs a command.
+$MenuPageKeys = 'extra', 'unmanaged', 'unused', 'duplicates', 'biggest', 'olddrivers', 'startup', 'reports', 'compare', 'logs', 'undo', 'restore', 'reinstall'
+
+# What a request asks for: @{ Key; Pick } for Invoke-MenuKey, or $null (only come to the front). $Text: one of
+# $MenuPageKeys, or an update-windows: link.
+function ConvertFrom-MenuRequest([string]$Text) {
+    if ($MenuPageKeys -ccontains $Text) { return @{ Key = $Text } }
+    $link = ConvertFrom-UpdateLink $Text
+    if (-not $link) { return $null }
+    if ($link.Action -eq 'undo') { return @{ Key = 'undo'; Pick = @{ Run = $link.Run; Name = $link.Name } } }
+    @{ Key = $link.Action }
+}
+
+# (And per version: a window from before an update still runs the old one, and must not stand in for the new one. The
+# version is kept from the first look, as an update changes the file under an open window.)
+$script:MainWindowVersion = $null
+function Get-MainWindowName([string]$What) {
+    if (-not $script:MainWindowVersion) { $script:MainWindowVersion = Get-AppVersion }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("$([IO.Path]::GetFullPath($Run.LogRoot).TrimEnd('\').ToLowerInvariant())|$script:MainWindowVersion")) } finally { $sha.Dispose() }
+    "Local\UpdateWindows-$What-$([BitConverter]::ToString($hash, 0, 8) -replace '-')"
+}
+
+# Makes this process the one with the main window, unless another is ($Wait: milliseconds to wait for that to end).
+$script:MainWindowMutex = $null
+function Enter-MainWindow([int]$Wait = 0) {
+    if ($script:MainWindowMutex) { return $true }
+    $mutex = New-Object Threading.Mutex $false, (Get-MainWindowName 'Main')
+    try { $mine = $mutex.WaitOne($Wait) }
+    catch { $mine = $_.Exception.InnerException -is [Threading.AbandonedMutexException] }   # the one before crashed: ours now
+    if ($mine) { $script:MainWindowMutex = $mutex } else { $mutex.Dispose() }
+    $mine
+}
+function Exit-MainWindow {
+    if ($script:MainWindowMutex) { try { $script:MainWindowMutex.ReleaseMutex() } catch { }; $script:MainWindowMutex.Dispose(); $script:MainWindowMutex = $null }
+}
+
+# Has the main window that is open already show $What (ConvertFrom-MenuRequest). False: there is none, or it doesn't
+# answer in 4 seconds (it hangs), so this process opens one. $Start: milliseconds to wait for one that is just starting.
+function Send-MenuRequest([string]$What, [int]$Start = 15000, [int]$Answer = 4000) {
+    $file = $null
+    try {
+        if (Enter-MainWindow) { return $false }
+        $until = (Get-Date).AddMilliseconds($Start)
+        while ((Get-Date) -lt $until) {
+            if (-not $file) {
+                # Its event is there once it's on the screen.
+                $signal = $null
+                if ([Threading.EventWaitHandle]::TryOpenExisting((Get-MainWindowName 'Open'), [ref]$signal)) {
+                    $file = Join-Path $Run.LogRoot "state\open-$PID.txt"
+                    New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+                    [IO.File]::WriteAllText($file, $What)
+                    # Windows lets only the program in use bring a window to the front: that right goes along.
+                    Add-ThemeType
+                    [void][UpdateWindows.DarkTheme]::AllowSetForegroundWindow(-1)
+                    [void]$signal.Set(); $signal.Dispose()
+                    $until = (Get-Date).AddMilliseconds($Answer)
+                }
+            } elseif (-not (Test-Path -LiteralPath $file)) { return $true }
+            if (Enter-MainWindow 100) { return $false }   # it closed meanwhile
+        }
+        $false
+    } catch { $false }
+    finally { if ($file) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue } }
+}
+
+# The window's side, a few times a second: does what another start asked for.
+function Receive-MenuRequest($Ui) {
+    if ($Ui.Leaving) { return }   # the other one waits until this is gone
+    [void](Enter-MainWindow)      # opened beside one that hung: it's the main one once that is gone
+    if (-not $Ui.Signal.WaitOne(0)) { return }
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $Run.LogRoot 'state') -Filter 'open-*.txt' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime)
+    $text = ''
+    foreach ($f in $files) {
+        # (One left by a program that was stopped is only cleared.)
+        if ($f.Length -lt 4000 -and $f.LastWriteTime -gt (Get-Date).AddMinutes(-1)) { try { $text = [IO.File]::ReadAllText($f.FullName) } catch { } }
+        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
+    }
+    $what = ConvertFrom-MenuRequest $text
+    # Not while a message is open, or it's at work on something: then it only comes to the front.
+    $handle = (New-Object Windows.Interop.WindowInteropHelper $Ui.Window).Handle
+    $free = [UpdateWindows.DarkTheme]::IsWindowEnabled($handle) -and $Ui.Window.Content.IsEnabled -and -not ($Ui.Opening -and -not $Ui.View)
+    if ("$($Ui.Window.WindowState)" -eq 'Minimized') { [void][UpdateWindows.DarkTheme]::ShowWindow($handle, 9) }   # SW_RESTORE
+    [void][UpdateWindows.DarkTheme]::SetForegroundWindow([UpdateWindows.DarkTheme]::GetLastActivePopup($handle))
+    if ($what -and $free) { Start-MenuKey $Ui $what.Key $what.Pick -AtPage }
 }
 
 # ----- Restore points -----
@@ -1453,12 +1668,15 @@ function Set-ConsoleVisible([bool]$Visible) {
     } catch { }
 }
 
-# Shows the menu until it's closed. $Page: the page it opens at.
-function Show-Menu([string]$Root, [string]$Page = 'Home') {
+# Shows the menu until it's closed. $Page: the page it opens at. $Open: a menu entry that shows a page, to open at once,
+# on the page it's on; $Pick: see Invoke-MenuItem.
+function Show-Menu([string]$Root, [string]$Page = 'Home', [string]$Open, [hashtable]$Pick) {
     Initialize-Ui
     [Windows.Forms.Application]::EnableVisualStyles()
     $ui = New-MenuForm $Root
+    if ($Open) { $Page = (Get-MenuItems $false | Where-Object { $_.Key -eq $Open }).Page }
     Set-MenuPage $ui $Page
+    if ($Open) { Show-MenuWait $ui }
     # A run may start or finish meanwhile, from here or elsewhere: keep the status current. (The timers
     # carry $ui in their Tag: a window opened from the menu has a $ui of its own, which they'd see.)
     $timer = New-Object Windows.Threading.DispatcherTimer
@@ -1473,11 +1691,26 @@ function Show-Menu([string]$Root, [string]$Page = 'Home') {
     $rest.Tag = $ui
     Add-UiHandler $rest 'Tick' { param($Source) $Source.Stop(); if ($Source.Tag.HomeData.HomeOnly) { Update-MenuForm $Source.Tag } } 'Menu'
     $ui.Rest = $rest
-    Add-UiHandler $ui.Window 'ContentRendered' { param($Source) $Source.Tag.Rest.Start() } 'Menu'
-    Update-MenuForm $ui -HomeOnly:($Page -eq 'Home')
+    # What another start asks for (Send-MenuRequest), from when this is on the screen.
+    $asked = New-Object Windows.Threading.DispatcherTimer
+    $asked.Interval = [timespan]::FromMilliseconds(300); $asked.Tag = $ui
+    Add-UiHandler $asked 'Tick' { param($Source) Receive-MenuRequest $Source.Tag } 'Menu (another start)'
+    $ui.Asked = $asked
+    $ui.First = @{ Key = $Open; Pick = $Pick }
+    Add-UiHandler $ui.Window 'ContentRendered' {
+        param($Source)
+        $ui = $Source.Tag
+        if ($ui.Leaving) { return }
+        $ui.Rest.Start()
+        if (-not $ui.Signal) { try { $ui.Signal = New-Object Threading.EventWaitHandle $false, 'AutoReset', (Get-MainWindowName 'Open'); $ui.Asked.Start() } catch { } }
+        $first = $ui.First; $ui.First = $null
+        if ($first.Key) { Start-MenuKey $ui $first.Key $first.Pick -AtPage }
+    } 'Menu'
+    Update-MenuForm $ui -HomeOnly:($Page -eq 'Home' -or $Open)
     $timer.Start(); $soon.Start()
     # Shown again afterwards only if it was there: the tray icon's process has a hidden one.
     $console = Test-ConsoleVisible
     if ($console) { Set-ConsoleVisible $false }
-    try { [void](Show-UiWindow $ui) } finally { $timer.Stop(); $soon.Stop(); $rest.Stop(); if ($console) { Set-ConsoleVisible $true } }
+    try { [void](Enter-MainWindow) } catch { }
+    try { [void](Show-UiWindow $ui) } finally { $timer.Stop(); $soon.Stop(); $rest.Stop(); $asked.Stop(); if ($ui.Signal) { $ui.Signal.Dispose() }; Exit-MainWindow; if ($console) { Set-ConsoleVisible $true } }
 }

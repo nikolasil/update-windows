@@ -133,7 +133,7 @@ function New-StatusIcon([string]$Color, [int]$Size = 16, [switch]$Dark) {
 
 # ----- What the panel says -----
 
-# The panel's Tools: the menu's windows that open by themselves (update.ps1 -Window <Action>). Label and
+# The panel's Tools: the main window opens with that one (update.ps1 -Window <Action>). Label and
 # Icon are the menu's own (Get-MenuItems).
 function Get-TrayWindows {
     $items = @(Get-MenuItems $false)
@@ -466,7 +466,7 @@ function Hide-TrayPanel($Ui) { if ($Ui -and $Ui.Window.IsVisible) { $Ui.Window.H
 # A message by the clock.
 function Show-TrayTip([string]$Text) { if ($script:TrayState) { $script:TrayState.Icon.ShowBalloonTip(3000, 'Update Windows', $Text, 'Info') } }
 
-# One of the menu's windows by itself (it asks for admin rights, like the menu).
+# The main window with one of its tools open, or a run's window (they ask for admin rights).
 function Start-TrayWindow([string]$Root, [string]$Action) {
     Start-App $Root @('-Window', $Action)
 }
