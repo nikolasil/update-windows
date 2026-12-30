@@ -10,7 +10,7 @@ What's new in each version, newest first. The release on GitHub shows its versio
   start and questions still have a window of their own.
 - **Only one is open at a time**: the tray icon, links in reports and starting the app again bring the open window to the
   front, at the right page.
-- **Windows open faster**: the main window in about half the time, the settings and logs in about three quarters.
+- **Opens faster**: the main window in about 1.8 seconds instead of 3, and a tool from there mostly in under half a second.
 - **Settings**: a list of sections in words; Save stays on the page and says so; leaving with changes asks once.
 - **Searches don't lock the window**: go anywhere meanwhile; leaving the page stops the search.
 - Leaving "What starts with Windows" or "Extra steps" with changes not applied yet asks first.
