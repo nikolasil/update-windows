@@ -639,18 +639,20 @@ function Update-UiTheme($Ui, [switch]$Dark = (Test-DarkMode)) {
 
 # The windows' icon: the update arrows, in the accent colour.
 function Get-UiAppIcon {
-    if ($script:UiIcon) { return $script:UiIcon }
-    $text = New-Object Windows.Controls.TextBlock
-    $text.Text = [string][char]0xE895; $text.FontSize = 32; $text.FontFamily = (Get-UiStyleSet)['IconFont']
-    $text.Foreground = New-Object Windows.Media.SolidColorBrush ([Windows.Media.ColorConverter]::ConvertFromString('#2F8FE0'))
-    $size = New-Object Windows.Size 32, 32
-    $text.Measure($size); $text.Arrange((New-Object Windows.Rect $size))
-    $bitmap = New-Object Windows.Media.Imaging.RenderTargetBitmap 32, 32, 96, 96, ([Windows.Media.PixelFormats]::Pbgra32)
-    $bitmap.Render($text); $bitmap.Freeze()
-    $script:UiIcon = $bitmap
-    $bitmap
+    if (-not $script:UiIcon) {
+        # Read at once and let go: an update replaces the file while windows are open.
+        $script:UiIcon = [Windows.Media.Imaging.BitmapFrame]::Create([uri](Join-Path $PSScriptRoot 'app.ico'), 'None', 'OnLoad')
+    }
+    $script:UiIcon
 }
 $script:UiIcon = $null
+
+# The windows run in Windows PowerShell, so the taskbar showed its icon. With a name of its own it shows this app's,
+# as one button with the launcher's spinner. The same name is in launcher\Launcher.cs and installer\setup.iss.
+$script:UiTaskbarName = 'nikolasil.UpdateWindows'
+function Set-UiTaskbarName {
+    try { Add-ThemeType; [void][UpdateWindows.DarkTheme]::SetCurrentProcessExplicitAppUserModelID($script:UiTaskbarName) } catch { }
+}
 
 # Shows a window until it's closed. $Owner: the window it belongs to (a $ui, a WPF window or a Windows
 # Forms one); without it, the window shown last, or else it's in the middle of the screen.
@@ -663,6 +665,7 @@ function Show-UiWindow($Ui, $Owner) {
     else { $Owner = $null }
     $window.WindowStartupLocation = if ($Owner) { 'CenterOwner' } else { 'CenterScreen' }
     $window.ShowInTaskbar = -not $Owner
+    if (-not $Owner) { Set-UiTaskbarName }   # before its first window: later ones don't change
     # A process started hidden has Windows hide its first window too (see Show-HiddenUiWindow).
     $show = ${function:Show-HiddenUiWindow}
     $later = [Action]{ & $show $window }.GetNewClosure()

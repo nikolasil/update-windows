@@ -3,6 +3,10 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.4.2
+
+- **The taskbar shows Update Windows' own icon**, no longer Windows PowerShell's, also while a run is going.
+
 ## 1.4.1
 
 - **Runs leave optional and preview updates alone**, as Windows does. The step "Optional updates" still lists them, and
