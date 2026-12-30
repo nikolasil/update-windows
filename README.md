@@ -63,7 +63,7 @@ backs up the drivers. Then come the updates, the checks and the cleanup, in file
 | Driver backup | Not an update: backs up the third-party drivers when they changed (see [Reports and alerts](#reports-and-alerts)). |
 | Windows Update | What Windows Update offers, drivers included (`WindowsUpdateSkipDrivers`, `WindowsUpdateSkipKBs`). Never restarts by itself. |
 | Defender definitions | Microsoft Defender's virus definitions. |
-| winget apps | Every app winget knows, one at a time, so one that fails doesn't stop the rest; each app's result is in the log and the report. Retries ones blocked by another installation. With `CheckInstallerSigners` it first checks who signed each new installer and skips one signed by someone else than last time, with a warning. A download that doesn't match winget's checksum, or an app installed only for you, is a warning with what to do, not a failed step. An app that fails `WingetFailStreak` runs in a row gets a warning saying what to do (reinstall it, or leave it out with `WingetExclude`). |
+| winget apps | Every app winget knows, one at a time, so one that fails doesn't stop the rest; each app's result is in the log and the report. Retries ones blocked by another installation. With `CheckInstallerSigners` it first checks who signed each new installer and skips one signed by someone else than last time, with a warning, until a run on a later day finds the same signer again. When most of its 3 hours are gone, it starts no new app: the next run does the rest. A download that doesn't match winget's checksum, or an app installed only for you, is a warning with what to do, not a failed step. An app that fails `WingetFailStreak` runs in a row gets a warning saying what to do (reinstall it, or leave it out with `WingetExclude`). |
 | Microsoft Store apps | Asks the Store to update, and updates what it can through winget's `msstore` source right away. Names the apps only the Store itself can update (winget says the update doesn't apply here), with a link to the Store's updates page. |
 | Chocolatey packages | All Chocolatey packages. |
 | WSL | The Windows Subsystem for Linux itself. When Microsoft's update server turns the update down (403 and other HTTP errors), it tries again once, then warns instead of failing. |
@@ -412,6 +412,7 @@ Create a file in `steps\`; its number decides when it runs. It returns a hashtab
     Name     = 'Rust'                  # shown in the summary; matched by -Only / -Skip
     Requires = 'rustup'                # optional: left out when this command doesn't exist
     When     = { $Settings.SomeFlag }  # optional: left out when this returns false
+    WhenNot  = 'the tool is not set up' # optional: why it's left out then (default: turned off in settings)
     Timeout  = 30                      # optional: minutes (default StepTimeoutMinutes)
     Heavy    = $true                   # optional: waits for a run on the charger (LightRunOnBattery)
     Parallel = $true                   # optional, for a check that only looks: runs beside the others

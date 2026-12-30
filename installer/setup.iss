@@ -171,6 +171,19 @@ begin
     Result := MsgBox('Replace version ' + Installed + ' with the older version {#AppVersion}?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 
+{ Moves a file or folder, and waits up to 5 seconds for it: a virus scanner may be reading it. }
+function MoveWithPatience(Source, Target: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := RenameFile(Source, Target);
+  for I := 1 to 20 do begin
+    if Result then exit;
+    Sleep(250);
+    Result := RenameFile(Source, Target);
+  end;
+end;
+
 { Puts the files of the version before back, over what was installed of the new one. }
 procedure PutBack;
 var
@@ -185,13 +198,13 @@ begin
     for I := 0 to Names.Count - 1 do
       if DirExists(Previous + '\' + Names[I]) then begin
         DelTree(AppDir + '\' + Names[I], True, True, True);
-        if not RenameFile(Previous + '\' + Names[I], AppDir + '\' + Names[I]) then Log('Could not put back ' + Names[I]);
+        if not MoveWithPatience(Previous + '\' + Names[I], AppDir + '\' + Names[I]) then Log('Could not put back ' + Names[I]);
       end;
     Names.CommaText := Files;
     for I := 0 to Names.Count - 1 do
       if FileExists(Previous + '\' + Names[I]) then begin
         DeleteFile(AppDir + '\' + Names[I]);
-        if not RenameFile(Previous + '\' + Names[I], AppDir + '\' + Names[I]) then Log('Could not put back ' + Names[I]);
+        if not MoveWithPatience(Previous + '\' + Names[I], AppDir + '\' + Names[I]) then Log('Could not put back ' + Names[I]);
       end;
   finally
     Names.Free;
@@ -235,10 +248,10 @@ begin
   try
     Names.CommaText := Folders;
     for I := 0 to Names.Count - 1 do
-      if (Failed = '') and DirExists(AppDir + '\' + Names[I]) and not RenameFile(AppDir + '\' + Names[I], Previous + '\' + Names[I]) then Failed := Names[I];
+      if (Failed = '') and DirExists(AppDir + '\' + Names[I]) and not MoveWithPatience(AppDir + '\' + Names[I], Previous + '\' + Names[I]) then Failed := Names[I];
     Names.CommaText := Files;
     for I := 0 to Names.Count - 1 do
-      if (Failed = '') and FileExists(AppDir + '\' + Names[I]) and not RenameFile(AppDir + '\' + Names[I], Previous + '\' + Names[I]) then Failed := Names[I];
+      if (Failed = '') and FileExists(AppDir + '\' + Names[I]) and not MoveWithPatience(AppDir + '\' + Names[I], Previous + '\' + Names[I]) then Failed := Names[I];
   finally
     Names.Free;
   end;

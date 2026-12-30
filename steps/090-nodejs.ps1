@@ -1,10 +1,13 @@
 # Moves Node.js to the current LTS release when it is on an older major version.
+# Left alone when something else manages it (nvm, Volta, fnm, Scoop), or the settings keep its version.
 # (winget only updates within the installed major, e.g. OpenJS.NodeJS.20 stays on 20.x.)
 @{
     Name     = 'Node.js'
     Requires = 'node', 'winget'
     When     = { $Settings.UpgradeNodeToLts }
     Run      = {
+        $skip = Get-NodeSkipReason
+        if ($skip) { Write-Host "Node.js is left as it is: $skip."; Set-StepNote $skip; return }
         $current = [version]((node -v).Trim().TrimStart('v'))
         $lts = $null
         foreach ($line in (winget show --id OpenJS.NodeJS.LTS --exact --accept-source-agreements --disable-interactivity)) {
@@ -27,6 +30,8 @@
         Set-StepNote "$current -> $now"
     }
     Check    = {
+        $skip = Get-NodeSkipReason
+        if ($skip) { Set-StepNote $skip; return }
         $current = [version]((node -v).Trim().TrimStart('v'))
         $lts = $null
         foreach ($line in (winget show --id OpenJS.NodeJS.LTS --exact --accept-source-agreements --disable-interactivity)) {

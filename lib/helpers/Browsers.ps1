@@ -54,16 +54,16 @@ function Get-LatestBrowserVersion([string]$Name, [string]$Installed) {
 }
 
 # The browser's own updater, to update it without opening it: @{ Path; Arguments }, or $null (Firefox
-# updates itself while it's open; the winget step updates it too when winget installed it).
-function Get-BrowserUpdater([string]$Name, [string[]]$Roots = @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA)) {
+# updates itself while it's open; the winget step updates it too when winget installed it). Not one in your own
+# folders: a run is administrator, and any program of yours can put something there.
+function Get-BrowserUpdater([string]$Name, [string[]]$Roots = @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
     foreach ($root in @($Roots | Where-Object { $_ })) {
         if ($Name -eq 'Chrome') {
             # The newer Google updater keeps one folder per version; the older one has GoogleUpdate.exe.
             $new = Get-ChildItem -LiteralPath (Join-Path $root 'Google\GoogleUpdater') -Directory -ErrorAction SilentlyContinue |
                 Where-Object { (ConvertTo-Version $_.Name) -and (Test-Path -LiteralPath (Join-Path $_.FullName 'updater.exe')) } |
                 Sort-Object { ConvertTo-Version $_.Name } | Select-Object -Last 1
-            $scope = if ($root -eq $env:LOCALAPPDATA) { '--user' } else { '--system' }
-            if ($new) { return @{ Path = Join-Path $new.FullName 'updater.exe'; Arguments = @('--wake', $scope) } }
+            if ($new) { return @{ Path = Join-Path $new.FullName 'updater.exe'; Arguments = @('--wake', '--system') } }
             $old = Join-Path $root 'Google\Update\GoogleUpdate.exe'
             if (Test-Path -LiteralPath $old) { return @{ Path = $old; Arguments = @('/ua', '/installsource', 'scheduler') } }
         } elseif ($Name -eq 'Edge') {

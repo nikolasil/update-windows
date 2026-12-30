@@ -140,6 +140,7 @@ Describe 'Weekly digest' {
             Mock Send-PushNotification { }
             Mock Write-Host { }
             Mock New-WeeklyDigest { @{ Title = 'T'; Lines = @('a') } }
+            Mock Test-NotificationsQuiet { $false }
         }
         AfterEach { $Run.Settings.PushNotifyUrl = '' }
         It 'starts counting the first time, without sending' {
@@ -153,6 +154,12 @@ Describe 'Weekly digest' {
             Send-WeeklyDigest ([datetime]'2026-12-07 15:00')
             Should -Invoke Show-Toast -Times 1 -Exactly
             Should -Invoke Send-PushNotification -Times 1 -Exactly -ParameterFilter { $Title -eq 'T' }
+        }
+        It 'hands the summary to the morning when the quiet hours hold its notification back' {
+            $Run.Settings.Notifications = $true
+            Send-WeeklyDigest ([datetime]'2026-12-01 03:00')
+            Mock Test-NotificationsQuiet { $true }
+            (Send-WeeklyDigest ([datetime]'2026-12-07 03:00')).Title | Should -Be 'T'
         }
         It "sends nothing with 'never'" {
             $Run.Settings.WeeklyDigest = 'never'

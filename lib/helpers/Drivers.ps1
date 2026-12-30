@@ -2,9 +2,16 @@
 
 # ----- Driver backups (steps\025-driver-backup.ps1) -----
 
+# The folders the Driver backup step made, by their names. Never a link or another folder: these get deleted when they are
+# old, as administrator, and any program of yours can put something here.
+function Get-DriverBackupFolders([string]$Root) {
+    @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue | Where-Object {
+        $_.Name -match '^\d{4}-\d{2}-\d{2}_\d{6}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+}
+
 # The backups in $Root, newest first: Name, Path, Bytes.
 function Get-DriverBackups([string]$Root) {
-    @(Get-ChildItem -LiteralPath $Root -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object {
+    @(Get-DriverBackupFolders $Root | Sort-Object Name -Descending | ForEach-Object {
         $bytes = (Get-ChildItem -LiteralPath $_.FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
         [pscustomobject]@{ Name = $_.Name; Path = $_.FullName; Bytes = [double]$bytes }
     })
@@ -120,9 +127,9 @@ function Get-BiosSupportPage([string]$Maker, [string]$BoardMaker) {
 # The motherboard's own drivers among $Drivers (Win32_PnPSignedDriver): the chipset (the newest of
 # AMD's or Intel's chipset parts: the chipset package installs them together), the wired and Wi-Fi
 # network adapters and the onboard sound. Windows Update rarely brings newer ones; the board maker
-# (or AMD, Intel, Realtek) does. Each: @{ Kind; Name; Version; Date }.
+# (or AMD, Intel, Realtek) does. (Intel dates its chipset files 1968 on purpose: those say nothing.) Each: @{ Kind; Name; Version; Date }.
 function Select-BoardDrivers($Drivers) {
-    $rows = @($Drivers | Where-Object { $_.DriverDate -and $_.DeviceName -and "$($_.DriverProviderName)" -notmatch '^Microsoft' })
+    $rows = @($Drivers | Where-Object { $_.DriverDate -and ([datetime]$_.DriverDate).Year -ge 2000 -and $_.DeviceName -and "$($_.DriverProviderName)" -notmatch '^Microsoft' })
     $chipset = @($rows | Where-Object { $_.DeviceClass -eq 'SYSTEM' -and "$($_.DriverProviderName) $($_.Manufacturer)" -match 'AMD|Advanced Micro|Intel' -and
         $_.DeviceName -match 'SMBus|PSP|GPIO|Chipset|Management Engine|Serial IO|I2C|PCI\b|Platform|Power Management|PPM' } |
         Sort-Object { [datetime]$_.DriverDate } -Descending | Select-Object -First 1)
@@ -137,6 +144,11 @@ function Select-BoardDrivers($Drivers) {
             $_.DeviceName -notmatch 'AMD High Definition|NVIDIA|Intel\(R\) Display|Streaming|Steam|Virtual|Voicemeeter|VB-Audio|Oculus|Sonar' })) {
         [pscustomobject]@{ Kind = 'Sound'; Name = "$($a.DeviceName)"; Version = "$($a.DriverVersion)"; Date = [datetime]$a.DriverDate }
     }
+}
+
+# What to do about drive encryption before changing something in the BIOS.
+function Get-BitLockerAdvice {
+    "If the drive is encrypted (BitLocker or 'Device encryption'), make sure you have the recovery key (https://aka.ms/myrecoverykey), then pause it in a terminal opened as administrator: manage-bde -protectors -disable $env:SystemDrive -RebootCount 3 (it comes back on after 3 restarts)."
 }
 
 # How to update the BIOS on a board from $Maker (the PC's or the board's maker), step by step:
@@ -157,7 +169,8 @@ function Get-BiosUpdateSteps([string]$Maker, [string]$Model, [string]$Version) {
             "  How to update it:"
             "    1. $look"
             '    2. Download the newest BIOS and read its notes: some need an older one first.'
-            '    3. Plug in the charger (on a laptop), close everything, run it, and let the PC restart by itself - don''t turn it off.')
+            "    3. $(Get-BitLockerAdvice)"
+            '    4. Plug in the charger (on a laptop), close everything, run it, and let the PC restart by itself - don''t turn it off.')
     }
     @(
         "  How to update it ($($tool.Name)):"
@@ -165,7 +178,7 @@ function Get-BiosUpdateSteps([string]$Maker, [string]$Model, [string]$Version) {
         '    2. Read the notes of the newest one: some need an older one first, or a newer chipset driver.'
         "    3. Unzip it to a USB stick formatted FAT32, in $($tool.Folder)."
         '    4. Write down what you changed in the BIOS (XMP/EXPO memory speed, fan curves, boot order, Secure Boot, virtualization): an update puts it all back to the defaults.'
-        '    5. If BitLocker is on, suspend it first (manage-bde -protectors -disable C:), or Windows asks for the recovery key.'
+        "    5. $(Get-BitLockerAdvice)"
         "    6. Restart and open $($tool.Name): $($tool.Key). Pick the file and let it finish - don't turn the PC off."
         '    7. In the BIOS, load the defaults, then set back what you wrote down.')
 }

@@ -25,7 +25,7 @@ BeforeAll {
     }
     # PSWindowsUpdate may not be installed: stand-ins with its parameters, for Pester to mock.
     foreach ($f in 'Install-WindowsUpdate', 'Get-WindowsUpdate') {
-        Set-Item "function:global:$f" -Value { [CmdletBinding()] param([switch]$AcceptAll, [switch]$IgnoreReboot, $NotCategory, $NotKBArticleID) }
+        Set-Item "function:global:$f" -Value { [CmdletBinding()] param([switch]$AcceptAll, [switch]$IgnoreReboot, $UpdateType, $NotKBArticleID) }
         $script:standIns += $f
     }
 
@@ -156,6 +156,11 @@ Describe 'winget apps' {
         $r.Note | Should -Be '1 updated, skipped (signer changed): Foo.Bar'
         @($r.Output -like "WARNING: Foo: its installer is signed by 'Someone Else', last time by 'Foo Ltd'*") | Should -HaveCount 1
         @(Get-FakeCalls winget | Where-Object { $_ -like 'winget upgrade --id Foo.Bar*' }) | Should -HaveCount 0
+        (Get-Content -LiteralPath (Join-Path $logs 'state\installer-signers.json') -Raw | ConvertFrom-Json).'Foo.Bar' | Should -Be 'Foo Ltd'
+        # The same day again: still not. A day later the new signer is accepted.
+        (Invoke-StepBody $step @{ Settings = (Get-Settings @{ CheckInstallerSigners = $true }); LogRoot = $logs }).Note | Should -Be '1 updated, skipped (signer changed): Foo.Bar'
+        '{"Foo.Bar":{"Signer":"Someone Else","Since":"2026-01-01"}}' | Set-Content -LiteralPath (Join-Path $logs 'state\installer-signers-changed.json')
+        (Invoke-StepBody $step @{ Settings = (Get-Settings @{ CheckInstallerSigners = $true }); LogRoot = $logs }).Note | Should -Be '2 updated'
         (Get-Content -LiteralPath (Join-Path $logs 'state\installer-signers.json') -Raw | ConvertFrom-Json).'Foo.Bar' | Should -Be 'Someone Else'
     }
     It 'has nothing to do when nothing is waiting' {
@@ -164,17 +169,24 @@ Describe 'winget apps' {
         $r.Note | Should -Be 'nothing to update'
         $r.ExitCode | Should -Be 0
     }
-    It 'pins WingetExclude packages during the run only' {
-        Set-Fake winget { $global:LASTEXITCODE = 0 }
-        [void](Invoke-StepBody $step @{ Settings = (Get-Settings @{ WingetExclude = @('Keep.Me') }); LogRoot = $logs })
-        $calls = Get-FakeCalls winget
-        $calls[0] | Should -BeLike 'winget pin add --id Keep.Me *'
-        $calls[1] | Should -BeLike 'winget upgrade --include-unknown *'
-        $calls[-1] | Should -BeLike 'winget pin remove --id Keep.Me *'
+    It 'leaves WingetExclude packages alone, without touching their pins' {
+        Set-Fake winget { if ($args -contains '--id') { 'Successfully installed'; $global:LASTEXITCODE = 0 } else { $global:WingetList; $global:LASTEXITCODE = 0 } }
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings @{ WingetExclude = @('Foo.Bar') }); LogRoot = $logs }
+        $r.Note | Should -Be '1 updated'
+        @($r.Output -like 'Leaving Foo at *') | Should -HaveCount 1
+        @(Get-FakeCalls winget | Where-Object { $_ -like '*pin*' -or $_ -like '*--id Foo.Bar*' }) | Should -BeNullOrEmpty
+    }
+    It 'starts no new app when most of its time is gone' {
+        Set-Fake winget { if ($args -contains '--id') { [Threading.Thread]::Sleep(700); 'Successfully installed'; $global:LASTEXITCODE = 0 } else { $global:WingetList; $global:LASTEXITCODE = 0 } }
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings @{ StepTimeouts = @{ 'winget apps' = 0.01 } }); LogRoot = $logs }
+        $r.Note | Should -Be '1 updated, 1 left for the next run'
+        $r.ExitCode | Should -Be 0
     }
     It 'checks how many upgrades are available' {
-        Set-Fake winget { 'Name  Id  Version  Available'; '2 upgrades available.' }
+        Set-Fake winget { $global:WingetList; $global:LASTEXITCODE = 0 }
         (Invoke-StepBody $step @{ Settings = (New-TestSettings) } -Check).Note | Should -Be '2 available'
+        Set-Fake winget { 'Failed when opening source(s)'; $global:LASTEXITCODE = -1978335217 }
+        (Invoke-StepBody $step @{ Settings = (New-TestSettings) } -Check).Note | Should -Be "couldn't check"
     }
 }
 
@@ -486,6 +498,8 @@ Describe 'Browsers' {
 
 Describe 'Node.js' {
     It 'checks whether a newer LTS line is out' {
+        Mock Get-NodeFolder { Join-Path $env:ProgramFiles 'nodejs' }
+        Mock Get-KeptPackages { }
         Set-Fake node { 'v20.5.0' }
         Set-Fake winget { 'Found Node.js LTS [OpenJS.NodeJS.LTS]'; 'Version: 24.11.1' }
         (Invoke-StepBody (Get-TestStep 'Node.js') -Check).Note | Should -Be '20.5.0 -> 24.11.1 (LTS) available'
@@ -508,16 +522,31 @@ Describe 'pip' {
             $a = $args -join ' '
             if ($a -like '-c *sysconfig*') { $global:site }
             elseif ($a -eq '-m pip --version') { 'pip 24.0 from somewhere'; '' }   # newer pip adds a blank line
+            elseif ($a -like '-m pip list --format=json --exclude-editable*') {
+                $v = if ($global:pipDone) { '2.32.0', '14.0' } else { '2.31.0', '13.0' }
+                '[{"name":"requests","version":"' + $v[0] + '"},{"name":"rich","version":"' + $v[1] + '"},{"name":"idna","version":"3.0"},{"name":"pip","version":"24.0"}]'
+            }
+            elseif ($a -like '-m pip install --upgrade -r *') { $global:pipFile = @(Get-Content -LiteralPath $args[-1]); if ($global:pipFails) { $global:LASTEXITCODE = 1 } else { $global:pipDone = $true } }
+            elseif ($a -eq '-m pip install --upgrade rich' -and $global:pipFails) { $global:LASTEXITCODE = 1 }
+            elseif ($a -eq '-m pip install --upgrade requests') { }
             elseif ($a -like '-m pip list --outdated*') { '[{"name":"requests","version":"2.31.0","latest_version":"2.32.0"},{"name":"rich","version":"13.0","latest_version":"14.0"}]' }
         }
     }
-    AfterAll { Remove-Variable site -Scope Global -ErrorAction SilentlyContinue }
+    BeforeEach { $global:pipDone = $false; $global:pipFails = $false; $global:pipFile = $null }
+    AfterAll { Remove-Variable site, pipDone, pipFails, pipFile -Scope Global -ErrorAction SilentlyContinue }
 
     It 'removes broken leftovers and upgrades every outdated package' {
         $r = Invoke-StepBody $step @{ Python = 'fakepython'; Settings = (New-TestSettings) }
         $r.Note | Should -Be 'removed 1 broken leftovers, 2 packages upgraded'
         Test-Path (Join-Path $global:site '~equests') | Should -BeFalse
-        Get-FakeCalls fakepython | Should -Contain 'fakepython -m pip install --upgrade requests rich'
+        # All that's installed goes along, so that pip sees what each needs.
+        @($global:pipFile | Sort-Object) | Should -Be @('idna', 'requests', 'rich')
+    }
+    It 'goes on one at a time when pip refuses them all together, and names what failed' {
+        $global:pipFails = $true
+        $r = Invoke-StepBody $step @{ Python = 'fakepython'; Settings = (New-TestSettings) }
+        $r.Note | Should -BeLike '*failed: rich'
+        $r.ExitCode | Should -Be 1
     }
     It 'only upgrades pip itself when UpgradeAllPipPackages is off' {
         [void](Invoke-StepBody $step @{ Python = 'fakepython'; Settings = (New-TestSettings @{ UpgradeAllPipPackages = $false }) })
@@ -529,7 +558,7 @@ Describe 'pip' {
     }
     It 'leaves the packages in KeepPackages, and pip itself, as they are' {
         $r = Invoke-StepBody $step @{ Python = 'fakepython'; Settings = (New-TestSettings @{ KeepPackages = @('requests', 'pip') }) }
-        Get-FakeCalls fakepython | Should -Contain 'fakepython -m pip install --upgrade rich'
+        @($global:pipFile | Sort-Object) | Should -Be @('idna', 'requests==2.31.0', 'rich')
         Get-FakeCalls fakepython | Should -Not -Contain 'fakepython -m pip install --upgrade pip'
         $r.Output | Should -Contain 'Keeping requests 2.31.0 (KeepPackages).'
     }
@@ -566,10 +595,11 @@ Describe 'Docker cleanup' {
         Set-Fake docker {
             $global:LASTEXITCODE = 0
             $global:dockerCalls += ($args -join ' ')
+            if ($args[0] -eq 'context') { 'npipe:////./pipe/dockerDesktopLinuxEngine' }
             if ($args[0] -eq 'image') { 'Total reclaimed space: 1.2GB' } elseif ($args[0] -eq 'builder') { 'Total reclaimed space: 300MB' }
         }
         (Invoke-StepBody $step @{ Settings = (New-TestSettings @{}) }).Note | Should -Be 'reclaimed 1.2GB images, 300MB build cache'
-        $global:dockerCalls | Should -Be @('info', 'image prune -f', 'builder prune -f')
+        $global:dockerCalls | Select-Object -Skip 1 | Should -Be @('info', 'image prune -f', 'builder prune -f')
     }
     It 'also removes stopped containers and networks only when DockerPruneAll is on' {
         $global:dockerCalls = @()
@@ -579,7 +609,13 @@ Describe 'Docker cleanup' {
             if ($args[0] -eq 'system') { 'Total reclaimed space: 2GB' }
         }
         (Invoke-StepBody $step @{ Settings = (New-TestSettings @{ DockerPruneAll = $true }) }).Note | Should -Be 'reclaimed 2GB'
-        $global:dockerCalls | Should -Be @('info', 'system prune -f')
+        $global:dockerCalls | Select-Object -Skip 1 | Should -Be @('info', 'system prune -f')
+    }
+    It "leaves another computer's Docker alone" {
+        Set-Fake docker { $global:LASTEXITCODE = 0; if ($args[0] -eq 'context') { 'ssh://me@server' } }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ DockerPruneAll = $true }) }
+        $r.Note | Should -Be 'skipped (Docker is set to another computer)'
+        @(Get-FakeCalls docker) | Should -HaveCount 1
     }
     It 'fails when a prune fails' {
         Set-Fake docker { $global:LASTEXITCODE = if ($args[0] -eq 'builder') { 1 } else { 0 } }
@@ -668,7 +704,7 @@ Describe 'Windows Update' {
     }
     It 'leaves out drivers and the KBs in the settings' {
         [void](Invoke-StepBody $step @{ Settings = (New-TestSettings @{ WindowsUpdateSkipDrivers = $true; WindowsUpdateSkipKBs = @('KB5034441') }) })
-        Should -Invoke Install-WindowsUpdate -Times 1 -Exactly -ParameterFilter { $NotCategory -eq 'Drivers' -and $NotKBArticleID -contains '5034441' }
+        Should -Invoke Install-WindowsUpdate -Times 1 -Exactly -ParameterFilter { $UpdateType -eq 'Software' -and $NotKBArticleID -contains '5034441' }
     }
     It 'checks without installing' {
         (Invoke-StepBody $step @{ Settings = (New-TestSettings) } -Check).Note | Should -Be '1 available'
@@ -694,7 +730,7 @@ Describe 'System file check' {
         Mock sfc.exe { 'Windows Resource Protection found corrupt files but was unable to fix some of them.' }
         $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
         $r.Note | Should -Be 'damaged files left unrepaired'
-        $r.Output -match '^WARNING: SFC found damaged files' | Should -Not -BeNullOrEmpty
+        $r.Output -match '^WARNING: Windows has damaged files' | Should -Not -BeNullOrEmpty
     }
     It "skips DISM's repair when its quick check finds the store fine" {
         Mock Dism.exe { 'No component store corruption detected.'; $global:LASTEXITCODE = 0 }
@@ -1058,6 +1094,7 @@ Describe 'Graphics driver and BIOS' {
         $dell = @(Get-BiosUpdateSteps 'Dell Inc.' 'XPS 13' '1.2')
         $dell[0] | Should -Be '  How to update it:'
         ($dell -join "`n") | Should -Match 'run it'
+        ($dell -join "`n") | Should -Match 'BitLocker.*recovery key'
     }
     It 'knows where makers put their downloads' {
         Get-GraphicsDriverPage 'AMD Radeon RX 6600' | Should -BeLike '*amd.com*'

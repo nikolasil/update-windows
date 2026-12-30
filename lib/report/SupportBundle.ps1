@@ -8,13 +8,16 @@ function Test-PrivateSetting([string]$Name) { $Name -match 'Url$|Token|Password|
 
 # A text without what is private in it: the values in $Private, addresses of notification services, what follows
 # "token=" and the like, and the names of this user and PC.
-function Hide-PrivateText([string]$Text, [string[]]$Private) {
+# $Wifi: names of Wi-Fi networks. Each also as it's written in a link or a web page.
+function Hide-PrivateText([string]$Text, [string[]]$Private, [string[]]$Wifi) {
+    $forms = { param($t) @($t, [uri]::EscapeDataString($t), [Net.WebUtility]::HtmlEncode($t)) | Select-Object -Unique }
     $out = '(private - left out)'
-    foreach ($p in $Private) { $Text = $Text.Replace($p, $out) }
+    foreach ($p in $Private) { foreach ($f in & $forms $p) { $Text = $Text.Replace($f, $out) } }
     $Text = $Text -replace '(?i)https?://(?:ntfy\.sh|hooks\.slack\.com|(?:\w+\.)?discord(?:app)?\.com/api/webhooks|api\.telegram\.org)/[^\s"''<>)]+', $out
     $Text = $Text -replace '(?i)\b((?:[\w-]*[_-])?(?:token|password|passwd|pwd|secret|api-?key)=)[^\s"''<>&;]+', "`$1$out"
-    foreach ($n in @(@($env:USERPROFILE, '%USERPROFILE%'), @($env:USERNAME, '(user)'), @($env:COMPUTERNAME, '(this PC)'))) {
-        if ("$($n[0])".Length -ge 3) { $Text = $Text -replace "(?i)(?<![\w-])$([regex]::Escape($n[0]))(?![\w-])", $n[1] }
+    foreach ($n in @(@($env:USERPROFILE, '%USERPROFILE%'), @((Split-Path "$env:USERPROFILE" -Leaf), '(user)'), @($env:USERNAME, '(user)'), @($env:COMPUTERNAME, '(this PC)')) + @($Wifi | ForEach-Object { , @($_, '(Wi-Fi)') })) {
+        if ("$($n[0])".Length -lt 3) { continue }
+        foreach ($f in & $forms "$($n[0])") { $Text = $Text -replace "(?i)(?<![\w-])$([regex]::Escape($f))(?![\w-])", $n[1] }
     }
     $Text
 }
@@ -28,10 +31,18 @@ function Export-SupportBundle([string]$LogRoot, [hashtable]$Settings, [datetime]
     $newest = { param($dir, $filter) Get-ChildItem -LiteralPath (Join-Path $LogRoot $dir) -Recurse -File -Filter $filter -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1 }
     $history = Join-Path $LogRoot 'history.csv'
     $rows = if (Test-Path -LiteralPath $history) { @(Import-Csv -LiteralPath $history) } else { @() }
-    $transcript = & $newest 'Full run' '*.log'
+    $transcripts = @(Get-ChildItem -LiteralPath (Join-Path $LogRoot 'Full run') -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue | Sort-Object Name)
+    $transcript = $transcripts | Select-Object -Last 1
     if (-not $rows.Count -and -not $transcript) { return $null }
 
     $files = [ordered]@{}   # name in the zip -> file
+    # The last run's (it starts a moment after the time in the history), and the newest when that is another one: a
+    # check, or a run still going on.
+    if ($rows.Count) {
+        $start = "$(($rows | Sort-Object Run | Select-Object -Last 1).Run)" -replace ' ', '_' -replace ':', ''
+        $of = $transcripts | Where-Object { $_.BaseName -ge $start } | Select-Object -First 1
+        if ($of) { $files["Full run - $($of.Name)"] = $of.FullName }
+    }
     if ($transcript) { $files["Full run - $($transcript.Name)"] = $transcript.FullName }
     $report = & $newest 'Report' '*.html'
     if ($report) { $files["Report - $($report.Name)"] = $report.FullName }
@@ -50,11 +61,16 @@ function Export-SupportBundle([string]$LogRoot, [hashtable]$Settings, [datetime]
 
     # Private values, to blank wherever they turn up.
     $private = @($Settings.Keys | Where-Object { (Test-PrivateSetting $_) -and "$($Settings[$_])".Length -ge 4 } | ForEach-Object { "$($Settings[$_])" })
+    $wifi = @()
+    try { $wifi = @(Import-Csv -LiteralPath (Join-Path $LogRoot 'trends.csv') -ErrorAction Stop | Where-Object { $_.Measure -like 'Wi-Fi*' -and $_.Item } | ForEach-Object { "$($_.Item)" } | Select-Object -Unique) } catch { }
     $stage = Join-Path ([IO.Path]::GetTempPath()) "update-windows-support-$PID-$(Get-Random)"
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
     try {
         foreach ($name in $files.Keys) {
-            $text = Hide-PrivateText ([IO.File]::ReadAllText($files[$name])) $private
+            # (Also while a run writes to it.)
+            $reader = New-Object IO.StreamReader ([IO.File]::Open($files[$name], 'Open', 'Read', 'ReadWrite, Delete'))
+            try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            $text = Hide-PrivateText $text $private $wifi
             [IO.File]::WriteAllText((Join-Path $stage ($name -replace '[\\/:*?"<>|]', '_')), $text, (New-Object Text.UTF8Encoding($true)))
         }
 

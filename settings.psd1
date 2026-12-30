@@ -201,7 +201,7 @@
     # ----- Time limits -----
 
     # A step is stopped if it runs longer than this many minutes, unless the step sets its own
-    # limit (Windows Update: 180, Disk cleanup: 90). Run "update.cmd -List" to see each limit.
+    # limit (Windows Update and winget apps: 180, Disk cleanup: 90). Run "update.cmd -List" to see each limit.
     StepTimeoutMinutes       = 60
     # Your own limits for particular steps, e.g. @{ 'winget apps' = 90 }.
     StepTimeouts             = @{}
@@ -243,7 +243,8 @@
     #   Telegram https://api.telegram.org/bot<token>/sendMessage?chat_id=<your chat id>
     PushNotifyUrl            = ''
     # When to send one: 'problems' (a step failed or the run was cancelled), 'always' or 'never'.
-    # The weekly summary and a health score drop are sent whatever this says.
+    # Results of a scheduled run that ends in QuietHours are not sent. The weekly summary is sent
+    # whatever this says.
     PushNotifyWhen           = 'problems'
     # A summary of the past week (runs, apps updated, free space, crashes, startup time) on the
     # first run on or after this day, as a Windows notification and a push notification (when

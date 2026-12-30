@@ -11,7 +11,7 @@
         $runs = Get-ProgramLastRunTimes
         if (-not $runs.Times.Count) { Set-StepNote "can't tell: Windows isn't keeping Prefetch records"; return }
         $apps = @(Get-InstalledProgramFolders | ForEach-Object {
-            $exes = @(Get-ChildItem -LiteralPath $_.Folder -Filter '*.exe' -File -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+            $exes = @(Get-ChildItem -LiteralPath $_.Folder -Filter '*.exe' -File -Recurse -Depth 4 -ErrorAction SilentlyContinue |
                 Where-Object { $_.Name -notmatch '^(unins\d*|uninstall.*|update.*|.*crash.*|.*helper.*)\.exe$' } | ForEach-Object Name)
             $_ | Add-Member -NotePropertyName Exes -NotePropertyValue $exes -PassThru
         })

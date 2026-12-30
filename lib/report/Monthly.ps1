@@ -48,9 +48,7 @@ function Write-MonthPage([string]$Month = (Get-Date -Format 'yyyy-MM')) {
     $changes = @(foreach ($r in @(Get-AppListRuns $Run.LogRoot | Where-Object { $_.Run.StartsWith($Month) -and $_.Before -and $_.After } | Sort-Object Run)) {
         Get-RunAppChanges $r
     })
-    $spacePath = Join-Path $Run.LogRoot 'disk-space.csv'
-    $space = if (Test-Path -LiteralPath $spacePath) { @(Import-Csv -LiteralPath $spacePath) } else { @() }
-    $s = Get-MonthSummary $Month @(Get-RunHistory) @(Get-TrendRows) $space $changes
+    $s = Get-MonthSummary $Month @(Get-RunHistory) @(Get-TrendRows) @(Get-DiskSpaceRows) $changes
     $title = ([datetime]"$Month-01").ToString('MMMM yyyy', [Globalization.CultureInfo]::InvariantCulture)
     $reports = Get-ReportLinks
     $h = { param($t) ConvertTo-HtmlText "$t" }

@@ -3,7 +3,7 @@
 # ----- Backups (steps\838-backups.ps1) -----
 
 # What backs up this PC: @{ OneDriveFolders (Desktop, Documents, Pictures when OneDrive backs them
-# up); FileHistory (on or not); SystemImage (when the newest Windows Backup image was made, or $null) }.
+# up); FileHistory (set up or not); FileHistoryLast (when it last saved your files, or $null when that isn't known); SystemImage (when the newest Windows Backup image was made, or $null) }.
 function Get-BackupState {
     $oneDrive = "$env:OneDrive"
     if (-not $oneDrive) { $oneDrive = (Get-ItemProperty 'HKCU:\Software\Microsoft\OneDrive\Accounts\Personal' -ErrorAction SilentlyContinue).UserFolder }
@@ -13,6 +13,14 @@ function Get-BackupState {
         if ($oneDrive -and $p -like "$oneDrive*") { $f[1] }
     })
     $fh = Test-Path (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\FileHistory\Configuration\Config1.xml')
+    $fhLast = $null
+    if ($fh) {
+        try {
+            $v = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\FileHistory' -ErrorAction SilentlyContinue).ProtectedUpToTime
+            if ($v) { $fhLast = [datetime]::FromFileTime([long]$v) }
+            if ($fhLast -gt (Get-Date) -or $fhLast -lt [datetime]'2012-01-01') { $fhLast = $null }   # Windows sometimes has nonsense there
+        } catch { $fhLast = $null }
+    }
     $image = $null
     try {
         foreach ($line in @(wbadmin get versions 2>$null)) {
@@ -23,7 +31,7 @@ function Get-BackupState {
         }
     } catch { }
     $global:LASTEXITCODE = 0
-    @{ OneDriveFolders = $folders; FileHistory = $fh; SystemImage = $image }
+    @{ OneDriveFolders = $folders; FileHistory = $fh; FileHistoryLast = $fhLast; SystemImage = $image }
 }
 
 # What to say about the backups (Get-BackupState): @{ Lines; Warning ($null when your files are
@@ -33,15 +41,20 @@ function Get-BackupFindings([hashtable]$State, [int]$MaxAgeDays, [datetime]$Now 
     $od = @($State.OneDriveFolders)
     if ($od.Count) { $lines += "OneDrive backs up: $($od -join ', ')."; if ($od -contains 'Documents') { $covered = $true } }
     else { $lines += "OneDrive doesn't back up Desktop, Documents or Pictures." }
-    if ($State.FileHistory) { $lines += 'File History is set up.'; $covered = $true } else { $lines += "File History isn't set up." }
+    $oldHistory = $State.FileHistory -and $State.FileHistoryLast -and ($Now - $State.FileHistoryLast).TotalDays -gt $MaxAgeDays
+    if ($State.FileHistory) {
+        $lines += if ($State.FileHistoryLast) { "File History last saved your files on $($State.FileHistoryLast.ToString('yyyy-MM-dd'))." } else { "File History is set up; when it last ran isn't known." }
+        if (-not $oldHistory) { $covered = $true }
+    } else { $lines += "File History isn't set up." }
     if ($State.SystemImage) {
         $age = [math]::Floor(($Now - $State.SystemImage).TotalDays)
         $lines += "The newest system image is from $($State.SystemImage.ToString('yyyy-MM-dd')) ($age days ago)."
         if ($age -le $MaxAgeDays) { $covered = $true }
     } else { $lines += 'No system image (Windows Backup) found.' }
     $warning = if (-not $covered) {
-        if ($State.SystemImage) { "The only backup is a system image from $($State.SystemImage.ToString('yyyy-MM-dd')), more than $MaxAgeDays days old. Make a new one, or turn on OneDrive folder backup or File History (Settings > Accounts > Windows backup)." }
-        else { 'Your files are not backed up: turn on OneDrive folder backup (Settings > Accounts > Windows backup) or File History, or copy them to another drive regularly.' }
+        if ($oldHistory) { "File History last saved your files on $($State.FileHistoryLast.ToString('yyyy-MM-dd')), more than $MaxAgeDays days ago: connect its drive, then Control Panel > System and Security > File History > Run now." }
+        elseif ($State.SystemImage) { "The only backup is a system image from $($State.SystemImage.ToString('yyyy-MM-dd')), more than $MaxAgeDays days old. Make a new one, or turn on OneDrive folder backup (Settings > Accounts > Windows backup) or File History (Control Panel > System and Security)." }
+        else { 'Your files are not backed up: turn on OneDrive folder backup (Settings > Accounts > Windows backup) or File History (Control Panel > System and Security), or copy them to another drive regularly.' }
     }
     @{ Lines = $lines; Warning = $warning }
 }
@@ -73,14 +86,21 @@ function Get-WindowsUpdateHistory([int]$Max = 300) {
 
 # The updates that keep failing ($Entries from Get-WindowsUpdateHistory): $MinFails or more failed
 # tries in the last $Days days, and none worked since. Each: Title, KB, Fails, LastTry, Code (like
-# 0x800F0922). An update is told apart by its KB number, or its title without one.
+# 0x800F0922). An update is told apart by its KB number, or its title without one; next month's of the same kind
+# ("2026-12 Cumulative Update for ...") replaces this month's, so when that worked this one doesn't matter any more.
 function Select-FailingUpdates($Entries, [int]$Days = 60, [int]$MinFails = 2, [datetime]$Now = (Get-Date)) {
     $cutoff = $Now.AddDays(-$Days)
     $recent = @($Entries | Where-Object { $_.Date -ge $cutoff })
+    $family = { param($t) if ($t -match '^\d{4}-\d{2}\b') { ($t -replace '^\d{4}-\d{2}\s*', '' -replace '\(?KB\d+\)?', '' -replace '\(\d+\.\d+\)', '' -replace '\s+', ' ').Trim() } }
+    $worked = @{}   # kind -> when one last worked
+    foreach ($e in $recent) { if ($e.ResultCode -in 2, 3) { $k = & $family $e.Title; if ($k -and (-not $worked[$k] -or $e.Date -gt $worked[$k])) { $worked[$k] = $e.Date } } }
     foreach ($g in @($recent | Group-Object { if ($_.Title -match 'KB\d+') { $Matches[0] } else { $_.Title } })) {
         $tries = @($g.Group | Sort-Object Date)
         $lastOk = @($tries | Where-Object { $_.ResultCode -in 2, 3 } | Select-Object -Last 1)
-        $fails = @($tries | Where-Object { $_.ResultCode -in 4, 5 -and (-not $lastOk.Count -or $_.Date -gt $lastOk[0].Date) })
+        $k = & $family $tries[-1].Title
+        $okAt = @(@($lastOk | ForEach-Object Date) + @($(if ($k) { $worked[$k] })) | Where-Object { $_ } | Sort-Object | Select-Object -Last 1)
+        # (5 without an error is one you cancelled.)
+        $fails = @($tries | Where-Object { ($_.ResultCode -eq 4 -or ($_.ResultCode -eq 5 -and $_.HResult)) -and (-not $okAt.Count -or $_.Date -gt $okAt[0]) })
         if ($fails.Count -lt $MinFails) { continue }
         $last = $fails[-1]
         [pscustomobject]@{
@@ -202,8 +222,21 @@ function Test-UnknownDnsServer([string]$Address) {
 # another network's (your router's, a well-known public one) are notes; unknown ones warnings.
 function Compare-NetworkRedirects($Old, $New) {
     $out = @(); $notes = @()
-    foreach ($h in @($New.Hosts)) { if (@($Old.Hosts) -notcontains $h) { $out += "New in the hosts file: $h" } }
-    foreach ($h in @($Old.Hosts)) { if ($h -and @($New.Hosts) -notcontains $h) { $out += "Gone from the hosts file: $h" } }
+    # (Sets: an ad blocker's hosts file has 100,000 lines or more.)
+    $set = { param($list) , (New-Object 'Collections.Generic.HashSet[string]' ([string[]]@($list | Where-Object { $_ })), ([StringComparer]::OrdinalIgnoreCase)) }
+    $was = & $set $Old.Hosts; $is = & $set $New.Hosts
+    $added = @(foreach ($h in @($New.Hosts)) { if ($h -and -not $was.Contains($h)) { $h } })
+    $gone = @(foreach ($h in @($Old.Hosts)) { if ($h -and -not $is.Contains($h)) { $h } })
+    # Lines that only block a site: many at once is an ad blocker's list; a few can be malware blocking antivirus sites.
+    $blocks = { param($h) $h -match '^(0\.0\.0\.0|127\.0\.0\.1|::1?)\s' }
+    $a = @($added | Where-Object { & $blocks $_ }).Count; $g = @($gone | Where-Object { & $blocks $_ }).Count
+    if ($a + $g -gt 10) {
+        $notes += "The hosts file blocks other sites than before: $a added, $g gone (an ad blocker's list does this)"
+        $added = @($added | Where-Object { -not (& $blocks $_) }); $gone = @($gone | Where-Object { -not (& $blocks $_) })
+    }
+    $lines = @(@($added | ForEach-Object { "New in the hosts file: $_" }) + @($gone | ForEach-Object { "Gone from the hosts file: $_" }))
+    $out += @($lines | Select-Object -First 20)
+    if ($lines.Count -gt 20) { $out += "... and $($lines.Count - 20) more changes in the hosts file" }
     $oldDns = @{}; foreach ($d in @($Old.Dns)) { if ("$d" -match '^(.+?): (.*)$') { $oldDns[$Matches[1]] = $Matches[2] } }
     foreach ($d in @($New.Dns)) {
         if ("$d" -match '^(.+?): (.*)$' -and $oldDns.ContainsKey($Matches[1]) -and $oldDns[$Matches[1]] -ne $Matches[2]) {
@@ -264,7 +297,7 @@ function Get-SecureBootAdvice([hashtable]$State) {
     } else {
         $lines += "This PC can use Secure Boot (it starts in UEFI mode from a GPT disk). In the BIOS ($key): turn CSM off if it's on, then Secure Boot on; if it asks for keys, choose Standard / install the default keys."
     }
-    $lines += 'With BitLocker on, suspend it first (Manage BitLocker > Suspend protection).'
+    $lines += "First: $(Get-BitLockerAdvice)"
     $lines
 }
 
@@ -313,7 +346,8 @@ function Get-NetworkFindings($Wifi, $Wired, $Router, $Internet, [int]$Drops) {
     foreach ($p in @(@($Router, 'router'), @($Internet, 'internet'))) {
         $s = $p[0]; if (-not $s) { continue }
         $lines += "Ping $($p[1]) ($($s.Target)): $(if ($null -ne $s.AvgMs) { "$($s.AvgMs) ms" } else { 'no answer' }), $($s.Lost) of $($s.Sent) lost"
-        if ($s.Lost -and $s.Lost -lt $s.Sent) { $warn += "$($s.Lost) of $($s.Sent) pings to the $($p[1]) were lost - the connection is unreliable." }
+        if ($s.Lost -ge 3 -and $s.Lost -lt $s.Sent)   # one or two is normal
+            { $warn += "$($s.Lost) of $($s.Sent) pings to the $($p[1]) were lost - the connection is unreliable." }
     }
     if ($Internet -and $null -ne $Internet.AvgMs) { $note += "ping $($Internet.AvgMs) ms" }
     elseif ($Internet) { $note += 'internet not answering' }
@@ -476,4 +510,11 @@ function Get-RestorePointSpace {
         $s = @(Get-CimInstance Win32_ShadowStorage -ErrorAction Stop | Where-Object { $_.Volume.DeviceID -eq $volume })[0]
         if ($s) { [math]::Round([math]::Min([double]$s.MaxSpace, 1PB) / 1GB, 1) }   # no limit is a huge number
     } catch { }
+}
+
+# The names of antivirus programs other than Defender that are on, or $null.
+function Get-OtherAntivirus {
+    $names = @(Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction SilentlyContinue |
+        Where-Object { ('{0:x6}' -f $_.productState).Substring(2, 2) -in '10', '11' -and $_.displayName -notmatch 'Defender' } | ForEach-Object displayName | Select-Object -Unique)
+    if ($names.Count) { $names -join ', ' }
 }

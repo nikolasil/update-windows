@@ -170,12 +170,44 @@ function Set-UnusedAppsView($Ui, [hashtable]$State) {
     })
 }
 
+# Runs a helper ($Command, with $Parameters) in the background while the window waits: it can still be moved, and
+# closing it ends the work ($Command has to take -Stop). Returns what it gives.
+function Invoke-UiJob($Ui, [string]$Command, [hashtable]$Parameters) {
+    $stop = New-Object Threading.CancellationTokenSource
+    $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript('param($Helpers, $Command, $Parameters) . $Helpers; & $Command @Parameters').AddArgument((Join-Path $PSScriptRoot 'StepHelpers.ps1')).AddArgument($Command).AddArgument($Parameters + @{ Stop = $stop.Token })
+    $shown = $Ui.Window.IsVisible
+    Set-UiBusy $Ui $true
+    try {
+        $job = $ps.BeginInvoke()
+        while (-not $job.IsCompleted) {
+            Update-UiNow
+            if ($shown -and -not $Ui.Window.IsVisible) { $stop.Cancel(); $shown = $false }
+            [void]$job.AsyncWaitHandle.WaitOne(30)
+        }
+        $ps.EndInvoke($job)
+    } finally { Set-UiBusy $Ui $false; $ps.Dispose(); $rs.Dispose(); $stop.Dispose() }
+}
+
 # Runs an uninstall command (from ConvertTo-UninstallCommand) and waits for it, except for a link
 # (steam://...), which hands it to the app that owns it.
-function Start-Uninstall([hashtable]$Command) {
-    if ($Command.Url) { Start-Process $Command.Url; return }
-    if ("$($Command.Arguments)".Trim()) { Start-Process -FilePath $Command.File -ArgumentList $Command.Arguments -Wait -ErrorAction Stop }
-    else { Start-Process -FilePath $Command.File -Wait -ErrorAction Stop }
+# $App: it waits until that one's uninstaller has closed, and what it started (many go on in a copy of themselves,
+# for as long as the app is still there; 15 minutes at most). $Ui stays drawn and open meanwhile.
+function Start-Uninstall([hashtable]$Command, $Ui, $App) {
+    if ($Command.Url) { Open-AsUser $Command.Url; return }   # not as administrator
+    $how = @{ FilePath = $Command.File; PassThru = $true; ErrorAction = 'Stop' }
+    if ("$($Command.Arguments)".Trim()) { $how.ArgumentList = $Command.Arguments }
+    $p = Start-Process @how
+    if (-not $p) { return }
+    if ($Ui) { $Ui.Stays = $true; Set-UiBusy $Ui $true }
+    try {
+        while (-not $p.HasExited) { if ($Ui) { Update-UiNow }; Start-Sleep -Milliseconds 200 }
+        $until = (Get-Date).AddMinutes(15)
+        while ((Get-Date) -lt $until -and $App -and (Get-CurrentUninstall $App) -and @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" -ErrorAction SilentlyContinue).Count) {
+            for ($i = 0; $i -lt 5; $i++) { if ($Ui) { Update-UiNow }; Start-Sleep -Milliseconds 200 }
+        }
+    } finally { if ($Ui) { Set-UiBusy $Ui $false; $Ui.Stays = $false } }
 }
 
 function Show-UnusedApps([string]$Root) {
@@ -190,18 +222,23 @@ function Show-UnusedApps([string]$Root) {
         $started = @(); $skipped = @()
         foreach ($app in $picked) {
             $name = "$($app.Name)"
-            $command = ConvertTo-UninstallCommand $app.Uninstall
+            $now = Get-CurrentUninstall $app
+            if (-not $now) { $skipped += "$name (it isn't as the list has it any more: the next run looks again)"; continue }
+            $command = ConvertTo-UninstallCommand $now.Text
             if (-not $command) { $skipped += "$name (it has no uninstaller of its own: try Windows Settings > Apps > Installed apps)"; continue }
             # (Several: No goes on with the next one, Cancel stops.)
             $several = $picked.Count -gt 1
-            $answer = Show-MenuQuestion $ui "Uninstall $name ($(Format-Size ([double]$app.Bytes)))?`n`nIts own uninstaller opens: follow it there. To get the app back you'd install it again." $(if ($several) { 'YesNoCancel' } else { 'YesNo' }) 'Warning' -Yes 'Uninstall' -No $(if ($several) { 'Skip this one' } else { 'Cancel' })
+            $how = if ($now.User) { "It is installed for you only: Windows' list of installed apps opens. Uninstall it there." }
+                   else { "Its own uninstaller opens: follow it there. It starts $(if ($command.Url) { $command.Url } else { $command.File })." }
+            $answer = Show-MenuQuestion $ui "Uninstall $name ($(Format-Size ([double]$app.Bytes)))?`n`n$how To get the app back you'd install it again." $(if ($several) { 'YesNoCancel' } else { 'YesNo' }) 'Warning' -Yes 'Uninstall' -No $(if ($several) { 'Skip this one' } else { 'Cancel' })
             if ($answer -eq 'Cancel') { break }
             if ($answer -ne 'Yes') { continue }
+            if ($now.User) { Open-AsUser 'ms-settings:appsfeatures'; $started += $name; continue }
             if (-not $started.Count) {
                 Set-UiBusy $ui $true
                 try { [void](New-SafetyRestorePoint "uninstalling $name") } finally { Set-UiBusy $ui $false }
             }
-            try { Start-Uninstall $command; $started += $name } catch { $skipped += "$name ($_)" }
+            try { Start-Uninstall $command $ui $app; $started += $name } catch { $skipped += "$name ($_)" }
         }
         $before = @($box.State.Apps | ForEach-Object Name)
         $box.State = Select-StillInstalledApps $box.State
@@ -465,7 +502,9 @@ function New-StartupAppsForm($Apps) {
         @{ Title = 'Starts for'; Width = 190 }
         @{ Title = 'What it runs'; Width = '*' })
     $ui.Empty.Text = 'Nothing starts with Windows.'
-    $ui.Note.Text = "The same switches as Task Manager's Startup apps; you can switch anything back on here. A scheduled task that's off doesn't run at its other times either."
+    $ui.Note.Text = "Apps from the Microsoft Store aren't in this list: Store apps opens their switches in Windows Settings. You can switch anything back on here. A scheduled task that's off doesn't run at its other times either."
+    $ui.StoreButton = Add-UiBarButton $ui 'Store apps...'
+    Add-UiHandler $ui.StoreButton 'Click' { Open-AsUser 'ms-settings:startupapps' } 'What starts with Windows'
     $ui.ApplyButton = Add-UiBarButton $ui 'Apply' -Accent
     $ui.CountText = {
         $n = @(Get-StartupChanges $Ui.Rows).Count
@@ -482,7 +521,7 @@ function New-StartupAppsForm($Apps) {
 function Set-StartupAppsView($Ui, $Apps) {
     $apps = @($Apps | Sort-Object { -not $_.Enabled }, { $_.Where }, { $_.Name })
     $on = @($apps | Where-Object Enabled).Count
-    $Ui.Summary.Text = if ($apps.Count) { "$on of $($apps.Count) start with Windows. Switch off what you don't need: it stays installed and works when you open it. Not sure? Leave it on." }
+    $Ui.Summary.Text = if ($apps.Count) { "$on of the $($apps.Count) listed here start with Windows. Switch off what you don't need: it stays installed and works when you open it. Not sure? Leave it on." }
     Set-UiRows $Ui @(foreach ($a in $apps) { New-UiRow @("$($a.Name)", (Format-StartupWhere $a.Where), "$($a.Command)") -Data $a -Ticked:([bool]$a.Enabled) -Tip "$($a.Command)" })
 }
 
@@ -549,7 +588,7 @@ function Set-ReinstallView($Ui, $Entry) {
     $dir = if ($Entry.After) { $Entry.After } else { $Entry.Before }
     $Ui.Sources.Children.Clear()
     foreach ($c in @(Get-ReinstallCommands $dir ([bool]$Ui.SameBox.IsChecked))) {
-        $box = New-WindowCheckBox "$(Format-ListSource $c.Source): $($c.Count)" $true
+        $box = New-WindowCheckBox "$(Format-ListSource $c.Source): $($c.Count)$(if ($c.LeftOut) { " ($($c.LeftOut) left out: odd names)" })" $true
         $box.Tag = $c; $box.MinHeight = 32
         Add-UiHandler $box 'Click' { param($Source) Update-ReinstallPreview (Get-UiRoot $Source) } 'Install from lists'
         [void]$Ui.Sources.Children.Add($box)
@@ -611,7 +650,7 @@ function New-LogForm($Logs) {
     Add-UiHandler $ui.FixButton 'Click' { param($Source) Open-AsUser $Source.Tag } 'Step logs'
     $ui.AgainButton = Add-UiBarButton $ui 'Run this step again'
     Set-ButtonTip $ui.AgainButton 'Starts a run of this step only, in its own window'
-    Add-UiHandler $ui.AgainButton 'Click' { param($Source) Start-App $AppRoot @('-Window', 'Run', '-Only', "$((Get-UiRoot $Source).Steps.SelectedItem)") } 'Step logs'
+    Add-UiHandler $ui.AgainButton 'Click' { param($Source) Start-App $AppRoot @('-Window', 'Run', '-Only', ("$((Get-UiRoot $Source).Steps.SelectedItem)" -replace ',', '?')) } 'Step logs'
     Set-FirstFocus $ui $ui.Steps
     $ui
 }
@@ -634,12 +673,13 @@ function Set-LogButtons($Ui) {
     $Ui.AgainButton.Visibility = if ((Get-StepHelp $step) -and $step -ne 'Disk cleanup') { 'Visible' } else { 'Collapsed' }
 }
 
-# Shows the first warning of the log's last run, when it has one, instead of the top.
+# Shows the first warning or error of the log's last run, or where that run starts, instead of the top.
 function Show-FirstWarning($Ui) {
     $lines = @("$($Ui.Text.Text)" -split "`r`n")
-    $at = -1
-    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -like '===== Run started*') { $at = -1 } elseif ($at -lt 0 -and $lines[$i] -like 'WARNING: *') { $at = $i } }
-    if ($at -lt 0) { return }
+    $at = -1; $start = 0
+    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -like '===== Run started*') { $at = -1; $start = $i } elseif ($at -lt 0 -and $lines[$i] -match '^(WARNING|ERROR): ') { $at = $i } }
+    if ($at -lt 0) { $at = $start }   # the last run of the day
+    if ($at -le 0) { return }
     # From the end: it then stops with that line at the top.
     try { $Ui.Text.ScrollToEnd(); $Ui.Text.UpdateLayout(); $Ui.Text.ScrollToLine($at) } catch { }
 }
@@ -784,7 +824,7 @@ function Set-BiggestFilesView($Ui, $Files, [string]$Drive) {
     $f = @($Files | Where-Object { $_ })
     $Ui.Summary.Text = if ($f.Count) { "The $($f.Count) biggest files on $Drive (50 MB or more), $(Format-Size (Get-TotalBytes $f)) in all." }
     $Ui.Empty.Text = "No files of 50 MB or more on $Drive."
-    $Ui.Note.Text = if ($f.Count) { "Double-click one to see it in File Explorer; nothing is deleted here. Windows' own folders are left out. To clear a program's files, uninstall the program." }
+    $Ui.Note.Text = if ($f.Count) { "Double-click one to see it in File Explorer; nothing is deleted here. Windows' own folders, and OneDrive files that are only online, are left out. To clear a program's files, uninstall the program." }
     Set-UiRows $Ui @(foreach ($x in $f) {
         $path = "$($x.Path)"
         New-UiRow @([IO.Path]::GetFileName($path), [IO.Path]::GetDirectoryName($path), (Format-Size $x.Bytes), (Format-ListDate $x.Modified)) -Data $path -Tip $path `
@@ -802,9 +842,7 @@ function Show-BiggestFiles {
     Add-UiHandler $ui.ScanButton 'Click' {
         $drive = "$($ui.DriveBox.SelectedItem)"
         $ui.Summary.Text = "Looking at $drive ..."
-        Set-UiBusy $ui $true
-        try { Set-BiggestFilesView $ui @(Get-BiggestFiles "$drive\" -SkipApps:([bool]$ui.SkipBox.IsChecked)) $drive }
-        finally { Set-UiBusy $ui $false }
+        Set-BiggestFilesView $ui @(Invoke-UiJob $ui 'Get-BiggestFiles' @{ Root = "$drive\"; SkipApps = [bool]$ui.SkipBox.IsChecked }) $drive
     } 'Biggest files'
     Add-UiHandler $ui.OpenButton 'Click' { if ($ui.List.SelectedItem) { Show-FileInExplorer $ui.List.SelectedItem.Data } } 'Biggest files'
     # A double-click on a row, not on a header or the scroll bar.
@@ -829,7 +867,7 @@ function New-DuplicatesForm($State) {
     $ui.List.View.Columns[0].Header = $null
     $ui.AllBox = $null
     $ui.Empty.Text = "No duplicate files left from the last search.`nRuns look again every few days (`"$(Get-SettingTitle 'DuplicateFilesEveryDays')`" in the settings)."
-    $ui.Note.Text = 'Copies have the same size and the same content at the start, middle and end; the rest is not compared, so open one first if it matters. Program and game folders are left out.'
+    $ui.Note.Text = 'They look the same: the size, and the content at the start, middle and end. Before one goes, all of it is compared with the copy you keep. Program and game folders and OneDrive are left out.'
     $ui.RemoveButton = Add-UiBarButton $ui 'To the Recycle Bin...' -NeedsTicks
     Set-ButtonTip $ui.RemoveButton 'Sends the ticked copies to the Recycle Bin, after asking'
     Set-FirstFocus $ui $ui.List
@@ -884,7 +922,9 @@ function Show-DuplicateFiles {
         if ($last.Count) { Show-MenuMessage $ui "Nothing was removed. The copies you'd keep of these aren't there any more, so the ticked ones may be the last:`n$($last -join "`n")" 'Warning'; return }
         if ((Show-MenuQuestion $ui "Send $(Format-Count $ticked.Count 'copy' 'copies') to the Recycle Bin?`n`nYou can get them back from there until it's emptied." 'YesNo' 'Warning' -Yes 'To the Recycle Bin') -ne 'Yes') { return }
         $gone = @(); $failed = @()
-        foreach ($p in $ticked) { try { Remove-FileToRecycleBin $p; $gone += $p } catch { $failed += "${p}: $($_.Exception.Message)" } }
+        $Ui.Summary.Text = 'Comparing the files...'
+        $odd = @{}; foreach ($o in @(Invoke-UiJob $ui 'Compare-WithKeptCopy' @{ Groups = @($box.State.Groups); Ticked = $ticked })) { if ($o) { $odd["$($o.Path)"] = "$($o.Why)" } }
+        foreach ($p in $ticked) { if ($odd[$p]) { $failed += "${p}: $($odd[$p])"; continue }; try { Remove-FileToRecycleBin $p; $gone += $p } catch { $failed += "${p}: $($_.Exception.Message)" } }
         $box.State.Groups = @(Remove-PathsFromGroups $box.State.Groups $gone)
         Set-DuplicatesView $ui $box.State
         $unsaved = Save-WindowList { Save-StepState 'duplicate-files' $box.State }
@@ -904,6 +944,7 @@ function Show-MenuWindow([string]$Root, [string]$Action) {
     $item = Get-MenuItems $false | Where-Object { $_.Action -eq $Action } | Select-Object -First 1
     $msg = if ($item) { Invoke-MenuItem $item $Root @() } else { "No menu entry '$Action'." }
     if ($msg) { [void](Show-Message @("$msg", 'Update Windows')) }
+    Close-Splash   # what opened may be no window of ours
 }
 
 # ----- Dashboard (the PC's state at a glance) -----
@@ -911,7 +952,7 @@ function Show-MenuWindow([string]$Root, [string]$Action) {
 # What the dashboard shows: Health (the saved score, or $null), Fresh (a score worked out now from
 # the history and today's free space), LastRun ('yyyy-MM-dd HH:mm' or $null), LastResult ("all
 # OK", "2 with warnings", ...), Problems (@{ Step; Status; Note } of steps whose last result wasn't OK),
-# Drives (Get-DiskSpace).
+# Drives (Get-DiskSpace), NotChecked (Get-UncheckedAreas).
 function Get-DashboardData([string]$LogRoot, $History, $Drives, [hashtable]$Settings) {
     $rows = @($History)
     $last = if ($rows.Count) { ($rows | Sort-Object Run | Select-Object -Last 1).Run }
@@ -929,6 +970,7 @@ function Get-DashboardData([string]$LogRoot, $History, $Drives, [hashtable]$Sett
                          $note = @($rows | Where-Object { $_.Step -eq $step } | Sort-Object Run | Select-Object -Last 1)[0].Note
                          [pscustomobject]@{ Step = $step; Status = $latest[$step]; Note = "$note" } })
         Drives     = @($Drives)
+        NotChecked = @(Get-UncheckedAreas $latest $Settings)
     }
 }
 

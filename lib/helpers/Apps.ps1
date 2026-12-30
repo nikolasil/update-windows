@@ -17,12 +17,12 @@ function Get-SelfUpdatePlan([int]$Behind, [int]$Ahead, [bool]$Changed, [string]$
 # ----- Unused apps (steps\845-unused-apps.ps1) -----
 
 # When Windows last started each program, from its Prefetch files: @{ Times = exe name (upper case)
-# -> time; Since = the oldest file's time, as far back as it can tell }. Needs admin rights; empty
+# (its first 29 letters) -> time; Since = the oldest file's time, as far back as it can tell }. Needs admin rights; empty
 # when Prefetch is off.
 function Get-ProgramLastRunTimes([string]$Folder = (Join-Path $env:SystemRoot 'Prefetch')) {
     $times = @{}; $since = $null
     foreach ($f in @(Get-ChildItem -LiteralPath $Folder -Filter '*.pf' -File -ErrorAction SilentlyContinue)) {
-        if ($f.Name -notmatch '^(.+\.EXE)-[0-9A-F]{8}\.pf$') { continue }
+        if ($f.Name -notmatch '^(.+)-[0-9A-F]{8}\.pf$') { continue }   # (the name's first 29 letters only)
         $exe = $Matches[1].ToUpperInvariant()
         if (-not $times.ContainsKey($exe) -or $f.LastWriteTime -gt $times[$exe]) { $times[$exe] = $f.LastWriteTime }
         if (-not $since -or $f.LastWriteTime -lt $since) { $since = $f.LastWriteTime }
@@ -67,7 +67,7 @@ function Select-UnusedApps($Apps, [hashtable]$Times, $Since, [int]$Days, [dateti
         if (-not $exes.Count) { continue }
         if (Test-UnusedAppIgnored $a.Name $Ignore) { continue }
         if ($a.Installed -and $a.Installed -gt $cutoff) { continue }
-        $last = $exes | ForEach-Object { $Times["$_".ToUpperInvariant()] } | Where-Object { $_ } | Sort-Object | Select-Object -Last 1
+        $last = $exes | ForEach-Object { $k = "$_".ToUpperInvariant(); $Times[$k.Substring(0, [math]::Min(29, $k.Length))] } | Where-Object { $_ } | Sort-Object | Select-Object -Last 1
         if ($last -and $last -gt $cutoff) { continue }
         if (-not $last -and (-not $Since -or $Since -gt $cutoff)) { continue }
         [pscustomobject]@{ Name = $a.Name; LastUsed = $last; Bytes = [double]$a.Bytes; Uninstall = $a.Uninstall; Key = $a.Key }
@@ -88,6 +88,16 @@ function Save-UnusedAppsState([string]$Root, [hashtable]$State) {
         Set-Content -LiteralPath (Join-Path $dir 'unused-apps.json') -Encoding UTF8
 }
 
+# An app's uninstall command as the registry has it now (the saved list can be old, and any program can change it):
+# @{ Text; User (installed for you only, so any program of yours can change that too) }; $null when the app isn't there.
+function Get-CurrentUninstall($App) {
+    if ("$($App.Key)" -notmatch '^Microsoft\.PowerShell\.Core\\Registry::(HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER)\\SOFTWARE\\(WOW6432Node\\)?Microsoft\\Windows\\CurrentVersion\\Uninstall\\[^\\]+\z') { return $null }
+    $user = $Matches[1] -eq 'HKEY_CURRENT_USER'
+    $now = Get-ItemProperty -LiteralPath $App.Key -ErrorAction SilentlyContinue
+    if (-not $now -or "$($now.DisplayName)" -ne "$($App.Name)") { return $null }
+    @{ Text = "$($now.UninstallString)"; User = $user }
+}
+
 # How to run an app's uninstall command (from the registry): @{ Url } for a link such as
 # steam://uninstall/123, otherwise @{ File; Arguments }; Windows Installer's "/I{...}" (which opens
 # the repair screen in some apps) becomes "/X{...}". $null for an empty command.
@@ -103,42 +113,51 @@ function ConvertTo-UninstallCommand([string]$Text) {
 
 # ----- Reinstalling from a run's app lists (the menu) -----
 
+# Whether a package's name and version are only made of what names and versions are made of: they go into a command
+# that runs as administrator, and any program can change the lists they come from.
+function Test-PackageText([string]$Name, [string]$Version) { $Name -match '^[@\w][\w./+-]*\z' -and (-not $Version -or $Version -match '^\w[\w.+~!-]*\z') }
+
 # The commands that install what a saved app list folder ($Dir, before or after) holds: @{ Source;
-# Count; Command } per list. $SameVersions: the versions from then; otherwise the newest.
+# Count; Command; LeftOut (how many have an odd name or version) } per list. $SameVersions: the versions from then; otherwise the newest.
 function Get-ReinstallCommands([string]$Dir, [bool]$SameVersions) {
     $file = { param($n) Join-Path $Dir $n }
     $q = { param($s) "'$($s -replace "'", "''")'" }
+    $good = { param($list) @($list.Keys | Where-Object { Test-PackageText $_ $(if ($SameVersions) { "$($list[$_])" }) } | Sort-Object) }
     if (Test-Path -LiteralPath (& $file 'winget.json')) {
         $n = @((Read-AppList (& $file 'winget.json')).Keys).Count
         @{ Source = 'winget'; Count = $n; Command = "winget import -i $(& $q (& $file 'winget.json')) --ignore-unavailable --accept-package-agreements --accept-source-agreements$(if (-not $SameVersions) { ' --ignore-versions' })" }
     }
     if (Test-Path -LiteralPath (& $file 'chocolatey.config')) {
         $list = Read-AppList (& $file 'chocolatey.config')
-        $cmd = if ($SameVersions) { "choco install $(& $q (& $file 'chocolatey.config')) -y" } else { "choco install $(@($list.Keys | Sort-Object) -join ' ') -y" }
-        if ($list.Count) { @{ Source = 'Chocolatey'; Count = $list.Count; Command = $cmd } }
+        $cmd = if ($SameVersions) { "choco install $(& $q (& $file 'chocolatey.config')) -y" } else { "choco install $((& $good $list) -join ' ') -y" }
+        $n = if ($SameVersions) { $list.Count } else { @(& $good $list).Count }
+        if ($n) { @{ Source = 'Chocolatey'; Count = $n; Command = $cmd; LeftOut = $list.Count - $n } }
     }
     if (Test-Path -LiteralPath (& $file 'npm-global.json')) {
         $list = Read-AppList (& $file 'npm-global.json')
-        $names = @($list.Keys | Where-Object { $_ -notin 'npm', 'corepack' } | Sort-Object)
-        if ($names.Count) { @{ Source = 'npm'; Count = $names.Count; Command = 'npm install -g ' + (@($names | ForEach-Object { if ($SameVersions) { "$_@$($list[$_])" } else { $_ } }) -join ' ') } }
+        $all = @($list.Keys | Where-Object { $_ -notin 'npm', 'corepack' })
+        $names = @(& $good $list | Where-Object { $all -contains $_ })
+        if ($names.Count) { @{ Source = 'npm'; Count = $names.Count; LeftOut = $all.Count - $names.Count; Command = 'npm install -g ' + (@($names | ForEach-Object { if ($SameVersions) { "$_@$($list[$_])" } else { $_ } }) -join ' ') } }
     }
     if (Test-Path -LiteralPath (& $file 'vscode-extensions.txt')) {
         $list = Read-AppList (& $file 'vscode-extensions.txt')
-        $ids = @($list.Keys | Sort-Object)
-        if ($ids.Count) { @{ Source = 'VS Code extensions'; Count = $ids.Count; Command = (@($ids | ForEach-Object { "code --install-extension $(if ($SameVersions) { "$_@$($list[$_])" } else { $_ }) --force" }) -join "`n") } }
+        $ids = @(& $good $list)
+        if ($ids.Count) { @{ Source = 'VS Code extensions'; Count = $ids.Count; LeftOut = $list.Count - $ids.Count; Command = (@($ids | ForEach-Object { "code --install-extension $(if ($SameVersions) { "$_@$($list[$_])" } else { $_ }) --force" }) -join "`n") } }
     }
     foreach ($pip in @(Get-ChildItem -LiteralPath $Dir -Filter 'pip-*.txt' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
         $version = $pip.BaseName -replace '^pip-', ''
+        if ($version -notmatch '^\d+\.\d+t?(-\w+)?\z') { continue }
         $list = Read-AppList $pip.FullName
-        $names = @($list.Keys | Where-Object { $_ -notin 'pip', 'setuptools', 'wheel' } | Sort-Object)
+        $all = @($list.Keys | Where-Object { $_ -notin 'pip', 'setuptools', 'wheel' })
+        $names = @($all | Where-Object { $SameVersions -or (Test-PackageText $_) } | Sort-Object)
         if (-not $names.Count) { continue }
         $cmd = if ($SameVersions) { "py -$version -m pip install -r $(& $q $pip.FullName)" } else { "py -$version -m pip install $($names -join ' ')" }
-        @{ Source = "pip (Python $version)"; Count = $names.Count; Command = $cmd }
+        @{ Source = "pip (Python $version)"; Count = $names.Count; Command = $cmd; LeftOut = $all.Count - $names.Count }
     }
     if (Test-Path -LiteralPath (& $file 'powershell-modules.txt')) {
         $list = Read-AppList (& $file 'powershell-modules.txt')
-        $names = @($list.Keys | Sort-Object)
-        if ($names.Count) { @{ Source = 'PowerShell modules'; Count = $names.Count; Command = (@($names | ForEach-Object { "Install-Module $_$(if ($SameVersions) { " -RequiredVersion $($list[$_])" }) -Force -AllowClobber" }) -join "`n") } }
+        $names = @(& $good $list)
+        if ($names.Count) { @{ Source = 'PowerShell modules'; Count = $names.Count; LeftOut = $list.Count - $names.Count; Command = (@($names | ForEach-Object { "Install-Module $_$(if ($SameVersions) { " -RequiredVersion $($list[$_])" }) -Force -AllowClobber" }) -join "`n") } }
     }
 }
 
@@ -186,7 +205,12 @@ function Select-LeftoverFolders($Folders, $Gone, [string[]]$Installed) {
     $inUse = @{}
     foreach ($i in @($Installed)) { if ($i) { $k = & $key (Split-Path "$i" -Leaf); if ($k) { $inUse[$k] = $true } } }
     $goneKeys = @(foreach ($g in @($Gone)) { $k = & $key $g.Name; if ($k.Length -ge 4) { @{ Key = $k; Name = $g.Name } } })
+    # Every folder an installed program's path goes through: the maker's own ("JetBrains") holds its other programs too.
+    $paths = @($Installed | Where-Object { "$_" -match '^[A-Za-z]:\\' })
+    $parts = @{}; foreach ($p in $paths) { foreach ($n in @("$p" -split '\\' | Select-Object -Skip 1)) { if ($n) { $parts[$n] = $true } } }
     @(foreach ($f in @($Folders)) {
+        $under = $f.Path.TrimEnd('\') + '\'
+        if ($parts.ContainsKey("$($f.Name)") -or @($paths | Where-Object { "$_\".StartsWith($under, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
         $fk = & $key $f.Name
         if ($fk.Length -lt 4 -or $inUse.ContainsKey($fk)) { continue }
         # An installed program whose name starts with the folder's (e.g. "Adobe" for Adobe Reader), or the other way round.

@@ -7,6 +7,7 @@
 #             $Settings, $Results, $LogRoot, the functions in lib\StepHelpers.ps1 and its own Variables.
 #   Requires  commands that must exist, e.g. 'choco'; otherwise the step is left out
 #   When      scriptblock; the step is left out when it returns false (e.g. a setting is off)
+#   WhenNot   why it is left out then, in a few words (default: turned off in settings)
 #   Timeout   minutes before the step is stopped (StepTimeouts in settings.psd1 overrides it)
 #   Heavy     $true for a long, battery-hungry step: left out on battery (LightRunOnBattery)
 #   Parallel  $true for a check that only looks (changes nothing, needs no other step): checks
@@ -51,7 +52,7 @@ function Get-StepSkipReason([hashtable]$Step) {
     foreach ($tool in @($Step.Requires)) {
         if ($tool -and -not (Test-Tool $tool)) { return "$tool is not installed" }
     }
-    if ($Step.When -and -not (& $Step.When)) { return 'turned off in settings' }
+    if ($Step.When -and -not (& $Step.When)) { return $(if ($Step.WhenNot) { $Step.WhenNot } else { 'turned off in settings' }) }
     if ($Step.Heavy -and $Run.OnBattery -and $Run.Settings.LightRunOnBattery) { return 'on battery - waits for a run on the charger (LightRunOnBattery)' }
     $null
 }
@@ -83,11 +84,13 @@ function ConvertTo-CheckStep([hashtable]$Step) {
 
 # Kills every process this script started (and their children), except console hosts.
 function Stop-ChildProcesses {
-    $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name)
-    $tree = @($PID); $kill = @()
+    # Windows gives ids out again: a process older than its "parent" was started by one long gone, and isn't ours.
+    $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CreationDate)
+    $tree = @{ [int]$PID = ($all | Where-Object { $_.ProcessId -eq $PID }).CreationDate }; $kill = @()
     do {
-        $new = @($all | Where-Object { $tree -contains $_.ParentProcessId -and $tree -notcontains $_.ProcessId })
-        $tree += $new.ProcessId
+        $new = @($all | Where-Object { $tree.ContainsKey([int]$_.ParentProcessId) -and -not $tree.ContainsKey([int]$_.ProcessId) -and
+                                       $_.CreationDate -and $_.CreationDate -ge $tree[[int]$_.ParentProcessId] })
+        foreach ($p in $new) { $tree[[int]$p.ProcessId] = $p.CreationDate }
         $kill += $new | Where-Object { $_.Name -notin 'conhost.exe', 'OpenConsole.exe' }
     } while ($new.Count)
     foreach ($p in $kill) {
@@ -321,6 +324,7 @@ function Complete-StepExec([hashtable]$X, [bool]$TimedOut, [bool]$Stopped, [int]
         }
     }
     if ($cleanUp) { $X.Exec.PowerShell.Dispose(); $X.Exec.Runspace.Dispose() }
+    else { $Run.LeftBehind = $true }   # update.ps1 then ends itself for good
     $X.Status
 }
 
@@ -400,7 +404,7 @@ function Invoke-Step([hashtable]$Step, [switch]$NoRetry) {
         $delay = [int]$Run.Settings.NetworkRetryDelaySeconds
         Write-Host "That looks like a network problem - trying again in $delay seconds." -ForegroundColor Yellow
         Write-Log $log "----- $($x.Status); looks like a network problem, trying again in $delay s -----"
-        Start-Sleep -Seconds $delay
+        if (Wait-UnlessStopped $delay) { break }
     }
     Save-StepResult $x $start $attempt
 }
@@ -468,9 +472,7 @@ function Invoke-StepGroup([hashtable[]]$Steps, [int]$MaxAtOnce = 4, [scriptblock
         if (-not $x) { $Run.Skipped[$s.Name] = 'stopped by you'; Set-RunViewStep $s.Name 'skipped' 'stopped by you'; continue }
         if ($x.Retry) {
             Write-Log $x.Log "----- $($x.Status); looks like a network problem, trying again on its own -----"
-            Start-Sleep -Seconds ([int]$Run.Settings.NetworkRetryDelaySeconds)
-            Invoke-Step $s -NoRetry
-            continue
+            if (-not (Wait-UnlessStopped ([int]$Run.Settings.NetworkRetryDelaySeconds))) { Invoke-Step $s -NoRetry; continue }
         }
         Save-StepResult $x $x.Start 1 6>$null   # its result was shown when it ended
     }

@@ -116,7 +116,9 @@
 
         # Updates that keep failing.
         try {
-            $failing = @(Select-FailingUpdates (Get-WindowsUpdateHistory))
+            # (Those you leave out don't count.)
+            $left = @($Settings.WindowsUpdateSkipKBs | ForEach-Object { [regex]::Matches("$_", '\d{6,8}') } | ForEach-Object { "KB$($_.Value)" })
+            $failing = @(Select-FailingUpdates (Get-WindowsUpdateHistory) | Where-Object { -not $_.KB -or $left -notcontains $_.KB })
             foreach ($f in $failing) {
                 $hint = Get-UpdateErrorHint $f.Code
                 Write-Warning ("Windows Update failed to install $($f.Title) $($f.Fails) times (last on $($f.LastTry.ToString('yyyy-MM-dd')), error $($f.Code))." +

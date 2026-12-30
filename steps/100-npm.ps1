@@ -17,13 +17,24 @@
         $toUpdate = @($all | Where-Object { -not (Test-KeptPackage $_.Name) })
         $outdated = @($toUpdate | ForEach-Object { "$($_.Name) $($_.Value.current) -> $($_.Value.latest)" })
 
-        if ($known -and -not $outdated.Count) {
+        # The list can't be read, and some must keep their version: everything installed but those, by name.
+        $installed = $null
+        if (-not $known -and @(Get-KeptPackages).Count) {
+            $ls = try { npm ls -g --depth=0 --json 2>$null | Out-String | ConvertFrom-Json } catch { $null }
+            $global:LASTEXITCODE = 0
+            $installed = @(if ($ls.dependencies) { $ls.dependencies.PSObject.Properties | ForEach-Object Name | Where-Object { $_ -ne 'npm' -and -not (Test-KeptPackage $_) } })
+        }
+
+        if ($null -ne $installed -and -not $installed.Count) {
+            Write-Warning "npm couldn't list the outdated packages, so none were updated (the settings keep some on their version)."
+            $note = "the list couldn't be read"
+        } elseif ($known -and -not $outdated.Count) {
             Write-Host 'All global npm packages are up to date.'
             $note = 'nothing to update'
         } else {
             $outdated | ForEach-Object { Write-Host "  $_" }
             # Only the outdated ones, when known (so the kept ones stay); otherwise all of them.
-            $names = @($toUpdate | ForEach-Object Name)
+            $names = @(if ($installed) { $installed } else { $toUpdate | ForEach-Object Name })
             npm update -g @names
             if ($LASTEXITCODE -ne 0) { return }
             $note = if ($outdated.Count) { "$($outdated.Count) updated" } else { 'packages updated' }

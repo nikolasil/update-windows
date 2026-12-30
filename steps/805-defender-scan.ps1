@@ -12,7 +12,13 @@
             Set-StepNote "not due until $($last.AddDays($Settings.DefenderScanEveryDays).ToString('yyyy-MM-dd'))"
             return
         }
-        $status = Get-MpComputerStatus -ErrorAction Stop
+        $status = try { Get-MpComputerStatus -ErrorAction Stop } catch { $why = $_; $null }
+        if (-not $status) {
+            $other = Get-OtherAntivirus   # some switch Defender off altogether
+            if (-not $other) { throw $why }
+            Set-StepNote "another antivirus is in charge ($other) - skipped"
+            return
+        }
         if (-not $status.AntivirusEnabled -or "$($status.AMRunningMode)" -notin 'Normal', 'EDR Block Mode') {
             Set-StepNote "Defender isn't the antivirus in charge ($($status.AMRunningMode)) - skipped"
             return

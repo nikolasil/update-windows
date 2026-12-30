@@ -224,10 +224,11 @@ Describe 'Health score' {
         $st = @{ 'Security status' = 'OK (warnings)'; 'Defender definitions' = 'OK'; 'Backups' = 'FAILED (x)' }
         $h = Get-HealthScore $st $roomy $s
         @($h.Parts.Name) | Should -Be @('Security', 'Space')
-        $h.Parts[0].Points | Should -Be 22   # 30 * 0.75, rounded to even
+        $h.Parts[0].Points | Should -Be 15   # half: its main check
         $h.Parts[0].Why | Should -Be 'warnings from Security status'
-        $h.Score | Should -Be 84             # 42 of 50
-        Format-HealthScore $h | Should -Be 'Health 84/100 - Security 22/30 (warnings from Security status), Space 20/20'
+        $h.Score | Should -Be 70             # 35 of 50
+        (Get-HealthScore @{ 'Security status' = 'OK'; 'Defender definitions' = 'OK (warnings)' } $roomy $s).Parts[0].Points | Should -Be 22   # 30 * 0.75, rounded to even
+        Format-HealthScore $h | Should -Be 'Health 70/100 - Security 15/30 (warnings from Security status), Space 20/20'
     }
     It 'counts the free space on the Windows drive' {
         $st = @{ 'Backups' = 'OK' }

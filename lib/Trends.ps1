@@ -8,6 +8,16 @@ function Get-DiskSpaceRows {
     if (Test-Path -LiteralPath $path) { @(Repair-RunRows @(Import-Csv -LiteralPath $path)) } else { @() }
 }
 
+# The earlier rows of a drive ($Drive: Drive, SizeGB): not those of another disk that had its letter (an external one).
+function Select-DriveRows($Rows, $Drive) {
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $size = [Convert]::ToDouble($Drive.SizeGB, $inv)
+    @($Rows | Where-Object {
+        $was = 0.0
+        $_.Drive -eq $Drive.Drive -and (-not $size -or -not [double]::TryParse([Convert]::ToString($_.SizeGB, $inv), 'Float', $inv, [ref]$was) -or -not $was -or [math]::Abs($was - $size) -le $size * 0.02)
+    })
+}
+
 # A drive's name for messages and charts: "C:", or "D: (Data)" when it has a label.
 function Get-DriveTitle($Drive) { if ($Drive.Label) { "$($Drive.Drive) ($($Drive.Label))" } else { "$($Drive.Drive)" } }
 
@@ -16,7 +26,7 @@ function Add-DiskSpaceRows($Drives) {
     $when = Format-RunTime $Run.Started
     $inv = [Globalization.CultureInfo]::InvariantCulture   # numbers with a dot whatever the language of Windows
     $keepFrom = Format-RunTime (Get-Date).AddYears(-2) 'yyyy-MM-dd'
-    $rows = @(Get-DiskSpaceRows | Where-Object { $_.Run -ge $keepFrom })
+    $rows = @(Read-RunRowsToKeep (Get-DiskSpacePath) $keepFrom)
     foreach ($d in $Drives) {
         $rows += [pscustomobject][ordered]@{
             Run = $when; Drive = $d.Drive; Label = $d.Label
@@ -24,7 +34,7 @@ function Add-DiskSpaceRows($Drives) {
         }
     }
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
-    $rows | Export-Csv -LiteralPath (Get-DiskSpacePath) -NoTypeInformation -Encoding UTF8
+    if ($rows.Count) { Write-FileSafely (Get-DiskSpacePath) @($rows | ConvertTo-Csv -NoTypeInformation) }
 }
 
 # Free space and size of each local fixed drive, in GB, the Windows drive first:
@@ -54,7 +64,7 @@ function Get-Slope([double[]]$X, [double[]]$Y) {
 function Get-DiskTrendWarnings($Rows, $Drive, [hashtable]$Settings, [datetime]$Now = (Get-Date), $Grown = @()) {
     $name = Get-DriveTitle $Drive
     $freeGB = [double]$Drive.FreeGB
-    $mine = @($Rows | Where-Object { $_.Drive -eq $Drive.Drive -and "$($_.FreeGB)" -match '^\d+(\.\d+)?$' } | Sort-Object Run)
+    $mine = @(Select-DriveRows $Rows $Drive | Where-Object { "$($_.FreeGB)" -match '^\d+(\.\d+)?$' } | Sort-Object Run)
     if (-not $mine.Count) { return }
 
     $last = $mine[-1]
@@ -112,14 +122,14 @@ function Add-TrendRows($Values) {
     $when = Format-RunTime $Run.Started
     $inv = [Globalization.CultureInfo]::InvariantCulture
     $keepFrom = Format-RunTime (Get-Date).AddYears(-2) 'yyyy-MM-dd'
-    $rows = @(Get-TrendRows | Where-Object { $_.Run -ge $keepFrom })
+    $rows = @(Read-RunRowsToKeep (Get-TrendsPath) $keepFrom)
     # No @() around $Values: on a List (as $Run.Trends is) Windows PowerShell fails with "Argument
     # types do not match".
     foreach ($v in $Values) {
         $rows += [pscustomobject][ordered]@{ Run = $when; Measure = $v.Measure; Item = $v.Item; Value = ([double]$v.Value).ToString($inv) }
     }
     New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
-    $rows | Export-Csv -LiteralPath (Get-TrendsPath) -NoTypeInformation -Encoding UTF8
+    if ($rows.Count) { Write-FileSafely (Get-TrendsPath) @($rows | ConvertTo-Csv -NoTypeInformation) }
 }
 
 # Warnings from this run's measurements ($Values) against earlier rows: a drive that wore 5% or
@@ -286,23 +296,35 @@ function Get-LatestStatuses($History, $Results = @{}, [int]$Days = 30) {
     $latest
 }
 
+# The areas of the health score that checks look at, each with its points (Of), its main check (Key) and its checks.
+$HealthAreas = @(
+    @{ Name = 'Security'; Of = 30; Key = 'Security status'; Steps = @('Security status', 'Defender definitions', 'Defender scan', 'Certificates and passwords', 'Windows Update') }
+    @{ Name = 'Drives'; Of = 20; Key = 'Disk and battery health'; Steps = @('Disk and battery health', 'System file check') }
+    @{ Name = 'Crashes'; Of = 15; Steps = @('Windows status') }
+    @{ Name = 'Backups'; Of = 15; Steps = @('Backups') }
+)
+
+# The areas none of whose checks ran lately ($Statuses: Get-LatestStatuses), except those left out in the settings.
+function Get-UncheckedAreas($Statuses, [hashtable]$Settings) {
+    @(foreach ($a in $HealthAreas) {
+        if (@($a.Steps | Where-Object { $Statuses[$_] }).Count) { continue }
+        if (@($a.Steps | Where-Object { $s = $_; -not @(@($Settings.DisabledSteps) | Where-Object { $_ -and $s -like $_ }).Count }).Count) { $a.Name }
+    })
+}
+
 # How healthy the PC is, 0-100, from the checks' last results ($Statuses: step -> status) and the
 # free space on the Windows drive ($Drives from Get-DiskSpace): @{ Score; Parts } with a part per
 # area: Name, Points, Of and Why (what took points off). A check that passed gives its share, one
-# with warnings half; one that failed to run, or didn't run, says nothing, and areas with nothing
+# with warnings half (the whole area half, when it's the area's main one); one that failed to run, or didn't run, says nothing, and areas with nothing
 # known are left out (the score is of what's known). $null when nothing is known.
 function Get-HealthScore($Statuses, $Drives, [hashtable]$Settings) {
-    $areas = @(
-        @{ Name = 'Security'; Of = 30; Steps = @('Security status', 'Defender definitions', 'Defender scan', 'Certificates and passwords', 'Windows Update') }
-        @{ Name = 'Drives'; Of = 20; Steps = @('Disk and battery health', 'System file check') }
-        @{ Name = 'Crashes'; Of = 15; Steps = @('Windows status') }
-        @{ Name = 'Backups'; Of = 15; Steps = @('Backups') }
-    )
-    $parts = @(foreach ($a in $areas) {
+    $parts = @(foreach ($a in $HealthAreas) {
         $known = @($a.Steps | Where-Object { $Statuses -and $Statuses[$_] -and "$($Statuses[$_])" -like 'OK*' })
         if (-not $known.Count) { continue }
         $warned = @($known | Where-Object { "$($Statuses[$_])" -like '*warnings*' })
         $share = ($known.Count - $warned.Count * 0.5) / $known.Count
+        # A failing drive, or protection that's off, isn't made up for by the other checks.
+        if ($a.Key -and $warned -contains $a.Key) { $share = [math]::Min($share, 0.5) }
         [pscustomobject]@{ Name = $a.Name; Points = [math]::Round($a.Of * $share); Of = $a.Of
                            Why = $(if ($warned.Count) { "warnings from $($warned -join ', ')" } else { '' }) }
     })

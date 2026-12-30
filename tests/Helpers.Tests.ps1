@@ -51,9 +51,9 @@ Describe 'Windows support end dates' {
 Describe 'Windows Update filter' {
     It 'is empty by default' { (& { $Settings = Get-DefaultSettings; Get-WindowsUpdateFilter }).Count | Should -Be 0 }
     It 'leaves out drivers and KBs (with or without "KB")' {
-        $f = & { $Settings = @{ WindowsUpdateSkipDrivers = $true; WindowsUpdateSkipKBs = @('KB5034441', '5001') }; Get-WindowsUpdateFilter }
-        $f.NotCategory | Should -Be 'Drivers'
-        $f.NotKBArticleID | Should -Be @('5034441', '5001')
+        $f = & { $Settings = @{ WindowsUpdateSkipDrivers = $true; WindowsUpdateSkipKBs = @('KB5034441', 'kb 5001234') }; Get-WindowsUpdateFilter }
+        $f.UpdateType | Should -Be 'Software'
+        $f.NotKBArticleID | Should -Be @('5034441', '5001234')
     }
 }
 
@@ -91,6 +91,16 @@ Describe 'winget exclusions' {
         $global:LASTEXITCODE = 5
         Remove-WingetExclusions @('A.B')
         $LASTEXITCODE | Should -Be 5
+    }
+    It 'takes off the pins that a run which was cut off left behind' {
+        $LogRoot = Join-Path $TestTemp 'pins'
+        $Settings = @{ WingetExclude = @('A.B') }
+        [void](Add-WingetExclusions 6>$null)   # and then the PC went off
+        $global:wingetCalls = @()
+        $Settings.WingetExclude = @()
+        @(Add-WingetExclusions 6>$null) | Should -BeNullOrEmpty
+        $global:wingetCalls | Should -Be @('pin remove --id A.B --exact --disable-interactivity')
+        @(Get-StepState 'winget-pins' | Where-Object { $_ }) | Should -BeNullOrEmpty
     }
 }
 
@@ -450,6 +460,45 @@ Describe 'Drivers, duplicates, backups, games, reinstalling and logs' {
         [IO.File]::WriteAllBytes("$dir\Program Files (x86)\App\x.bin", $same)
         @(Get-LargeFiles $dir 100) | Should -HaveCount 5
         @(Get-LargeFiles $dir 100 -SkipApps) | Should -HaveCount 3
+        # Your own folder can be called Windows too; a link is left out.
+        New-Item -ItemType Directory -Force "$dir\a\Windows" | Out-Null
+        [IO.File]::WriteAllBytes("$dir\a\Windows\iso.bin", $same)
+        cmd /c mklink /J "$dir\a\link" "$dir\b" | Out-Null
+        @(Get-LargeFiles $dir 100 -SkipApps | ForEach-Object Path) | Should -Contain "$dir\a\Windows\iso.bin"
+        @(Get-LargeFiles $dir 100 -SkipApps) | Should -HaveCount 4
+        $stop = New-Object Threading.CancellationTokenSource; $stop.Cancel()
+        @(Get-LargeFiles $dir 100 -Stop $stop.Token) | Should -BeNullOrEmpty
+    }
+    It 'compares all of a copy with the one that stays before it may go' {
+        $dir = Join-Path $TestTemp 'compare'
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $bytes = New-Object byte[] 3000001
+        foreach ($n in 'a', 'b', 'c') { [IO.File]::WriteAllBytes("$dir\$n.img", $bytes) }
+        $bytes[3000000] = 1; [IO.File]::WriteAllBytes("$dir\d.img", $bytes)
+        $g = @(@{ Paths = @('a', 'b', 'c', 'd' | ForEach-Object { "$dir\$_.img" }) })
+        @(Compare-WithKeptCopy $g @("$dir\b.img", "$dir\c.img")) | Should -BeNullOrEmpty
+        $odd = @(Compare-WithKeptCopy $g @("$dir\b.img", "$dir\c.img", "$dir\d.img"))
+        $odd | Should -HaveCount 1
+        $odd[0].Path | Should -Be "$dir\d.img"
+        $odd[0].Why | Should -Be 'it is not the same as the copy you keep'
+        @(Compare-WithKeptCopy $g @("$dir\a.img", "$dir\b.img", "$dir\c.img")) | Should -HaveCount 3   # only the other one stays
+        @(Compare-WithKeptCopy $g @("$dir\gone.img")) | Should -BeNullOrEmpty
+    }
+    It 'cleans TEMP only when it is a folder for temporary files' {
+        Test-SafeTempFolder (Join-Path $env:LOCALAPPDATA 'Temp') | Should -BeTrue
+        Test-SafeTempFolder "$env:SystemDrive\" | Should -BeFalse
+        Test-SafeTempFolder $env:USERPROFILE | Should -BeFalse
+        Test-SafeTempFolder (Split-Path $env:USERPROFILE) | Should -BeFalse
+        Test-SafeTempFolder $env:SystemRoot | Should -BeFalse
+        Test-SafeTempFolder ([Environment]::GetFolderPath('MyDocuments')) | Should -BeFalse
+        Test-SafeTempFolder '' | Should -BeFalse
+        # A link called Temp to somewhere else counts as that place.
+        $link = Join-Path $TestTemp 'Temp'
+        cmd /c mklink /J "$link" "$env:PUBLIC" | Out-Null
+        Test-SafeTempFolder $link | Should -BeFalse
+        [IO.Directory]::Delete($link)
+        $was = $env:TEMP
+        try { $env:TEMP = "$env:SystemDrive\"; @((Get-CleanupPaths)['Temp files']) | Should -Be @(Join-Path $env:SystemRoot 'Temp') } finally { $env:TEMP = $was }
     }
     It 'says whether the files are backed up: <Case>' -ForEach @(
         @{ Case = 'nothing'; State = @{ OneDriveFolders = @(); FileHistory = $false; SystemImage = $null }; Warn = 'Your files are not backed up*' }
@@ -578,6 +627,10 @@ Describe 'Leftovers, extensions, tasks, network and features' {
         $l = @(Select-LeftoverFolders $folders $gone @('Adobe Acrobat (64-bit)', 'Discord', 'C:\Program Files\Other'))
         @($l | ForEach-Object Path) | Should -Be @('C:\AppData\FreeCAD', 'C:\Program Files\Blender Foundation')
         $l[0].App | Should -Be 'FreeCAD 1.1.4'
+        # The maker's folder still holds another of its programs.
+        $jet = @([pscustomobject]@{ Path = 'C:\Program Files\JetBrains'; Name = 'JetBrains' }, [pscustomobject]@{ Path = 'C:\Users\x\AppData\Roaming\JetBrains'; Name = 'JetBrains' })
+        @(Select-LeftoverFolders $jet @([pscustomobject]@{ Name = 'JetBrains Toolbox' }) @('PyCharm 2026.1', 'C:\Program Files\JetBrains\PyCharm')) | Should -BeNullOrEmpty
+        @(Select-LeftoverFolders $jet @([pscustomobject]@{ Name = 'JetBrains Toolbox' }) @()) | Should -HaveCount 2
     }
     It "reads an extension's name, from its locales when the manifest points there" {
         $dir = Join-Path $TestTemp 'ext\1.0_0'
@@ -607,6 +660,53 @@ Describe 'Leftovers, extensions, tasks, network and features' {
         Test-UnknownDnsServer '1.1.1.1' | Should -BeFalse
         Test-UnknownDnsServer '172.20.0.1' | Should -BeFalse
         Test-UnknownDnsServer '172.40.0.1' | Should -BeTrue
+    }
+    It "sums up an ad blocker's hosts file in one line, quickly, and still warns about the rest" {
+        $was = @{ Hosts = @(1..50000 | ForEach-Object { "0.0.0.0 ad$_.test" }); Dns = @(); Proxy = '' }
+        $is = @{ Hosts = @(@(11..50020 | ForEach-Object { "0.0.0.0 ad$_.test" }) + '1.2.3.4 bank.example'); Dns = @(); Proxy = '' }
+        $took = Measure-Command { $script:d = Compare-NetworkRedirects $was $is }
+        $script:d.Warnings | Should -Be @('New in the hosts file: 1.2.3.4 bank.example')
+        $script:d.Notes | Should -Be @("The hosts file blocks other sites than before: 20 added, 10 gone (an ad blocker's list does this)")
+        $took.TotalSeconds | Should -BeLessThan 30
+        # A few can be malware that blocks antivirus sites.
+        @((Compare-NetworkRedirects @{ Hosts = @(); Dns = @() } @{ Hosts = @('127.0.0.1 update.antivirus.example'); Dns = @() }).Warnings) | Should -HaveCount 1
+    }
+    It "says nothing more about a failed monthly update once the next month's worked" {
+        $e = { param($t, $d, $r, $h = 1) [pscustomobject]@{ Title = $t; Date = (Get-Date).AddDays(-$d); ResultCode = $r; HResult = $h } }
+        $nov = @((& $e '2026-11 Cumulative Update for Windows 11 (KB5000001) (26200.7171)' 30 4), (& $e '2026-11 Cumulative Update for Windows 11 (KB5000001) (26200.7171)' 29 4))
+        @(Select-FailingUpdates $nov) | Should -HaveCount 1
+        @(Select-FailingUpdates ($nov + (& $e '2026-12 Cumulative Update for Windows 11 (KB5000002) (26200.7400)' 2 2 0))) | Should -BeNullOrEmpty
+        @(Select-FailingUpdates ($nov + (& $e '2026-12 .NET Framework Update (KB5000003)' 2 2 0))) | Should -HaveCount 1
+        @(Select-FailingUpdates @((& $e 'A driver' 3 5 0), (& $e 'A driver' 2 5 0))) | Should -BeNullOrEmpty   # cancelled
+    }
+    It 'reads names in any language from the list winget prints' {
+        # As a run has it: the letters of the old DOS programs.
+        $file = Join-Path $TestTemp 'winget.txt'
+        $name = "Caf$([char]0xE9) Tools$([char]0xAE)"
+        [IO.File]::WriteAllLines($file, [string[]]@("Name          Id        Version Available Source", ('-' * 50), "$name   Cafe.Tool 1.0     2.0       winget"), (New-Object Text.UTF8Encoding $false))
+        $was = [Console]::OutputEncoding
+        try {
+            [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)
+            function winget { cmd /c type $file }
+            $rows = @(ConvertFrom-WingetTable (Get-WingetUpgrades '--include-unknown'))
+            [Console]::OutputEncoding.CodePage | Should -Be 437
+        } finally { [Console]::OutputEncoding = $was }
+        $rows[0].Name | Should -Be $name
+        $rows[0].Id | Should -Be 'Cafe.Tool'
+        # Chinese letters are two columns wide.
+        $wide = -join [char[]](0x5FAE, 0x4FE1)
+        $rows = @(ConvertFrom-WingetTable @('Name      Id            Version Available Source', ('-' * 50), "$wide      Tencent.Chat  3.1     3.2       winget"))
+        $rows[0].Name | Should -Be $wide
+        $rows[0].Id | Should -Be 'Tencent.Chat'
+        $rows[0].Available | Should -Be '3.2'
+    }
+    It 'knows its own schedule and tray icon by their full path' {
+        Test-OwnCommand "$AppRoot\Update Windows.exe -Tray" | Should -BeTrue
+        Test-OwnCommand 'C:\Evil\Update Windows.exe -Tray' | Should -BeFalse
+        $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        Test-OwnCommand "$ps -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$AppRoot\update.ps1`" -Unattended" | Should -BeTrue
+        Test-OwnCommand "$ps -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"C:\Evil\update.ps1`" -Unattended" | Should -BeFalse
+        Test-OwnCommand "$ps -NoProfile -Command evil; `"$AppRoot\update.ps1`"" | Should -BeFalse
     }
     It 'points out the optional features most PCs do without' {
         $f = @(Select-UnneededFeatures @('TelnetClient', 'Microsoft-Hyper-V-All', 'NetFx4', 'Microsoft-Windows-Subsystem-Linux') @('Microsoft-Hyper-V-All'))
@@ -642,7 +742,7 @@ Describe 'Duplicates, Secure Boot, network, heat, sleep, crashes and certificate
     ) {
         $a = @(Get-SecureBootAdvice $State)
         $a[0] | Should -BeLike $Like
-        $a[-1] | Should -BeLike '*BitLocker*'
+        $a[-1] | Should -BeLike '*BitLocker*recovery key*'
         if ($Case -eq 'legacy on MBR') { $a[1] | Should -BeLike '*mbr2gpt /validate*' }
     }
     It 'reads the Wi-Fi connection from netsh' {
@@ -655,7 +755,7 @@ Describe 'Duplicates, Secure Boot, network, heat, sleep, crashes and certificate
     }
     It 'sums up the network' {
         $f = Get-NetworkFindings @{ Ssid = 'Home'; Signal = 30; RxMbps = 100; TxMbps = 50 } @([pscustomobject]@{ Name = 'Ethernet'; Mbps = 100 }) `
-            @{ Target = '192.168.1.1'; Sent = 10; Lost = 2; AvgMs = 3 } @{ Target = '1.1.1.1'; Sent = 10; Lost = 0; AvgMs = 18 } 6
+            @{ Target = '192.168.1.1'; Sent = 10; Lost = 3; AvgMs = 3 } @{ Target = '1.1.1.1'; Sent = 10; Lost = 0; AvgMs = 18 } 6
         $f.Warnings.Count | Should -Be 4   # 100 Mbps, weak signal, drops, lost pings
         $f.Note | Should -Be 'wired 100 Mbps, Wi-Fi 30%, 6 Wi-Fi drop(s), ping 18 ms'
         $ok = Get-NetworkFindings $null @([pscustomobject]@{ Name = 'Ethernet'; Mbps = 1000 }) $null @{ Target = '1.1.1.1'; Sent = 10; Lost = 0; AvgMs = 9 } 0

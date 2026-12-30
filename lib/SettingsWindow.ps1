@@ -86,7 +86,7 @@ $SettingCards = @{
     BoardDriverMaxAgeDays     = 0xE950, 'Motherboard drivers older than', 'days', "Chipset, network and sound. Warn, with the maker's download page. 0 = don't check."
     StoreWaitWarnDays         = 0xE719, 'Store apps waiting for', 'days', 'Warn when a Microsoft Store app has had an update waiting this long. 0 = never.'
 
-    StepTimeoutMinutes        = 0xE916, 'Limit for a step', 'minutes', "A step that runs longer is stopped, and the run goes on. Some have their own limit (Windows Update 180, Disk cleanup 90)."
+    StepTimeoutMinutes        = 0xE916, 'Limit for a step', 'minutes', "A step that runs longer is stopped, and the run goes on. Some have their own limit (Windows Update and winget apps 180, Disk cleanup 90)."
     StepTimeouts              = 0xE8FD, 'Your own limits for particular steps', '', "Used instead of the limit above and of a step's own limit."
     RetryOnNetworkError       = 0xE72C, 'Try again after a network problem', '', 'A step that fails because of the connection is tried once more, unless it failed the same way in its last 3 runs.'
     NetworkRetryDelaySeconds  = 0xE916, 'Wait before trying again', 'seconds', 'Gives the network time to recover. 0 = try again at once.'
@@ -98,7 +98,7 @@ $SettingCards = @{
     Notifications             = 0xEA8F, 'Windows notification', '', 'When a run finishes; click it for the report. Off also stops the weekly summary on the PC, but not the health score warning.'
     WriteEventLog             = 0xE7C3, 'Windows Event Log', '', "Also write each run's result to Windows' own log, for tools that read it (Application log, source UpdateWindows: 1000 OK, 1001 warnings, 1002 a step failed, 1003 cancelled)."
     PushNotifyUrl             = 0xE8EA, 'Push notifications to your phone', '', "The address of one of these services. Empty = none. Keep it private: anyone who has it can send to it.`nntfy (a free app): https://ntfy.sh/<a long random topic name>, then subscribe to that topic in the app`nDiscord: a channel webhook URL`nSlack: an incoming webhook URL`nTelegram: https://api.telegram.org/bot<token>/sendMessage?chat_id=<your chat id>"
-    PushNotifyWhen            = 0xE8BD, 'When to send a push notification', '', "For a run's results. A problem is a step that failed or a run that was cancelled. The weekly summary and health score warning below are always sent."
+    PushNotifyWhen            = 0xE8BD, 'When to send a push notification', '', "For a run's results. A problem is a step that failed or a run that was cancelled. Results of a scheduled run that ends in the quiet hours are not sent: change those, or the schedule, to get them. The weekly summary is always sent."
     WeeklyDigest              = 0xE787, 'Weekly summary', '', 'Runs, updated apps, free space, crashes and startup time of the past week, after the first run on or after this day. On the PC (not in quiet hours), and on your phone when an address is set.'
     HealthDropAlert           = 0xE95E, 'Warn when the health score drops by', 'points', "The score (0-100) says how the PC is doing. When it falls this much since the last run, you're told why, on the PC and on your phone when an address is set (not in quiet hours). 0 = never."
 
@@ -164,7 +164,7 @@ function Read-SettingEditor($Editor) {
         'time' { $c.Text }
         'choice' { if ($c.SelectedIndex -ge 0) { $SettingChoices[$Editor.Name][$c.SelectedIndex] } else { '' } }
         'days' { @($c.Keys | Where-Object { $c[$_].IsChecked }) }
-        'list' { if ($Editor.Name -eq 'DisabledSteps') { @($c.Children | Where-Object { $_.IsChecked } | ForEach-Object { $_.Tag }) } else { @($c.Text -split '\r?\n') } }
+        'list' { if ($Editor.Name -eq 'DisabledSteps') { @($c.Children | Where-Object { $_.IsChecked } | ForEach-Object { $_.Tag }) } else { @($c.Text -split $(if ($Editor.Name -eq 'WingetExclude') { '\r?\n|,' } else { '\r?\n' })) } }
         'map' {
             $map = @{}
             foreach ($row in $c.Children) {
@@ -227,6 +227,9 @@ function Get-SettingsFormValues($Editors) {
         $values[$name] = Read-SettingEditor $Editors[$name]
         if ($why = Test-SettingValue $name $values[$name]) { $problems[$name] = if ($name -eq 'QuietHours') { 'needs two times like 22:00 and 07:00 (or switch it off)' } else { $why } }
         elseif ($values[$name] -is [hashtable] -and $values[$name].ContainsKey('')) { $problems[$name] = 'has minutes without a step' }
+        # (Only here: a list in a file isn't ignored for one bad line, or what it protects would be updated.)
+        elseif ($name -eq 'WindowsUpdateSkipKBs' -and ($bad = @($values[$name] | Where-Object { "$_".Trim() -and "$_" -notmatch '\d{6,8}' })).Count) { $problems[$name] = "has a line without an update's number, like KB5034441: $($bad[0])" }
+        elseif ($name -eq 'WingetExclude' -and ($bad = @($values[$name] | Where-Object { "$_".Trim() -match '\s' })).Count) { $problems[$name] = "needs the app's ID, like Mozilla.Firefox, not its name: $($bad[0])" }
     }
     @{ Values = $values; Problems = $problems }
 }
@@ -780,11 +783,33 @@ function Get-CheckedSettings($Ui) {
     Show-Setting $Ui @($r.Problems.Keys)[0]
 }
 
+# What Save writes: the values changed in the window, over what the file says now (the menu may have added to it
+# since the window opened: an app to leave alone, say).
+function Get-ValuesToSave($Ui, $Values) {
+    $write = [ordered]@{}
+    foreach ($k in $Values.Keys) { $write[$k] = $Values[$k] }
+    if (-not $Ui.MainPath) { return $write }
+    $now = Read-Settings $Ui.MainPath $Ui.LocalPath
+    if ($SettingsUnreadable) { return $write }
+    foreach ($k in @($write.Keys)) {
+        if (-not $Ui.Editors[$k].Unsaved) { $write[$k] = $now[$k] }
+        elseif ($k -in 'KeepPackages', 'UnusedAppsIgnore' -and $Ui.FileValues) {
+            $new = @($now[$k] | Where-Object { @($Ui.FileValues[$k]) -notcontains $_ })
+            $write[$k] = [string[]]@(@($write[$k]) + $new | Where-Object { $_ } | Select-Object -Unique)
+        }
+    }
+    $write
+}
+
 # Writes settings.local.psd1. True when that worked.
 function Save-SettingsForm($Ui) {
     $values = Get-CheckedSettings $Ui
     if (-not $values) { return $false }
-    try { [void](Save-LocalSettings $Ui.LocalPath $values $Ui.Base) }
+    try {
+        $write = Get-ValuesToSave $Ui $values
+        [void](Save-LocalSettings $Ui.LocalPath $write $Ui.Base)
+        $Ui.FileValues = $write
+    }
     catch { [void](Show-Message @($Ui.Window, "Couldn't save the settings: $_", 'Settings', 'OK', 'Error')); return $false }
     $Ui.SavedValues = $values
     foreach ($e in $Ui.Editors.Values) { $e.SavedText = ConvertTo-SettingText $values[$e.Name] }
@@ -872,8 +897,14 @@ function Show-SettingsWindow([string]$Root) {
     $localPath = Get-LocalSettingsPath $Root
     $base = Read-Settings $mainPath $null
     $current = Read-Settings $mainPath $localPath
+    $problems = @($SettingProblems | Where-Object { $_ }); $unreadable = $SettingsUnreadable
     $ui = New-SettingsForm (Get-SettingsHelp $mainPath) $current $base (Get-StepNames $Root)
-    $ui.Root = $Root; $ui.MainPath = $mainPath; $ui.LocalPath = $localPath
+    $ui.Root = $Root; $ui.MainPath = $mainPath; $ui.LocalPath = $localPath; $ui.FileValues = $current
+    if ($problems.Count) {
+        $ui.Trouble = if ($unreadable) { "$unreadable`n`nThis window shows the standard settings instead. Save keeps the old file next to the new one, as settings.local.psd1.broken- and the time." }
+                      else { "Some settings were left out.`n`n$(($problems | ForEach-Object { "- $_" }) -join "`n")`n`nThis window shows what is used instead." }
+        Add-UiHandler $ui.Window 'ContentRendered' { param($Source) $u = $Source.Tag; if ($u.Trouble) { $text = $u.Trouble; $u.Trouble = $null; [void](Show-Message @($Source, $text, 'Settings', 'OK', 'Warning')) } } 'Settings'
+    }
     try { [void](Show-UiWindow $ui) } finally { if ($ui.Timer) { $ui.Timer.Stop() } }
     if (-not $ui.SavedValues) { return }
     $saved = $ui.SavedValues
@@ -888,7 +919,8 @@ function Show-SettingsWindow([string]$Root) {
                 else { 'Scheduled runs are off. Turn them on with this schedule now? (Windows asks for admin rights.)' }
     if ((Show-Message @($question, 'Settings', 'YesNo', 'Question')) -eq 'Yes') {
         $script = Join-Path $Root 'update.ps1'
-        if (Test-IsAdmin) { Register-UpdateTask $script (Read-Settings $mainPath $localPath) } else { Restart-Elevated $script @{ Schedule = $true; Windowed = $true } }
+        try { if (Test-IsAdmin) { Register-UpdateTask $script (Read-Settings $mainPath $localPath) } else { Restart-Elevated $script @{ Schedule = $true; Windowed = $true } } }
+        catch { [void](Show-Message @("Your settings are saved, but the schedule wasn't changed: $($_.Exception.Message)`n`nSwitch Run by itself off and on again (on the This tool page) to try again.", 'Settings', 'OK', 'Warning')) }
     } else {
         Write-Host 'The new schedule applies after enable-schedule.cmd runs.'
     }

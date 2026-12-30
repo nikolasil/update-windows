@@ -29,10 +29,13 @@
             if ($failed) { Write-Warning "$failed Store app update(s) through winget failed - the Store's own scan may still get to them." }
             $notes += "$n updated via winget$(if ($failed) { ", $failed failed" })"
             # What's still behind, for the Store to do.
-            $behind = @(ConvertFrom-WingetTable @(winget upgrade --source msstore --accept-source-agreements --disable-interactivity 2>$null))
+            $listed = @(Get-WingetUpgrades '--source', 'msstore')
+            $problem = Get-WingetListProblem $listed $LASTEXITCODE
+            $behind = @(ConvertFrom-WingetTable $listed)
             $global:LASTEXITCODE = 0
             # For the "Store apps, second look" step near the end of the run.
-            Save-StepState 'store-waiting' @(Merge-StoreWaiting (Get-StepState 'store-waiting') $behind)
+            if ($problem) { $notes += "couldn't see what still waits" }   # the list from before stays
+            else { Save-StepState 'store-waiting' @(Merge-StoreWaiting (Get-StepState 'store-waiting') $behind) }
             if ($behind.Count) {
                 Write-Host ''
                 Write-Host "Waiting for the Store (winget can't update $(if ($behind.Count -eq 1) { 'it' } else { 'them' }) here):"

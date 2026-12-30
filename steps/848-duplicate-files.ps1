@@ -1,7 +1,7 @@
 # Every DuplicateFilesEveryDays days, looks for big files (100 MB or more) that are stored more than
 # once on your drives - videos, disk images, installers, backups - and lists them by the space the
 # extra copies take. Changes nothing. Windows' own folders, the Recycle Bin, where programs and games are
-# installed (they ship identical files on purpose) and this script's driver backups are left out. Files count as the same when their size and samples of their content match.
+# installed (they ship identical files on purpose) and this script's driver backups and OneDrive are left out. Files count as the same when their size and samples of their content match.
 @{
     Name    = 'Duplicate files'
     Heavy   = $true   # waits for a run on the charger (LightRunOnBattery)
@@ -14,7 +14,8 @@
             return
         }
         $drives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object { $_.Size -gt 0 } | ForEach-Object DeviceID)
-        $skip = @(Join-Path $LogRoot 'Driver backups')
+        # (Not OneDrive: a copy removed there is gone from the cloud and your other PCs too.)
+        $skip = @(@(Join-Path $LogRoot 'Driver backups') + @($env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial) | Where-Object { $_ })
         $files = @(foreach ($d in $drives) { Write-Host "Looking at $d\ ..."; Get-LargeFiles "$d\" 100MB $skip -SkipApps })
         $dupes = @(Find-DuplicateFiles $files)
         Save-StepDone 'duplicate-files'

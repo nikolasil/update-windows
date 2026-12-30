@@ -21,15 +21,15 @@ function Format-CleanupRecord($Items, [string]$Summary, [datetime]$When = (Get-D
 }
 
 # Saves the record of a cleanup in update-logs\Cleanup records\<month>\<date>_<time>.txt (kept as
-# long as the logs); returns its path.
-function Save-CleanupRecord($Items, [string]$Summary) {
+# long as the logs); returns its path. $File: writes over that one instead.
+function Save-CleanupRecord($Items, [string]$Summary, [string]$File) {
     $now = Get-Date
     $dir = Join-Path $LogRoot "Cleanup records\$($now.ToString('yyyy-MM'))"
     try {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        $file = Join-Path $dir "$($now.ToString('yyyy-MM-dd_HHmmss')).txt"
-        Format-CleanupRecord $Items $Summary $now | Set-Content -LiteralPath $file -Encoding UTF8
-        $file
+        if (-not $File) { $File = Join-Path $dir "$($now.ToString('yyyy-MM-dd_HHmmss')).txt" }
+        Format-CleanupRecord $Items $Summary $now | Set-Content -LiteralPath $File -Encoding UTF8
+        $File
     } catch { $null }
 }
 
@@ -41,10 +41,29 @@ function Get-CleanupRecords([string]$Root = $LogRoot) {
         })
 }
 
+# Whether old files may be deleted from the folder that TEMP names: some point it at a drive, their profile or a folder
+# with other things in it.
+function Test-SafeTempFolder([string]$Path) {
+    if (-not $Path) { return $false }
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return $true }   # nothing there
+    Add-FolderSizesType
+    $real = { param($p) if ($p -and (Test-Path -LiteralPath $p)) { "$([UpdateWindows.SafeDelete]::Real($p))".TrimEnd('\') } }   # without links and short names
+    $t = & $real $Path
+    if (-not $t) { return $false }
+    if ($t -eq (& $real (Join-Path $env:LOCALAPPDATA 'Temp')) -and $t -like '*\AppData\Local\Temp') { return $true }
+    if ($t -match '^([A-Za-z]:|\\\\[^\\]+\\[^\\]+)$') { return $false }
+    $own = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), [Environment]::GetFolderPath('MyPictures'),
+             [Environment]::GetFolderPath('MyMusic'), [Environment]::GetFolderPath('MyVideos'), (Get-DownloadsFolder)) | ForEach-Object { & $real $_ } | Where-Object { $_ }
+    $keep = @($env:USERPROFILE, $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $AppRoot, (Get-DataFolder)) | ForEach-Object { & $real $_ } | Where-Object { $_ }
+    foreach ($k in @($own) + @($keep)) { if ("$k\".StartsWith("$t\", [StringComparison]::OrdinalIgnoreCase)) { return $false } }
+    foreach ($k in $own) { if ("$t\".StartsWith("$k\", [StringComparison]::OrdinalIgnoreCase)) { return $false } }
+    [bool]@($t -split '\\' | Where-Object { $_ -match '^(te?mp|temporary.*|.*[ _.-]te?mp|te?mp[ _.-].*)$' }).Count
+}
+
 # The folders it removes old files from, by what they hold.
 function Get-CleanupPaths {
     [ordered]@{
-        'Temp files'                    = @($env:TEMP, (Join-Path $env:SystemRoot 'Temp'))
+        'Temp files'                    = @($(if (Test-SafeTempFolder $env:TEMP) { $env:TEMP }), (Join-Path $env:SystemRoot 'Temp') | Where-Object { $_ })
         'Windows Update downloads'      = @(Join-Path $env:SystemRoot 'SoftwareDistribution\Download')
         'Crash dumps and error reports' = @(
             (Join-Path $env:LOCALAPPDATA 'CrashDumps'), (Join-Path $env:SystemRoot 'Minidump'), (Join-Path $env:SystemRoot 'MEMORY.DMP'),
@@ -194,6 +213,14 @@ namespace UpdateWindows {
             var path = new StringBuilder(32768);
             uint n = GetFinalPathNameByHandle(file, path, (uint)path.Capacity, 0);
             return n == 0 || n >= path.Capacity ? null : path.ToString();
+        }
+        // Where a file or folder really is, without links and short names.
+        public static string Real(string path) {
+            using (var h = CreateFile(path, ReadAttributes, ShareAll, IntPtr.Zero, Existing, Folders, IntPtr.Zero)) {
+                string real = h.IsInvalid ? null : Final(h);
+                if (real == null) return null;
+                return real.StartsWith(@"\\?\UNC\") ? @"\\" + real.Substring(8) : real.StartsWith(@"\\?\") ? real.Substring(4) : real;
+            }
         }
         public static List<FileInfo> Old(string path, DateTime cutoff, bool allowLink) {
             var gone = new List<FileInfo>();
@@ -477,16 +504,20 @@ function Save-StepDone([string]$Key) {
 # "winget upgrade --all" leaves them alone, and returns the IDs it pinned. Pins that already existed
 # are left as they are (and not returned).
 function Add-WingetExclusions {
+    # Pins of a run that was cut off are still there: away with them first.
+    $left = @(Get-StepState 'winget-pins' | Where-Object { $_ } | ForEach-Object { "$_" })
+    if ($left.Count) { Remove-WingetExclusions $left }
     $added = @()
+    $note = { param($id) Save-StepState 'winget-pins' @(@(Get-StepState 'winget-pins' | Where-Object { $_ }) + $id | Select-Object -Unique) }
     foreach ($id in @($Settings.WingetExclude | Where-Object { $_ })) {
         winget pin add --id $id --exact --accept-source-agreements --disable-interactivity *> $null
-        if ($LASTEXITCODE -eq 0) { $added += $id; Write-Host "Excluded $id from this run (WingetExclude)." }
+        if ($LASTEXITCODE -eq 0) { & $note $id; $added += $id; Write-Host "Excluded $id from this run (WingetExclude)." }
         else { Write-Host "Not pinning $id - it isn't installed or is already pinned." }
     }
     # KeepPackages names packages of every kind: only the ones winget knows get pinned, quietly.
     foreach ($id in @(Get-KeptPackages | Where-Object { $_ -match '^[^\s.]+\.\S+$' -and $added -notcontains $_ -and @($Settings.WingetExclude) -notcontains $_ })) {
         winget pin add --id $id --exact --accept-source-agreements --disable-interactivity *> $null
-        if ($LASTEXITCODE -eq 0) { $added += $id; Write-Host "Kept $id at its version (KeepPackages)." }
+        if ($LASTEXITCODE -eq 0) { & $note $id; $added += $id; Write-Host "Kept $id at its version (KeepPackages)." }
     }
     $global:LASTEXITCODE = 0
     $added
@@ -506,7 +537,8 @@ function Test-KeptPackage([string]$Name) {
 # Removes the pins Add-WingetExclusions added, so nothing is left changed after the run.
 function Remove-WingetExclusions([string[]]$Ids) {
     $code = $LASTEXITCODE
-    foreach ($id in $Ids) { winget pin remove --id $id --exact --disable-interactivity *> $null }
+    $gone = @(foreach ($id in $Ids) { winget pin remove --id $id --exact --disable-interactivity *> $null; if ($LASTEXITCODE -eq 0) { $id } })
+    if ($gone.Count) { Save-StepState 'winget-pins' @(Get-StepState 'winget-pins' | Where-Object { $_ -and $gone -notcontains $_ }) }
     $global:LASTEXITCODE = $code
 }
 

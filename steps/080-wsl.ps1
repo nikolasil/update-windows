@@ -6,6 +6,7 @@
     Name     = 'WSL'
     Requires = 'wsl'
     When     = { Test-WslInstalled }
+    WhenNot  = 'WSL is not installed'
     Run      = {
         # Without this wsl.exe prints UTF-16, which shows up as "C h e c k i n g".
         $env:WSL_UTF8 = '1'

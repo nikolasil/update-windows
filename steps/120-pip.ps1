@@ -6,11 +6,16 @@
 $pythons = Get-Pythons   # version -> python.exe
 
 foreach ($version in $pythons.Keys) {
+    # Anaconda and uv look after their own Pythons: pip would break the one, and refuses in the other.
+    $dir = if ("$($pythons[$version])" -match '\\') { Split-Path $pythons[$version] }
+    if ($dir -and ((Test-Path -LiteralPath (Join-Path $dir 'conda-meta')) -or (Test-Path -LiteralPath (Join-Path $dir 'Lib\EXTERNALLY-MANAGED')))) { continue }
     @{
         Name      = "pip (Python $version)"
         Variables = @{ Python = $pythons[$version] }
         Run       = {
             $done = @()
+            [void](& $Python -m pip --version 2>$null)
+            if ($LASTEXITCODE -ne 0) { $global:LASTEXITCODE = 0; Set-StepNote 'skipped (this Python has no pip)'; return }
 
             # Folders starting with ~ are leftovers of interrupted installs; they cause
             # "Ignoring invalid distribution" warnings.
@@ -40,9 +45,35 @@ foreach ($version in $pythons.Keys) {
                 $outdated = @($outdated | Where-Object { -not (Test-KeptPackage $_.name) })
                 if ($outdated.Count) {
                     $outdated | ForEach-Object { Write-Host "  $($_.name) $($_.version) -> $($_.latest_version)" }
-                    & $Python -m pip install --upgrade @($outdated | ForEach-Object { $_.name })
-                    if ($LASTEXITCODE -ne 0) { return }
-                    $done += "$($outdated.Count) packages upgraded"
+                    # Everything installed goes along by name (the kept ones with their version): pip then sees what
+                    # each one needs, and doesn't upgrade one past what another allows.
+                    $list = { @(& $Python -m pip list --format=json --exclude-editable --disable-pip-version-check 2>$null | Out-String | ConvertFrom-Json | ForEach-Object { $_ }) }
+                    $trouble = { @(& $Python -m pip check --disable-pip-version-check 2>$null | Where-Object { "$_" -match ' (has requirement|requires) ' }) }
+                    $had = @{}; foreach ($p in (& $list)) { $had["$($p.name)"] = "$($p.version)" }
+                    $conflicts = @(& $trouble)
+                    $code = 1
+                    if ($had.Count) {
+                        $file = [IO.Path]::GetTempFileName()
+                        try {
+                            [IO.File]::WriteAllLines($file, [string[]]@($had.Keys | Where-Object { $_ -ne 'pip' } | ForEach-Object { if (Test-KeptPackage $_) { "$_==$($had[$_])" } else { $_ } }))
+                            & $Python -m pip install --upgrade -r $file
+                            $code = $LASTEXITCODE
+                        } finally { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+                    }
+                    $failed = @()
+                    if ($code -ne 0) {
+                        # One that isn't on the Internet's list, say, stops them all: the outdated ones one at a time.
+                        foreach ($p in $outdated) { & $Python -m pip install --upgrade $p.name; if ($LASTEXITCODE -ne 0) { $failed += $p.name } }
+                    }
+                    $now = @{}; foreach ($p in (& $list)) { $now["$($p.name)"] = "$($p.version)" }
+                    $new = @(& $trouble | Where-Object { $conflicts -notcontains $_ })
+                    if ($new.Count) { Write-Warning "Some Python packages don't fit together any more: $($new -join '; '). Go back to an older version, in the menu, can undo one." }
+                    $moved = @($outdated | Where-Object { $failed -notcontains $_.name -and (-not $now.Count -or $now["$($_.name)"] -ne "$($_.version)") })
+                    $held = $outdated.Count - $moved.Count - $failed.Count
+                    $done += "$($moved.Count) packages upgraded"
+                    if ($held) { $done += "$held held back by what other packages need" }
+                    if ($failed.Count) { $done += "failed: $($failed -join ', ')" }
+                    $global:LASTEXITCODE = [int][bool]$failed.Count
                 } else {
                     Write-Host 'All pip packages are up to date.'
                 }

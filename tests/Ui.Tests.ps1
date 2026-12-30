@@ -204,3 +204,26 @@ Describe 'Morning summary window' {
         $ui.Window.Close()
     }
 }
+
+Describe 'For the keyboard and screen readers' {
+    It 'says whether a row is ticked, and counts ticks made without a click' {
+        $ui = New-UiListWindow -Title 'Things' -TickBoxes -Columns @(@{ Title = 'Name'; Width = '*' })
+        $a = New-UiRow @('One') 1; $b = New-UiRow @('Two') 2 -NoTick
+        Set-UiRows $ui @($a, $b)
+        $a.Said | Should -Be 'Not ticked, One'
+        $b.Said | Should -Be 'Two'
+        $a.Ticked = $true
+        $a.Said | Should -Be 'Ticked, One'
+        $box = New-Object Windows.Controls.CheckBox   # a row's box says it to the list
+        $e = New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ToggleButton]::CheckedEvent, $box)
+        $ui.List.RaiseEvent($e)
+        Update-UiNow; Update-UiNow
+        $ui.Count.Text | Should -Be '1 item ticked'
+        $ui.Window.Close()
+    }
+    It 'gives a message to the button the keyboard starts at' {
+        $ui = New-MessageWindow "Stop the run?`n`nIt stops." 'Update Windows' 'YesNo' 'Warning'
+        [Windows.Automation.AutomationProperties]::GetHelpText($ui.Default) | Should -BeLike '*It stops.'
+        $ui.Window.Close()
+    }
+}

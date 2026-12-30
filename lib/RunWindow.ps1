@@ -24,7 +24,7 @@ function New-RunWindow([string]$Title = 'Update Windows - run', [switch]$Output,
     </StackPanel>
   </DockPanel>
   <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="24,0,24,16"><Grid>
-    <ScrollViewer x:Name="Scroll" Style="{StaticResource PageScroll}"><StackPanel x:Name="Steps" Margin="16,8"/></ScrollViewer>
+    <ScrollViewer x:Name="Scroll" Style="{StaticResource PageScroll}" Focusable="True" FocusVisualStyle="{StaticResource FocusInside}" AutomationProperties.Name="The steps"><StackPanel x:Name="Steps" Margin="16,8"/></ScrollViewer>
     <TextBox x:Name="Text" IsReadOnly="True" AcceptsReturn="True" FontFamily="Consolas" FontSize="12" Padding="12,10" TextWrapping="Wrap" BorderThickness="0" Background="Transparent"
              VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed" AutomationProperties.Name="What it printed">
       <TextBox.Template><ControlTemplate TargetType="TextBox"><ScrollViewer x:Name="PART_ContentHost" Padding="{TemplateBinding Padding}" Focusable="False"/></ControlTemplate></TextBox.Template>
@@ -107,7 +107,8 @@ function Set-RunStepRow($Ui, $Step, [string]$Kind) {
     $said = @($(if ($state -like 'FAILED*') { $state.Substring(0, 1) + $state.Substring(1, 5).ToLower() + $state.Substring(6) } elseif ($state -eq 'running') { 'Working on it...' }), "$($Step.Note)") | Where-Object { $_ }
     $row.Note.Text = $said -join ' - '
     $row.Note.ToolTip = if ($row.Note.Text) { $row.Note.Text }
-    [Windows.Automation.AutomationProperties]::SetName($row.Root, "$name, $(if ($state -like 'OK*') { $state } else { $state.ToLower() })")
+    # Its icon in words, for a screen reader.
+    [Windows.Automation.AutomationProperties]::SetName($row.Icon, $(switch -Wildcard ($state) { 'waiting' { 'Waiting' } 'running' { 'Running' } 'skipped' { 'Skipped' } 'FAILED*' { 'Failed' } '*warn*' { 'Done, with warnings' } default { 'Done' } }))
     if ($state -eq 'running' -and $row.Root.IsLoaded) { $row.Root.BringIntoView() }
 }
 
@@ -148,11 +149,12 @@ function Set-RunWindowView($Ui, $View) {
         $Ui.ReportButton.Visibility = if ($View.Report) { 'Visible' } else { 'Collapsed' }
         $Ui.ReportButton.Tag = "$($View.Report)"
         $Ui.RestartButton.Visibility = if ($View.Restart) { 'Visible' } else { 'Collapsed' }
+        if ($Ui.KeepButton) { $Ui.KeepButton.Visibility = if ($View.Restart -and "$($Run.Settings.RestartWhenNeeded)" -eq 'auto') { 'Visible' } else { 'Collapsed' } }
         $Ui.Ended = $true
         return
     }
     $now = @($steps | Where-Object { $_.State -eq 'running' })
-    $Ui.Head.Text = if ($View.Kind -eq 'check') { 'Checking for updates' } elseif ($steps.Count -eq 1) { "Running: $($steps[0].Name)" } else { 'Updating this PC' }
+    Set-UiLiveText $Ui.Head $(if ($View.Kind -eq 'check') { 'Checking for updates' } elseif ($steps.Count -eq 1) { "Running: $($steps[0].Name)" } else { 'Updating this PC' })
     $Ui.Lead.Text = if ($now.Count -gt 1) { "$ended of $($steps.Count) steps done. Now: $(($now | ForEach-Object Name) -join ', ')." }
                     elseif ($now.Count) { $about = Get-StepHelp $now[0].Name; "$ended of $($steps.Count) steps done. Now: $($now[0].Name).$(if ($about) { " $($about.TrimEnd('.'))." })" }
                     else { "$($View.Phase)" }
@@ -216,6 +218,12 @@ function Update-RunWindow($Ui) {
     Set-RunWindowView $Ui $view
 }
 
+# Windows' shutdown command; returns its exit code (0: it worked).
+function Invoke-Shutdown([string]$Options) {
+    cmd.exe /c "shutdown.exe $Options >nul 2>&1"
+    $LASTEXITCODE
+}
+
 # Starts a run with $Options (such as '-Only', 'Disk cleanup') and shows it. $null, or a run going on: shows that one.
 function Show-RunWindow([string]$Root, $Options) {
     $ui = New-RunWindow
@@ -227,6 +235,8 @@ function Show-RunWindow([string]$Root, $Options) {
     $ui.DetailsButton = Add-UiBarButton $ui 'Show details'
     $ui.StopButton = Add-UiBarButton $ui 'Stop the run'
     $ui.RestartButton = Add-UiBarButton $ui 'Restart now...'
+    $ui.KeepButton = Add-UiBarButton $ui "Don't restart now"
+    $ui.KeepButton.Visibility = 'Collapsed'
     $ui.ReportButton = Add-UiBarButton $ui 'Open the report' -Accent
     $ui.RestartButton.Visibility = 'Collapsed'; $ui.ReportButton.Visibility = 'Collapsed'
     Add-UiHandler $ui.DetailsButton 'Click' { param($Source) $u = Get-UiRoot $Source; Set-RunDetails $u ("$($u.Text.Visibility)" -ne 'Visible') } 'Run window'
@@ -242,7 +252,15 @@ function Show-RunWindow([string]$Root, $Options) {
         param($Source)
         $u = Get-UiRoot $Source
         if ((Show-MenuQuestion $u 'Restart the PC now? Save your work in other apps first.' 'YesNo' 'Warning' -Yes 'Restart') -ne 'Yes') { return }
-        shutdown.exe /r /t 5 /d p:2:17 /c 'Restarting to finish installing updates.'
+        [void](Invoke-Shutdown '/a')   # one planned already (RestartWhenNeeded = 'auto') would be in the way
+        if (Invoke-Shutdown '/r /t 5 /d p:2:17 /c "Restarting to finish installing updates."') { Show-MenuMessage $u "Windows didn't restart. Restart it from the Start menu." }
+    } 'Run window'
+    Add-UiHandler $ui.KeepButton 'Click' {
+        param($Source)
+        $u = Get-UiRoot $Source
+        if (Invoke-Shutdown '/a') { Show-MenuMessage $u 'No restart is planned right now. If Windows says it restarts in a moment, press this again.'; return }
+        $u.KeepButton.Visibility = 'Collapsed'
+        Show-MenuMessage $u 'The PC stays on. Restart it yourself when it suits you: the updates finish then.'
     } 'Run window'
     if ($null -ne $Options -and -not (Test-RunInProgress)) { $ui.Worker = Start-HiddenRun $Root @($Options) }
     $timer = New-Object Windows.Threading.DispatcherTimer

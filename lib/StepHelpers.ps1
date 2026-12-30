@@ -84,7 +84,11 @@ function Write-FileSafely([string]$Path, [string[]]$Lines) {
         $bytes = (New-Object Text.UTF8Encoding $true).GetPreamble() + [Text.Encoding]::UTF8.GetBytes((@($Lines | ForEach-Object { "$_`r`n" }) -join ''))
         $stream = [IO.File]::Open($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
         try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
-        Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop
+        # An antivirus or a backup can have the old one open for a moment.
+        for ($try = 1; ; $try++) {
+            try { Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop; break }
+            catch { if ($try -ge 3) { throw }; Start-Sleep -Milliseconds 200 }
+        }
     } catch {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
         throw
@@ -172,7 +176,9 @@ function Merge-StoreWaiting($Old, $Behind, [datetime]$Now = (Get-Date)) {
 # The rows of a table winget prints (winget upgrade, winget list): Name, Id, Version, Available,
 # cut at the header's column starts. Lines before the header and after the table are left out.
 function ConvertFrom-WingetTable([string[]]$Lines) {
-    $all = @($Lines | ForEach-Object { "$_" -replace '^.*\r', '' })   # progress spinners end in \r
+    # Chinese, Japanese and Korean letters are two columns wide: a filler after each makes positions match the screen.
+    $wide = '[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]'
+    $all = @($Lines | ForEach-Object { "$_" -replace '^.*\r', '' -replace $wide, "`$0$([char]0)" })   # progress spinners end in \r
     $h = -1
     for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i] -cmatch '^Name\s+Id\s+Version') { $h = $i; break } }
     if ($h -ge 0) {
@@ -181,11 +187,11 @@ function ConvertFrom-WingetTable([string[]]$Lines) {
             ForEach-Object { @{ Name = $_; Start = $head.IndexOf($_) } } | Sort-Object { $_.Start }
     } else {
         # In another language: the line above the dashes, when it has all five columns, which are always in this
-        # order. (Not in Chinese, Japanese or Korean, whose wide letters move the columns.)
+        # order.
         for ($i = 1; $i -lt $all.Count; $i++) { if ($all[$i] -match '^-{5,}\s*$') { $h = $i - 1; break } }
         if ($h -lt 0) { return }
         $words = @([regex]::Matches($all[$h], '\S+'))
-        if ($words.Count -ne 5 -or $all[$h] -match '[\u1100-\u11FF\u2E80-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]') { return }
+        if ($words.Count -ne 5) { return }
         $names = 'Name', 'Id', 'Version', 'Available', 'Source'
         $cols = @(for ($c = 0; $c -lt 5; $c++) { @{ Name = $names[$c]; Start = $words[$c].Index } })
     }
@@ -193,16 +199,33 @@ function ConvertFrom-WingetTable([string[]]$Lines) {
         $line = $all[$i]
         if ($line -match '^-{5,}') { continue }
         if (-not $line.Trim() -or $line -match '^\d+ (upgrades?|packages?) ') { break }
-        # A name in wide letters moves the rest of its row, which would cut its Id short: there's no space before a column then.
+        # A row that doesn't line up (an emoji in the name) would have its Id cut short: there's no space before a column then.
         if (@($cols | Where-Object { $_.Start -and $_.Start -le $line.Length -and $line[$_.Start - 1] -ne ' ' }).Count) { continue }
         $row = [ordered]@{}
         for ($c = 0; $c -lt $cols.Count; $c++) {
             $from = $cols[$c].Start
             $to = if ($c + 1 -lt $cols.Count) { $cols[$c + 1].Start } else { $line.Length }
-            $row[$cols[$c].Name] = if ($line.Length -gt $from) { $line.Substring($from, [math]::Min($to, $line.Length) - $from).Trim() } else { '' }
+            $row[$cols[$c].Name] = if ($line.Length -gt $from) { $line.Substring($from, [math]::Min($to, $line.Length) - $from).Replace([string][char]0, '').Trim() } else { '' }
         }
         if (-not $row.Id -or $row.Id -match '\s') { continue }   # no app: the line under the table in another language
         [pscustomobject]$row
+    }
+}
+
+# What "winget upgrade" lists ($More: more options for it). winget writes UTF-8, and a run has the old DOS letters: an
+# accent in a name would move the columns. Only around this call, as Windows' own old tools do use those letters.
+function Get-WingetUpgrades([string[]]$More) {
+    $was = [Console]::OutputEncoding
+    try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
+    try { @(winget upgrade @More --accept-source-agreements --disable-interactivity 2>$null) }
+    finally { try { [Console]::OutputEncoding = $was } catch { } }
+}
+
+# The apps in that list that a run updates: not the Store's, nor those to leave alone.
+function Select-WingetApps($Apps) {
+    $leaveOut = @(@($Settings.WingetExclude) + @(Get-KeptPackages) | Where-Object { $_ })
+    foreach ($a in @($Apps | Where-Object { $_.Id -and $_.Source -ne 'msstore' })) {
+        if ($leaveOut -contains $a.Id) { Write-Host "Leaving $($a.Name) at $($a.Version): the settings say so." } else { $a }
     }
 }
 
@@ -237,12 +260,26 @@ function Get-Pythons {
     $pythons
 }
 
+# Where the node that runs is: its folder.
+function Get-NodeFolder { Split-Path "$((Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source)" }
+
+# Why the Node.js step mustn't install a newer one here, or $null.
+function Get-NodeSkipReason {
+    if (@(@($Settings.WingetExclude) + @(Get-KeptPackages) | Where-Object { "$_" -like 'OpenJS.NodeJS*' }).Count) { return 'kept on its version (settings)' }
+    $dir = Get-NodeFolder
+    # nvm makes this folder a link to the version picked; the others have folders of their own.
+    $link = [bool]("$dir" -and ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint))
+    if ($link -or "$dir".TrimEnd('\') -ne (Join-Path $env:ProgramFiles 'nodejs')) { return 'not from the Node.js installer - left alone' }
+    $null
+}
+
 # Splatting parameters for PSWindowsUpdate's Get-/Install-WindowsUpdate from the settings
 # (WindowsUpdateSkipDrivers, WindowsUpdateSkipKBs).
 function Get-WindowsUpdateFilter {
     $filter = @{}
-    if ($Settings.WindowsUpdateSkipDrivers) { $filter.NotCategory = 'Drivers' }
-    $kbs = @($Settings.WindowsUpdateSkipKBs | Where-Object { $_ } | ForEach-Object { "$_" -replace '^KB', '' })
+    if ($Settings.WindowsUpdateSkipDrivers) { $filter.UpdateType = 'Software' }   # (a category's name depends on the language)
+    # Whatever was typed around the number: 'KB5034441', 'kb 5034441', a whole title.
+    $kbs = @($Settings.WindowsUpdateSkipKBs | ForEach-Object { [regex]::Matches("$_", '\d{6,8}') } | ForEach-Object { $_.Value } | Select-Object -Unique)
     if ($kbs.Count) { $filter.NotKBArticleID = $kbs }
     $filter
 }
@@ -263,8 +300,9 @@ function Save-AppLists([string]$Dir) {
         if (-not $exe) { return }
         # .cmd tools (npm, code) run through cmd.
         $quoted = @($Arguments | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' '
-        $p = if ($exe -match '\.(cmd|bat)$') { Start-Process cmd.exe -ArgumentList "/d /c `"`"$exe`" $quoted`"" -RedirectStandardOutput $Out -RedirectStandardError "$Out.err" -WindowStyle Hidden -PassThru }
-             else { Start-Process $exe -ArgumentList $quoted -RedirectStandardOutput $Out -RedirectStandardError "$Out.err" -WindowStyle Hidden -PassThru }
+        # One tool that can't be started costs only its own list.
+        $p = try { if ($exe -match '\.(cmd|bat)$') { Start-Process cmd.exe -ArgumentList "/d /c `"`"$exe`" $quoted`"" -RedirectStandardOutput $Out -RedirectStandardError "$Out.err" -WindowStyle Hidden -PassThru }
+             else { Start-Process $exe -ArgumentList $quoted -RedirectStandardOutput $Out -RedirectStandardError "$Out.err" -WindowStyle Hidden -PassThru } } catch { Write-Host "Couldn't list what $What has: $_"; return }
         $null = $p.Handle   # (without it, ExitCode stays empty)
         @{ What = $What; Process = $p; Out = $Out }
     }
@@ -273,7 +311,8 @@ function Save-AppLists([string]$Dir) {
     if (Test-Tool npm) { $jobs += & $start 'npm' 'npm' @('ls', '-g', '--depth=0', '--json') (& $file 'npm-global.json') }
     if (Test-Tool code) { $jobs += & $start 'VS Code' 'code' @('--list-extensions', '--show-versions') (& $file 'vscode-extensions.txt') }
     $pythons = Get-Pythons
-    foreach ($v in $pythons.Keys) { $jobs += & $start 'pip' $pythons[$v] @('-m', 'pip', 'list', '--format=freeze', '--disable-pip-version-check') (& $file "pip-$v.txt") }
+    # (A Python can be called "3.14[-64]": not a name for a file.)
+    foreach ($v in $pythons.Keys) { $jobs += & $start 'pip' $pythons[$v] @('-m', 'pip', 'list', '--format=freeze', '--disable-pip-version-check') (& $file "pip-$($v -replace '[^\w.-]', '_').txt") }
     foreach ($j in @($jobs | Where-Object { $_ })) {
         if (-not $j.Process.WaitForExit(300000)) { try { $j.Process.Kill() } catch { } }
         Remove-Item -LiteralPath "$($j.Out).err" -Force -ErrorAction SilentlyContinue

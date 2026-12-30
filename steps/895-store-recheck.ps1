@@ -21,7 +21,7 @@
         $ids = @($waiting | ForEach-Object { "$($_.Id)" })
         for ($i = 0; $i -lt 5; $i++) {
             if ($i) { Start-Sleep -Seconds 30 }
-            $listed = @(winget upgrade --source msstore --accept-source-agreements --disable-interactivity 2>$null)
+            $listed = @(Get-WingetUpgrades '--source', 'msstore')
             $problem = Get-WingetListProblem $listed $LASTEXITCODE
             if ($problem) {   # not the same as nothing waiting
                 $global:LASTEXITCODE = 0

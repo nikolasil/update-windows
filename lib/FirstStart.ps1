@@ -4,6 +4,12 @@
 
 function Get-FirstStartMark([string]$Root) { Join-Path (Get-DataFolder $Root) 'update-logs\state\first-start.txt' }
 
+function Save-FirstStartMark([string]$Root) {
+    $mark = Get-FirstStartMark $Root
+    New-Item -ItemType Directory -Force -Path (Split-Path $mark) | Out-Null
+    Set-Content -LiteralPath $mark -Value (Get-AppVersion $Root) -Encoding UTF8
+}
+
 # True until the page has been answered, or a run has been made.
 function Test-FirstStart([string]$Root) {
     -not (Test-Path -LiteralPath (Get-FirstStartMark $Root)) -and -not (Test-Path -LiteralPath (Join-Path (Get-DataFolder $Root) 'update-logs\history.csv'))
@@ -34,11 +40,19 @@ function Copy-OtherCopy([string]$From, [string]$Root) {
     if ($code -ge 8) { throw "some of the reports in $From could not be copied" }
 }
 
-# What the switches start as: off, or as the other copy has it.
+# What the switches start as: off, or as the other copy has it, or this one had it already.
 function Get-FirstStartChoices([string]$Root, [string]$Other) {
-    if (-not $Other) { return @{ Schedule = $false; Tray = $true; Desktop = Test-Shortcut 'Desktop'; Pip = $false; Bin = $false } }
+    # The schedule would run as the wrong account: it can't be switched on here then.
+    $wrong = Test-OtherAccount
+    $on = -not $wrong -and [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+    if (-not $Other) {
+        $c = @{ Schedule = $on; WrongAccount = $wrong; Tray = $true; Desktop = Test-Shortcut 'Desktop'; Pip = $false; Bin = $false }
+        $own = Get-LocalSettingsPath $Root
+        if (Test-Path -LiteralPath $own) { $had = Read-Settings (Join-Path $Root 'settings.psd1') $own; $c.Pip = $had.UpgradeAllPipPackages; $c.Bin = $had.RecycleBinAgeDays -gt 0 }
+        return $c
+    }
     $had = Read-Settings (Join-Path $Root 'settings.psd1') (Join-Path $Other 'settings.local.psd1')
-    @{ Schedule = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue); Tray = Test-Shortcut 'Tray'; Desktop = Test-Shortcut 'Desktop'; Pip = $had.UpgradeAllPipPackages; Bin = $had.RecycleBinAgeDays -gt 0 }
+    @{ Schedule = $on; WrongAccount = $wrong; Tray = Test-Shortcut 'Tray'; Desktop = Test-Shortcut 'Desktop'; Pip = $had.UpgradeAllPipPackages; Bin = $had.RecycleBinAgeDays -gt 0 }
 }
 
 # The window: @{ Window; Bring, Schedule, Tray, Desktop, Pip, Bin (switches; Bring is $null without another copy); StartButton }.
@@ -70,7 +84,8 @@ function New-FirstStartForm([hashtable]$Choices, [hashtable]$Settings, [string]$
     }
     [void]$body.Children.Add((New-UiHeading 'Your choices'))
     $days = if (@($Settings.ScheduleDays).Count -ge 7) { 'day' } else { $Settings.ScheduleDays -join ', ' }
-    $ui.Schedule = & $add 0xE787 'Run by itself' "Every $days at $($Settings.ScheduleTime), while you're signed in. It waits while you use the PC. Off: it only runs when you say so." $Choices.Schedule
+    $ui.Schedule = & $add 0xE787 'Run by itself' $(if ($Choices.WrongAccount) { Get-OtherAccountText } else { "Every $days at $($Settings.ScheduleTime), while you're signed in. It waits while you use the PC. Off: it only runs when you say so." }) $Choices.Schedule
+    $ui.Schedule.IsEnabled = -not $Choices.WrongAccount
     $ui.Tray = & $add 0xEA8F 'Icon by the clock' 'Shows how the last run went, from now on and at every sign-in. Click it for a small panel.' $Choices.Tray
     $ui.Desktop = & $add 0xE8FC 'Desktop shortcut' 'Opens this program from the desktop. It is always in the Start menu.' $Choices.Desktop
     [void]$body.Children.Add((New-UiHeading 'Only if you want'))
@@ -99,15 +114,21 @@ function Set-FirstStart([string]$Root, [hashtable]$Choices, [string]$Other) {
     $values = Read-Settings $main $local
     $values.UpgradeAllPipPackages = [bool]$Choices.Pip
     if (-not $Choices.Bin) { $values.RecycleBinAgeDays = 0 } elseif ($values.RecycleBinAgeDays -le 0) { $values.RecycleBinAgeDays = 30 }
+    if ($Other -and -not $Choices.Bring -and $Choices.Schedule) {   # when the page said it would run
+        $had = Read-Settings $main (Join-Path $Other 'settings.local.psd1')
+        foreach ($k in 'ScheduleDays', 'ScheduleTime') { $values[$k] = $had[$k] }
+    }
     [void](Save-LocalSettings $local $values $base)
 
     if ($Choices.Schedule) { Register-UpdateTask (Join-Path $Root 'update.ps1') $values } else { [void](Unregister-UpdateTask) }
     if ($Choices.Tray) { Set-Shortcut 'Tray' $Root } else { Set-Shortcut 'Tray' $Root -Remove }
-    if ([bool]$Choices.Desktop -ne (Test-Shortcut 'Desktop')) { Set-Shortcut 'Desktop' $Root -Remove:(-not $Choices.Desktop) }
+    if ($Other -and $Choices.Desktop) {   # one that opens the other copy makes way
+        $shared = (Get-ShortcutPaths).Shared
+        if ($shared) { Remove-Item -LiteralPath $shared -Force -ErrorAction SilentlyContinue }
+        Set-Shortcut 'Desktop' $Root
+    } elseif ([bool]$Choices.Desktop -ne (Test-Shortcut 'Desktop')) { Set-Shortcut 'Desktop' $Root -Remove:(-not $Choices.Desktop) }
 
-    $mark = Get-FirstStartMark $Root
-    New-Item -ItemType Directory -Force -Path (Split-Path $mark) | Out-Null
-    Set-Content -LiteralPath $mark -Value (Get-AppVersion $Root) -Encoding UTF8
+    Save-FirstStartMark $Root
 }
 
 # Shows the page. True once it's answered; False for "Not now" (it comes again next time).
