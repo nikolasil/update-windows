@@ -44,8 +44,11 @@ param(
 
 # PowerShell looks for modules in your Documents first, where any program of yours can put one: those of Windows and
 # Program Files first instead, as runs are administrator. (Not left out: PowerShell would put them back in front.)
-$folders, $own = @($env:PSModulePath -split ';' | Where-Object { $_ }).Where({ $p = $_; @($env:ProgramFiles, $env:SystemRoot | Where-Object { $p.StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) }).Count }, 'Split')
-$env:PSModulePath = (@($folders) + @($own)) -join ';'
+$folders = @(); $own = @()
+foreach ($p in $env:PSModulePath.Split(';')) {
+    if ($p -like "$env:ProgramFiles\*" -or $p -like "$env:SystemRoot\*") { $folders += $p } elseif ($p) { $own += $p }
+}
+$env:PSModulePath = ($folders + $own) -join ';'
 # Thailand, Saudi Arabia and Iran count years differently: files, logs and the history all use this one.
 $culture = [Globalization.CultureInfo]::CurrentCulture
 if ($culture.DateTimeFormat.Calendar -isnot [Globalization.GregorianCalendar]) {
@@ -56,24 +59,18 @@ if ($culture.DateTimeFormat.Calendar -isnot [Globalization.GregorianCalendar]) {
         [Globalization.CultureInfo]::DefaultThreadCurrentCulture = $culture
     } catch { }
 }
-. (Join-Path $PSScriptRoot 'lib\StepHelpers.ps1')
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Session.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Theme.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Ui.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Settings.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\SettingsWindow.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Menu.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\MenuWindows.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\RunWindow.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Logging.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Runner.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Discovery.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Report.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Alerts.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Trends.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Presence.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Tray.ps1'))
-. (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\FirstStart.ps1'))
+$libs = 'Session', 'Theme', 'Ui', 'Settings', 'SettingsWindow', 'Menu', 'MenuWindows', 'RunWindow', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray', 'FirstStart'
+$WarmUp = $null
+# (With fewer than four processors there is nothing to gain: they would be in its way.)
+if (($Window -or $Menu -or $EditSettings -or $Link) -and [Environment]::ProcessorCount -ge 4) {
+    . "$PSScriptRoot\lib\WarmUp.ps1"
+    # (Those of helpers\ and report\ in the order that StepHelpers.ps1 and Report.ps1 load them.)
+    $files = 'App', 'Apps', 'Browsers', 'Cleanup', 'Drivers', 'Files', 'More', 'System' | ForEach-Object { "helpers\$_" }
+    $files += foreach ($lib in $libs) { $lib; if ($lib -eq 'Report') { 'Changes', 'HistoryPage', 'SupportBundle', 'Monthly' | ForEach-Object { "report\$_" } } }
+    try { $WarmUp = Start-WarmUp $PSScriptRoot @($files | ForEach-Object { "$PSScriptRoot\lib\$_.ps1" }) } catch { }   # without it: only slower
+}
+. "$PSScriptRoot\lib\StepHelpers.ps1"
+foreach ($lib in $libs) { . (Get-ScriptFile "$PSScriptRoot\lib\$lib.ps1") }
 
 $SplashName = $Splash
 $DataFolder = Get-DataFolder $PSScriptRoot   # settings.local.psd1 and update-logs

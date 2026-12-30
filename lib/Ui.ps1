@@ -47,6 +47,7 @@
 # Handlers: Add-UiHandler $control 'Click' { param($Source, $E) ... } 'Where (for the error log)'.
 #   An error in a handler would end the program: this writes it to window-errors.log instead. Inside a
 #   Show-* function the block sees that function's variables. Don't use GetNewClosure() with it.
+# Slow to find out what's in it: Set-UiFill $ui { ... } 'Where' fills it once it's drawn.
 # Slow work in a handler: Set-UiBusy $ui $true; ...; Set-UiBusy $ui $false (Update-UiNow redraws).
 #
 # Pieces, each to add to a panel ($panel.Children.Add($card.Root)):
@@ -170,6 +171,17 @@ $script:UiStylesXaml = @'
     <Setter Property="FontFamily" Value="{StaticResource IconFont}"/><Setter Property="FontSize" Value="16"/><Setter Property="FontWeight" Value="Normal"/><Setter Property="VerticalAlignment" Value="Center"/>
   </Style>
   <Style x:Key="Mono" TargetType="TextBlock"><Setter Property="FontFamily" Value="Consolas"/><Setter Property="FontSize" Value="12"/></Style>
+
+  <!-- Parts there are many of (New-UiPart makes one): a card's or a row's inside, and a step to tick. -->
+  <DataTemplate x:Key="CardBody"><Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <TextBlock Style="{StaticResource Icon}" Width="20" TextAlignment="Center" Margin="0,0,16,0"/>
+    <StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock TextWrapping="Wrap" LineHeight="20"/><TextBlock Style="{StaticResource Caption}"/></StackPanel>
+    <TextBlock Grid.Column="2" Foreground="{DynamicResource Text2}" VerticalAlignment="Center" Margin="16,0,0,0"/>
+  </Grid></DataTemplate>
+  <DataTemplate x:Key="StepBox">
+    <CheckBox VerticalAlignment="Top" Margin="0,0,16,10" ToolTip="Not run yet." ToolTipService.InitialShowDelay="300" ToolTipService.ShowDuration="20000"><StackPanel><TextBlock/><TextBlock Style="{StaticResource Caption}"/></StackPanel></CheckBox>
+  </DataTemplate>
 
   <!-- Borders -->
   <Style x:Key="CardBorder" TargetType="Border">
@@ -557,6 +569,9 @@ function Get-UiStyleSet {
 }
 function Get-UiStyle([string]$Name) { (Get-UiStyleSet)[$Name] }
 
+# A new copy of one of the styles' DataTemplates: much quicker than making its elements one by one here.
+function New-UiPart([string]$Name) { (Get-UiStyleSet)[$Name].LoadContent() }
+
 # ----- Windows -----
 
 # A window: @{ Window; Dark; Follow }. $Xaml: what's in it. $Dark: given, the window stays that way;
@@ -640,8 +655,9 @@ function Update-UiTheme($Ui, [switch]$Dark = (Test-DarkMode)) {
 # The windows' icon: the update arrows, in the accent colour.
 function Get-UiAppIcon {
     if (-not $script:UiIcon) {
-        # Read at once and let go: an update replaces the file while windows are open.
-        $script:UiIcon = [Windows.Media.Imaging.BitmapFrame]::Create([uri](Join-Path $PSScriptRoot 'app.ico'), 'None', 'OnLoad')
+        # Read at once and let go: an update replaces the file while windows are open. (From memory, so that only the
+        # sizes that are used get decoded.)
+        $script:UiIcon = [Windows.Media.Imaging.BitmapFrame]::Create((New-Object IO.MemoryStream (, [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'app.ico')))), 'None', 'Default')
     }
     $script:UiIcon
 }
@@ -725,12 +741,30 @@ function Close-Splash {
     $script:SplashName = ''
 }
 
+# Fills a window right after it's drawn, so that it opens at once: for what takes longer to find out than a moment. Until
+# then the window has to say that it's looking (in $Ui.Empty, say). $Do is like the one of Add-UiHandler.
+function Set-UiFill($Ui, [scriptblock]$Do, [string]$Where) {
+    $Ui.Fill = @{ Do = $Do; Where = $Where }
+    $fill = ${function:Invoke-UiFill}
+    $window = $Ui.Window
+    # (ContextIdle: after Show-HiddenUiWindow, which brings the first window of a hidden process on the screen.)
+    $later = [Action]{ if ($window.IsVisible -and -not $Ui.Leaving) { & $fill $Ui } }.GetNewClosure()
+    $window.add_ContentRendered({ [void]$window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ContextIdle, $later) }.GetNewClosure())
+}
+function Invoke-UiFill($Ui) {
+    $fill = $Ui.Fill
+    if (-not $fill) { return }   # done: a window is drawn anew for "Closing...", too
+    $Ui.Fill = $null
+    Invoke-UiHandler $Ui $null $fill.Do $fill.Where
+}
+
 # Runs $Do on an event, as { param($Source, $E) ... }; an error is written to window-errors.log
 # with $Where instead of ending the program, and after a click it's also shown. $Do isn't a closure: it sees the variables of the
-# function that's showing the window, and the script's functions.
+# function that's showing the window, and the script's functions. $Control: one, or several that do the same.
 function Add-UiHandler($Control, [string]$On, [scriptblock]$Do, [string]$Where = 'Window') {
     $invoke = ${function:Invoke-UiHandler}
-    $Control."add_$On"({ param($UiSource, $UiEvent) & $invoke $UiSource $UiEvent $Do $Where }.GetNewClosure())
+    $handler = { param($UiSource, $UiEvent) & $invoke $UiSource $UiEvent $Do $Where }.GetNewClosure()
+    foreach ($c in $Control) { $c."add_$On"($handler) }
 }
 function Invoke-UiHandler($UiSource, $UiEvent, [scriptblock]$UiDo, [string]$UiWhere) {
     try { [void](& $UiDo $UiSource $UiEvent) }
@@ -827,26 +861,15 @@ function New-UiMeter([double]$Value, [double]$Of, [string]$Tone = 'Accent', [dou
 
 # The inside of a card or a row: an icon, a title over a line of help, and what's at the right.
 function New-UiCardBody([int]$Icon, [string]$Tone, [string]$Title, [string]$Help, [double]$IconSize = 20, [string]$Padding = '16,10', [double]$MinHeight = 62) {
-    $grid = New-Object Windows.Controls.Grid
+    $grid = New-UiPart 'CardBody'
     $grid.Margin = $Padding; $grid.MinHeight = $MinHeight - 20
-    foreach ($w in 'Auto', '*', 'Auto', 'Auto') { $c = New-Object Windows.Controls.ColumnDefinition; $c.Width = $w; $grid.ColumnDefinitions.Add($c) }
+    $mark, $texts, $fact = $grid.Children
+    $head, $line = $texts.Children
     if ($Icon) {
-        $mark = New-UiText ([string][char]$Icon) 'Icon' $Tone
-        $mark.FontSize = $IconSize; $mark.Width = 20; $mark.TextAlignment = 'Center'; $mark.Margin = '0,0,16,0'
-        [void]$grid.Children.Add($mark)
-    }
-    $texts = New-Object Windows.Controls.StackPanel
-    $texts.VerticalAlignment = 'Center'
-    [Windows.Controls.Grid]::SetColumn($texts, 1)
-    $head = New-UiText $Title
-    $head.TextWrapping = 'Wrap'; $head.LineHeight = 20
-    $line = New-UiText $Help 'Caption'
-    [void]$texts.Children.Add($head); [void]$texts.Children.Add($line)
-    [void]$grid.Children.Add($texts)
-    $fact = New-UiText '' '' 'Text2'
-    $fact.VerticalAlignment = 'Center'; $fact.Margin = '16,0,0,0'
-    [Windows.Controls.Grid]::SetColumn($fact, 2)
-    [void]$grid.Children.Add($fact)
+        $mark.Text = [string][char]$Icon; $mark.FontSize = $IconSize
+        if ($Tone) { Set-UiColor $mark 'Foreground' $Tone }
+    } else { $grid.Children.Remove($mark) }
+    $head.Text = $Title; $line.Text = $Help
     @{ Grid = $grid; Title = $head; Help = $line; Fact = $fact; Texts = $texts }
 }
 
@@ -987,34 +1010,9 @@ function New-UiDays([string[]]$Selected) {
 
 # ----- List windows -----
 
-# A table's row, with what WPF needs to notice a tick set in code.
-function Add-UiRowType {
-    if ('UpdateWindows.UiRow' -as [type]) { return }
-    Add-Type -TypeDefinition @'
-using System.ComponentModel;
-namespace UpdateWindows {
-    public class UiRow : INotifyPropertyChanged {
-        bool ticked;
-        public event PropertyChangedEventHandler PropertyChanged;
-        public bool Ticked { get { return ticked; } set { ticked = value; if (PropertyChanged != null) { PropertyChanged(this, new PropertyChangedEventArgs("Ticked")); PropertyChanged(this, new PropertyChangedEventArgs("Said")); } } }
-        public bool CanTick { get; set; }
-        public string[] Cells { get; set; }
-        public object[] Sort { get; set; }
-        public object Data { get; set; }
-        public string Tone { get; set; }
-        public string Group { get; set; }
-        public string Tip { get; set; }
-        // For screen readers: whether it's ticked (Words: how that is said), and what it is.
-        public string[] Words { get; set; }
-        public string Said { get { return (Words == null || !CanTick ? "" : Words[ticked ? 0 : 1] + ", ") + ToString(); } }
-        public override string ToString() { return Cells == null ? "" : string.Join(", ", Cells); }
-    }
-}
-'@
-}
-
+# A table's row (UpdateWindows.UiRow is in lib\Theme.ps1).
 function New-UiRow([string[]]$Cells, $Data, [switch]$Ticked, [ValidateSet('', 'Dim', 'Good', 'Warning', 'Bad')][string]$Tone, [string]$Group, [string]$Tip, [switch]$NoTick, [object[]]$Sort) {
-    Add-UiRowType
+    Add-ThemeType
     $r = New-Object UpdateWindows.UiRow
     $r.Cells = $Cells; $r.Data = $Data; $r.Ticked = [bool]$Ticked; $r.CanTick = -not $NoTick; $r.Tone = $Tone; $r.Group = $Group; $r.Sort = $Sort
     if ($Tip) { $r.Tip = $Tip }

@@ -217,18 +217,23 @@ function Read-Settings([string]$Path, [string]$LocalPath) {
     foreach ($p in @($Path, $LocalPath)) {
         if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }
         $file = Split-Path $p -Leaf
+        $mistakes = $null; $fromFile = $null
         try {
-            $fromFile = Import-PowerShellDataFile -LiteralPath $p -ErrorAction Stop
-        } catch {
+            # What Import-PowerShellDataFile does, which takes several times as long to get going.
+            $parsed = [Management.Automation.Language.Parser]::ParseFile($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p), [ref]$null, [ref]$mistakes)
+            if (-not $mistakes.Count) { $fromFile = $parsed.Find({ $args[0] -is [Management.Automation.Language.HashtableAst] }, $false).SafeGetValue() }
+        } catch { }
+        if ($null -eq $fromFile) {
             # Not PowerShell's own message: that can quote the file, and so a private address in it.
-            $mistakes = $null
-            try { [void][Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$mistakes) } catch { }
             $where = if ($mistakes) { "there is a mistake in line $($mistakes[0].Extent.StartLineNumber), maybe a missing quote" } else { 'something in it is not a plain value, maybe text without quotes' }
             $script:SettingProblems += "Couldn't read $file ($where) - its settings are ignored."
             $script:SettingsUnreadable = "Your settings can't be read: ${file}, $where."
             continue
         }
         foreach ($k in $fromFile.Keys) {
+            # Most are as they were: nothing to check.
+            $value = $fromFile[$k]
+            if (($value -is [bool] -or $value -is [int] -or $value -is [string]) -and $value.Equals($settings[$k])) { continue }
             if (-not $settings.ContainsKey($k)) {
                 $near = Get-ClosestSettingName $k
                 $script:SettingProblems += "${file}: unknown setting '$k' ignored$(if ($near) { " (did you mean ${near}?)" })."
@@ -241,7 +246,7 @@ function Read-Settings([string]$Path, [string]$LocalPath) {
     }
     # "Keep for ever" as 99999 would be a date before there were any: 100 years does it too.
     foreach ($k in 'LogRetentionMonths', 'CompressLogsAfterMonths') { if ($settings[$k] -gt 1200) { $settings[$k] = 1200 } }
-    foreach ($k in @($settings.Keys)) { if ($k -match 'Days$' -and $settings[$k] -is [int] -and $settings[$k] -gt 36500) { $settings[$k] = 36500 } }
+    foreach ($k in @($settings.Keys)) { if ($settings[$k] -is [int] -and $settings[$k] -gt 36500 -and $k -match 'Days$') { $settings[$k] = 36500 } }
     $settings
 }
 

@@ -36,6 +36,10 @@ function Get-SettingKind([string]$Name) {
 
 # Why a value doesn't fit its setting, or $null when it's fine.
 function Test-SettingValue([string]$Name, $Value) {
+    # Most are on or off, or a number: those are seen at once, as all settings are checked each time the files are read.
+    $default = if ($script:KnownDefaults) { $script:KnownDefaults[$Name] }
+    if ($Value -is [bool] -and $default -is [bool]) { return }
+    if ($Value -is [int] -and $default -is [int] -and $Value -ge 0 -and -not $SettingRanges.ContainsKey($Name)) { return }
     switch (Get-SettingKind $Name) {
         'bool' { if ($Value -isnot [bool]) { return "must be `$true or `$false" } }
         'int' {
@@ -102,6 +106,7 @@ function Get-ClosestSettingName([string]$Name) {
 function Get-SettingsHelp([string]$Path) {
     $help = [ordered]@{}
     $section = 'Other'; $comment = @()
+    $known = Get-DefaultSettings
     if ($Path -and (Test-Path -LiteralPath $Path)) {
         foreach ($line in Get-Content -LiteralPath $Path) {
             if ($line -match '^\s*#\s*-{3,}\s*(.+?)\s*-{3,}') {
@@ -112,14 +117,14 @@ function Get-SettingsHelp([string]$Path) {
                 $name = $Matches[1]
                 $text = ''
                 foreach ($c in $comment) { $text += $(if ($c.StartsWith(' ')) { "`n" + $c.Trim() } elseif ($text) { ' ' + $c } else { $c }) }
-                if ((Get-DefaultSettings).ContainsKey($name)) { $help[$name] = @{ Section = $section; Help = $text } }
+                if ($known.ContainsKey($name)) { $help[$name] = @{ Section = $section; Help = $text } }
                 $comment = @()
             } else {
                 $comment = @()
             }
         }
     }
-    foreach ($k in ((Get-DefaultSettings).Keys | Sort-Object)) {
+    foreach ($k in ($known.Keys | Sort-Object)) {
         if (-not $help.Contains($k)) { $help[$k] = @{ Section = 'Other'; Help = '' } }
     }
     $help

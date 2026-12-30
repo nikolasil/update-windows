@@ -84,6 +84,11 @@ static class Launcher
             catch (Win32Exception) { return 1; }
         }
 
+        // Without Windows' question it starts right away, while the spinner's window is made. The question waits for that
+        // window, which says why it comes.
+        Func<Process> open = delegate { return Process.Start(start); };
+        IAsyncResult opening = elevate ? null : open.BeginInvoke(null, null);
+
         SetCurrentProcessExplicitAppUserModelID("nikolasil.UpdateWindows");   // one taskbar button with the windows of lib\Ui.ps1
         Application.EnableVisualStyles();
         using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\" + signal))
@@ -95,7 +100,7 @@ static class Launcher
                 try
                 {
                     window.WaitUntilShown();
-                    using (Process p = Process.Start(start))
+                    using (Process p = opening == null ? open() : open.EndInvoke(opening))
                     {
                         window.Say("Opening...");
                         if (p != null)

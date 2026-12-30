@@ -72,4 +72,10 @@ function Invoke-StepBody([hashtable]$Step, [hashtable]$Vars = @{}, [switch]$Chec
     }
 }
 
+# Every text in a panel, from top to bottom.
+function Get-TestTexts($Element) {
+    if ($Element -is [Windows.Controls.TextBlock]) { return $Element.Text }
+    foreach ($c in [Windows.LogicalTreeHelper]::GetChildren($Element)) { if ($c -is [Windows.DependencyObject]) { Get-TestTexts $c } }
+}
+
 function Remove-TestFolder { Remove-Item -LiteralPath $TestTemp -Recurse -Force -ErrorAction SilentlyContinue }

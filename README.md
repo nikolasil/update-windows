@@ -377,6 +377,7 @@ Setup 6.7).
 | `lib\RunWindow.ps1` | The window that shows a run, and the one that shows a command's output. |
 | `launcher\` | `Update Windows.exe`: starts it without a terminal and shows a spinner at once. `installer\Build-Launcher.ps1` builds it; a git copy works without it, but a terminal then shows for a moment. |
 | `lib\Ui.ps1` | The windows' look: colours, control styles, messages, and helpers to build a window with (how to use them is at its top). |
+| `lib\WarmUp.ps1` | Two threads that read scripts and load WPF ahead of `update.ps1`, so windows open sooner. |
 | `lib\Theme.ps1` | Whether Windows uses the dark theme. |
 | `lib\Tray.ps1` | The tray icon, and the desktop and sign-in shortcuts. |
 | `lib\FirstStart.ps1` | The page shown the first time. |
