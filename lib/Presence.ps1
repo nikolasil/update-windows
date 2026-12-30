@@ -144,6 +144,9 @@ function Show-MorningSummaryWhenBack([int]$CheckSeconds = 20) {
     $until = (Get-Date).AddHours(24)
     while ((Get-Date) -lt $until) {
         $idle = Get-IdleMinutes
+        # A newer run has its own waiter: no need for two.
+        $now = try { (Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json).Run } catch { $null }
+        if ($now -ne $id) { return }
         # Not in the quiet hours, even if the PC is used then.
         if ($null -ne $idle -and $idle -lt 1 -and -not (Test-QuietHours "$($Run.Settings.QuietHours)")) { break }
         Start-Sleep -Seconds $CheckSeconds

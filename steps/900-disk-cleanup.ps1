@@ -12,13 +12,12 @@
         # What was removed, for the record kept in update-logs\Cleanup records (Save-CleanupRecord).
         $record = New-Object 'System.Collections.Generic.List[object]'
 
-        # Deletes files older than the cutoff (Test-OldFile) under each path (a folder or a single file); returns bytes freed.
+        # Deletes files older than the cutoff (Get-OldFiles) under each path (a folder or a single file); returns bytes freed.
         # Files in use can't be deleted and are skipped.
         function Remove-OldFiles([string[]]$Paths, [string]$Group) {
             $bytes = 0
             foreach ($p in $Paths) {
-                if (-not (Test-Path -LiteralPath $p)) { continue }
-                foreach ($f in @(Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { Test-OldFile $_ $cutoff })) {
+                foreach ($f in (Get-OldFiles $p $cutoff)) {
                     try {
                         Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
                         $bytes += $f.Length
@@ -66,7 +65,7 @@
         if ($Settings.ClearPackageCaches) {
             # Their sizes before, for the record.
             foreach ($c in @(Get-PackageCachePaths | Where-Object { $_.Cleared -and (Test-Path -LiteralPath $_.Path) })) {
-                $size = [double](@(Get-ChildItem -LiteralPath $c.Path -Recurse -Force -File -ErrorAction SilentlyContinue) | Measure-Object Length -Sum).Sum
+                $size = [double](Measure-Files $c.Path).Bytes
                 if ($size) { $record.Add([pscustomobject]@{ Group = 'Caches'; Path = "$($c.Name) (all of it): $($c.Path)"; Bytes = $size }) }
             }
             if (Test-Tool choco)  { choco cache remove }

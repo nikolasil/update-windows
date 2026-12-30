@@ -944,6 +944,18 @@ Describe 'Store apps, second look' {
         }
         $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ StoreWaitWarnDays = 7 }); LogRoot = $logs }
         @($r.Output -like 'WARNING:*Maps 5 -> 6: still waiting for the Store (9 day(s))*') | Should -HaveCount 1
+        Should -Invoke Start-Sleep -Times 0 -Exactly   # one that has waited for days: a look is enough
+    }
+    It 'waits for one that is new today' {
+        Set-Waiting @(@{ Name = 'Maps'; Id = 'M1'; Version = '5'; Available = '6'; Since = (Get-Date).ToString('yyyy-MM-dd') })
+        Set-Fake winget {
+            'Name  Id  Version  Available'
+            '----------------------------'
+            'Maps  M1  5        6'
+            $global:LASTEXITCODE = 0
+        }
+        [void](Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = $logs })
+        Should -Invoke Start-Sleep -Times 4 -Exactly
     }
 }
 

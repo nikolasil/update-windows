@@ -5,9 +5,8 @@ Add-Type -AssemblyName System.Drawing
 
 # True when Windows' apps use the dark theme.
 function Test-DarkMode {
-    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
-    $value = (Get-ItemProperty -Path $key -Name AppsUseLightTheme -ErrorAction SilentlyContinue).AppsUseLightTheme
-    $value -eq 0
+    # (Not Get-ItemProperty: it takes 20 times as long, and open windows look every few seconds.)
+    [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize', 'AppsUseLightTheme', $null) -eq 0
 }
 
 function Add-ThemeType {
@@ -18,6 +17,7 @@ function Add-ThemeType {
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int cmd);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
 '@
     # Windows' dark scroll bars and list headers only show in apps that ask for them (no documented
     # way; File Explorer and Notepad use this one). 1 = follow Windows' theme.

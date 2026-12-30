@@ -57,27 +57,38 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The script targets Windows PowerShell 5.1, so everything runs in it too.
-      # A download from the PowerShell Gallery sometimes arrives cut off, so each install is retried.
+      # The two packages are downloaded as files and checked, which takes seconds (Install-Module took two minutes).
       # Versions are pinned (the ones the tests are run with here): a new release can fail CI with no
-      # change in this repository. Move them up on purpose, after running the tests with the new one.
-      - name: Install Pester and PSScriptAnalyzer
+      # change in this repository. Move them up on purpose, after running the tests with the new one; the checksum
+      # is PackageHash in https://www.powershellgallery.com/api/v2/Packages(Id='<name>',Version='<version>').
+      - name: Get Pester and PSScriptAnalyzer
         shell: powershell
         run: |
-          $ErrorActionPreference = 'Stop'
+          $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
           [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-          function Invoke-WithRetry([string]$What, [scriptblock]$Action) {
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $modules = @(
+              @{ Name = 'Pester'; Version = '6.2.0'; Hash = 'u9nl8XG2uMv86c1fQYOsnKcfs8acGWTWuhxyjIm0DqLdq5vR/q9dzPqrNf0rZ36gzXcF3yCs0kH53FjQ+fsT6A==' }
+              @{ Name = 'PSScriptAnalyzer'; Version = '1.25.0'; Hash = '5/tXMmLmBLqymRSuYpIdJLl8L4i1GbQSd7QD72zhY/FLfRs23HNEmmjlrlqNlQKJGxDCZBMf0YE63ym/ExwWYw==' }
+          )
+          foreach ($m in $modules) {
+              $file = Join-Path $env:RUNNER_TEMP "$($m.Name).zip"
               for ($try = 1; ; $try++) {
-                  try { & $Action; return }
-                  catch {
+                  try {
+                      Invoke-WebRequest "https://www.powershellgallery.com/api/v2/package/$($m.Name)/$($m.Version)" -OutFile $file -UseBasicParsing
+                      $hash = [Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash([IO.File]::ReadAllBytes($file)))
+                      if ($hash -cne $m.Hash) { throw "its checksum is $hash" }
+                      break
+                  } catch {
                       if ($try -ge 3) { throw }
-                      Write-Host "::warning::$What failed (try $try of 3): $_"
+                      Write-Host "::warning::$($m.Name) failed (try $try of 3): $_"
                       Start-Sleep -Seconds (10 * $try)
                   }
               }
+              $to = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "WindowsPowerShell\Modules\$($m.Name)\$($m.Version)"
+              [IO.Compression.ZipFile]::ExtractToDirectory($file, $to)
+              Import-Module $m.Name -RequiredVersion $m.Version
           }
-          Invoke-WithRetry 'NuGet provider' { Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null }
-          Invoke-WithRetry 'Pester' { Install-Module Pester -RequiredVersion 6.2.0 -Scope CurrentUser -Force -SkipPublisherCheck }
-          Invoke-WithRetry 'PSScriptAnalyzer' { Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force }
 
       - name: Tests
         shell: powershell

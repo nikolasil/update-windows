@@ -129,10 +129,9 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
 
 # One line about the last run, from update-logs\history.csv.
 function Get-LastRunText($History) {
-    $rows = @($History)
-    if (-not $rows.Count) { return 'Last run: none yet.' }
-    $last = ($rows | Sort-Object Run | Select-Object -Last 1).Run
-    $steps = @($rows | Where-Object { $_.Run -eq $last })
+    $steps = @(Get-LastRunRows $History)
+    if (-not $steps.Count) { return 'Last run: none yet.' }
+    $last = $steps[0].Run
     $failed = @($steps | Where-Object { $_.Status -like 'FAILED*' })
     $warned = @($steps | Where-Object { $_.Status -like '*warnings*' })
     $result = if ($failed.Count) { "$($failed.Count) step(s) failed: $(($failed.Step) -join ', ')" }
@@ -781,8 +780,9 @@ function Get-MenuData($Ui) {
         $c.Tips = Get-StepTips $c.History
         $c.LastRunText = Get-LastRunText $c.History
         $c.Facts = Get-MenuFacts $Run.LogRoot
-        $last = if ($c.History.Count) { ($c.History | Sort-Object Run | Select-Object -Last 1).Run }
-        $c.LastSteps = @($c.History | Where-Object { $_.Run -eq $last }).Count
+        $newest = @(Get-LastRunRows $c.History)
+        $last = if ($newest.Count) { $newest[0].Run }
+        $c.LastSteps = $newest.Count
         $c.LastUpdates = $null
         try {
             $row = @(Get-TrendRows | Where-Object { $_.Run -eq $last -and $_.Measure -eq 'Apps updated' })[-1]
@@ -1231,35 +1231,35 @@ function Show-RestorePoints {
 # when it last ran, how it went, its note, and how long it usually takes.
 function Get-StepTips($History) {
     $tips = @{}
-    foreach ($g in @($History | Group-Object Step)) {
-        $rows = @($g.Group | Sort-Object Run)
-        $last = $rows[-1]
-        $ok = @($rows | Where-Object { $_.Status -like 'OK*' } | ForEach-Object { $_.Minutes -as [double] } | Where-Object { $null -ne $_ })
-        $usual = if ($ok.Count) { "usually $([math]::Round((Get-Median $ok), 1)) min" } else { 'no successful run yet' }
-        $tips[$g.Name] = "Last run $($last.Run): $($last.Status)$(if ($last.Note) { " - $($last.Note)" })`n" +
-                         "$($ok.Count) of $($rows.Count) runs OK; $usual."
+    $steps = @{}   # name -> its newest row, how many there are, and the minutes of the good ones
+    foreach ($r in $History) {
+        $name = [string]$r.Step; $s = $steps[$name]
+        if (-not $s) { $s = $steps[$name] = @{ Last = $r; Count = 0; Ok = New-Object 'Collections.Generic.List[double]' } }
+        $s.Count++
+        if ([string]::CompareOrdinal($r.Run, $s.Last.Run) -ge 0) { $s.Last = $r }
+        if ($r.Status -like 'OK*') { $m = $r.Minutes -as [double]; if ($null -ne $m) { $s.Ok.Add($m) } }
+    }
+    foreach ($name in $steps.Keys) {
+        $s = $steps[$name]; $last = $s.Last
+        $usual = if ($s.Ok.Count) { "usually $([math]::Round((Get-Median $s.Ok), 1)) min" } else { 'no successful run yet' }
+        $tips[$name] = "Last run $($last.Run): $($last.Status)$(if ($last.Note) { " - $($last.Note)" })`n" +
+                       "$($s.Ok.Count) of $($s.Count) runs OK; $usual."
     }
     $tips
 }
 
 # This PowerShell's console window (0: it has none).
 function Get-ConsoleHandle {
-    if (-not ('Win32.ConsoleWindow' -as [type])) {
-        Add-Type -Namespace Win32 -Name ConsoleWindow -MemberDefinition @'
-[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
-[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-'@
-    }
-    [Win32.ConsoleWindow]::GetConsoleWindow()
+    Add-ThemeType
+    [UpdateWindows.DarkTheme]::GetConsoleWindow()
 }
-function Test-ConsoleVisible { try { $h = Get-ConsoleHandle; [Win32.ConsoleWindow]::IsWindowVisible($h) } catch { $false } }
+function Test-ConsoleVisible { try { $h = Get-ConsoleHandle; [UpdateWindows.DarkTheme]::IsWindowVisible($h) } catch { $false } }
 
 # Hides (or shows again) it: an empty window behind the menu.
 function Set-ConsoleVisible([bool]$Visible) {
     try {
         $h = Get-ConsoleHandle
-        if ($h -ne [IntPtr]::Zero) { [void][Win32.ConsoleWindow]::ShowWindow($h, $(if ($Visible) { 5 } else { 0 })) }
+        if ($h -ne [IntPtr]::Zero) { [void][UpdateWindows.DarkTheme]::ShowWindow($h, $(if ($Visible) { 5 } else { 0 })) }
     } catch { }
 }
 

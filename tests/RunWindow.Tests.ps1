@@ -118,6 +118,26 @@ Describe 'The run''s window' {
         $ui.Head.Text | Should -Be 'The run ended too early'
         $ui.Window.Close()
     }
+    It 'reads how the run is going only when it said something new' {
+        $ui = New-TestRunWindow
+        Mock Test-RunInProgress { $true }
+        $path = Get-RunViewPath
+        New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+        $say = { param($State, $Second)
+            @{ Process = 1; Kind = 'run'; Phase = ''; Log = ''; Steps = @(@{ Name = 'npm'; State = $State; Note = '' }); Done = $false } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $path -Encoding UTF8
+            [IO.File]::SetLastWriteTimeUtc($path, [datetime]::new(2026, 12, 1, 3, 0, $Second)) }
+        & $say 'running' 1
+        Mock Get-RunView { $script:reads++; Get-Content -LiteralPath (Get-RunViewPath) -Raw | ConvertFrom-Json }
+        $script:reads = 0
+        1..3 | ForEach-Object { Update-RunWindow $ui }
+        $script:reads | Should -Be 1
+        & $say 'OK' 2
+        Update-RunWindow $ui
+        $script:reads | Should -Be 2
+        $ui.Progress.Value | Should -Be 1
+        $ui.Window.Close()
+        Remove-Item -LiteralPath $path
+    }
     It 'really follows a hidden run of its own' {
         # A stand-in for update.ps1 that writes like a run does.
         $copy = Join-Path $TestTemp 'run copy'

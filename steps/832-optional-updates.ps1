@@ -5,6 +5,7 @@
 @{
     Name    = 'Optional updates'
     Timeout = 15
+    Parallel = $true
     When    = { $Settings.ListOptionalUpdates }
     Run     = {
         $waiting = @(Get-WaitingUpdates)

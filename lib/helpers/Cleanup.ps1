@@ -63,9 +63,19 @@ function Get-PackageCachePaths {
     )
 }
 
-# Whether a file is older than $Cutoff by both its dates: files unzipped into a folder keep the
-# archive's old "changed" date but get a new "created" one, and must not go right after they were put there.
-function Test-OldFile($File, [datetime]$Cutoff) { $File.LastWriteTime -lt $Cutoff -and $File.CreationTime -lt $Cutoff }
+# The files under a folder (or a single file), compiled: a Temp folder can hold hundreds of thousands, which take
+# PowerShell minutes and gigabytes of memory. A file is old when both its dates are before $Cutoff: files unzipped
+# into a folder keep the archive's old "changed" date but get a new "created" one, and must not go right after they
+# were put there. Folders that are links are left alone, and so are ones that may not be read.
+function Measure-Files([string]$Path, $Cutoff) {
+    Add-FolderSizesType
+    $m = [UpdateWindows.FileWalker]::Measure($Path, $(if ($null -eq $Cutoff) { [datetime]::MaxValue } else { $Cutoff }))
+    @{ Bytes = $m[0]; Old = $m[1] }
+}
+function Get-OldFiles([string]$Path, [datetime]$Cutoff) {
+    Add-FolderSizesType
+    , [UpdateWindows.FileWalker]::Old($Path, $Cutoff)
+}
 
 # How much space what it cleans takes up now: one row per kind with Name, Bytes, and Freeable (what
 # the next cleanup would remove with these $Settings). Old Windows components aren't counted:
@@ -76,11 +86,9 @@ function Get-CleanupSizes([hashtable]$Settings) {
         param([string[]]$Paths, $Before)
         $all = 0; $old = 0
         foreach ($p in $Paths) {
-            if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }
-            foreach ($f in @(Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue)) {
-                $all += $f.Length
-                if ($null -eq $Before -or (Test-OldFile $f $Before)) { $old += $f.Length }
-            }
+            if (-not $p) { continue }
+            $m = Measure-Files $p $Before
+            $all += $m.Bytes; $old += $m.Old
         }
         , @($all, $old)
     }
@@ -163,6 +171,35 @@ function Add-FolderSizesType {
         Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.IO; using System.Threading.Tasks;
 namespace UpdateWindows {
+    public static class FileWalker {
+        // Bytes of all files, and of the old ones.
+        public static long[] Measure(string path, DateTime cutoff) {
+            long all = 0, old = 0;
+            Walk(path, f => { long n = f.Length; all += n; if (IsOld(f, cutoff)) old += n; });
+            return new[] { all, old };
+        }
+        public static List<FileInfo> Old(string path, DateTime cutoff) {
+            var found = new List<FileInfo>();
+            Walk(path, f => { if (IsOld(f, cutoff)) found.Add(f); });
+            return found;
+        }
+        static bool IsOld(FileInfo f, DateTime cutoff) { return f.LastWriteTime < cutoff && f.CreationTime < cutoff; }
+        static void Walk(string path, Action<FileInfo> each) {
+            if (File.Exists(path)) { each(new FileInfo(path)); return; }
+            if (!Directory.Exists(path)) return;
+            var stack = new Stack<DirectoryInfo>();
+            stack.Push(new DirectoryInfo(path));
+            while (stack.Count > 0) {
+                try {
+                    foreach (var f in stack.Pop().EnumerateFileSystemInfos()) {
+                        var dir = f as DirectoryInfo;
+                        if (dir == null) { try { each((FileInfo)f); } catch (IOException) { } }   // gone meanwhile
+                        else if ((dir.Attributes & FileAttributes.ReparsePoint) == 0) stack.Push(dir);
+                    }
+                } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (System.Security.SecurityException) { }
+            }
+        }
+    }
     public static class FolderSizer {
         public static Dictionary<string, Dictionary<string, long>> MeasureMany(string[] roots) {
             var tasks = new Task<Dictionary<string, long>>[roots.Length];
