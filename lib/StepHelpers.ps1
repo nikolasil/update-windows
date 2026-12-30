@@ -1,6 +1,17 @@
 # Helpers available inside every step (each step runs in its own runspace, which loads this file)
 # and in update.ps1 itself. Keep this file free of side effects: it should only define functions.
 
+# A script file of this tool, ready for . or &: several times faster than giving those the path, which adds up
+# with dozens of files. The path itself (which works too) for one that isn't plain ASCII, as Windows PowerShell
+# reads such a file its own way, or that has mistakes, so that it says what is wrong.
+function Get-ScriptFile([string]$Path) {
+    $text = [IO.File]::ReadAllText($Path)
+    if ($text -match '[^\x00-\x7F]') { return $Path }
+    $mistakes = $null
+    $parsed = [Management.Automation.Language.Parser]::ParseInput($text, $Path, [ref]$null, [ref]$mistakes)
+    if ($mistakes.Count) { $Path } else { $parsed.GetScriptBlock() }
+}
+
 # True when a command (program, cmdlet or function) with this name exists.
 function Test-Tool([string]$Name) {
     [bool](Get-Command $Name -ErrorAction SilentlyContinue)
@@ -289,10 +300,10 @@ function Format-Size([double]$Bytes) {
 }
 
 # The rest, by topic (lib\helpers). They only define functions too.
-. (Join-Path $PSScriptRoot 'helpers\App.ps1')
-. (Join-Path $PSScriptRoot 'helpers\Apps.ps1')
-. (Join-Path $PSScriptRoot 'helpers\Browsers.ps1')
-. (Join-Path $PSScriptRoot 'helpers\Cleanup.ps1')
-. (Join-Path $PSScriptRoot 'helpers\Drivers.ps1')
-. (Join-Path $PSScriptRoot 'helpers\Files.ps1')
-. (Join-Path $PSScriptRoot 'helpers\System.ps1')
+. (Get-ScriptFile (Join-Path $PSScriptRoot 'helpers\App.ps1'))
+. (Get-ScriptFile (Join-Path $PSScriptRoot 'helpers\Apps.ps1'))
+. (Get-ScriptFile (Join-Path $PSScriptRoot 'helpers\Browsers.ps1'))
+. (Get-ScriptFile (Join-Path $PSScriptRoot 'helpers\Cleanup.ps1'))
+. (Get-ScriptFile (Join-Path $PSScriptRoot 'helpers\Drivers.ps1'))
+. (Get-ScriptFile (Join-Path $PSScriptRoot 'helpers\Files.ps1'))
+. (Get-ScriptFile (Join-Path $PSScriptRoot 'helpers\System.ps1'))

@@ -3,6 +3,14 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.2.1
+
+- **Faster, and far less memory.** Counting the temporary files, which happens at the end of a run and when the main
+  window opens, takes seconds instead of minutes when there are hundreds of thousands of them, and no longer fills the memory.
+- **Shorter runs.** More checks run side by side, and a run no longer waits two minutes for Store apps that have been
+  waiting for days.
+- The windows open sooner, and the icon by the clock and a run's window use less of the processor.
+
 ## 1.2.0
 
 - **An update that fails changes nothing.** When a file is in use or the disk is full, the version you had is put back

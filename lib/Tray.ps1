@@ -33,10 +33,9 @@ function Get-TrayStatus($History, [bool]$Running, $Progress = $null, $Health = $
         if (-not $Progress) { return @{ Color = 'blue'; Text = 'Update Windows: a run is going on...' } }
         return @{ Color = 'blue'; Text = Limit-TrayText "Update Windows: running`nStep $($Progress.Number) of $($Progress.Total)`n$($Progress.Step)" }
     }
-    $rows = @($History)
-    if (-not $rows.Count) { return @{ Color = 'gray'; Text = 'Update Windows: no runs yet' } }
-    $last = ($rows | Sort-Object Run | Select-Object -Last 1).Run
-    $steps = @($rows | Where-Object { $_.Run -eq $last })
+    $steps = @(Get-LastRunRows $History)
+    if (-not $steps.Count) { return @{ Color = 'gray'; Text = 'Update Windows: no runs yet' } }
+    $last = $steps[0].Run
     $failed = @($steps | Where-Object { $_.Status -like 'FAILED*' })
     $warned = @($steps | Where-Object { $_.Status -like '*warnings*' })
     $color = if ($failed.Count) { 'red' } elseif ($warned.Count) { 'yellow' } else { 'green' }
@@ -47,8 +46,7 @@ function Get-TrayStatus($History, [bool]$Running, $Progress = $null, $Health = $
 
 # Whether the taskbar is dark: a setting of its own, apart from the apps' (Test-DarkMode).
 function Test-TaskbarDark {
-    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
-    (Get-ItemProperty -Path $key -Name SystemUsesLightTheme -ErrorAction SilentlyContinue).SystemUsesLightTheme -ne 1
+    [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize', 'SystemUsesLightTheme', $null) -ne 1
 }
 
 # The icon's picture at a size in pixels, for a dark or a light taskbar. Each status has a shape of its
@@ -167,7 +165,7 @@ function Get-TraySchedule([string]$Name = $TaskName) {
     catch { @{ On = $null; Next = $null } }
 }
 
-# What the icon shows, and with -Panel what the panel does too: Running, Progress, Stopping, History,
+# What the icon shows, and with -Panel what the panel does too: Running, Progress, Stopping, History, Last (its newest run),
 # Health (the saved score), Dashboard (Get-DashboardData), Schedule (Get-TraySchedule), Report and HistoryPage
 # (whether there are any), Admin (whether the tray itself is admin), SignIn (whether it starts at sign-in).
 # $Cache keeps the history until history.csv changes: this is called every few seconds.
@@ -175,12 +173,12 @@ function Get-TrayData([hashtable]$Cache = @{}, [switch]$Panel) {
     $file = Get-Item -LiteralPath (Get-HistoryPath) -ErrorAction SilentlyContinue
     $stamp = if ($file) { "$($file.LastWriteTimeUtc.Ticks) $($file.Length) $((Get-Date).Date.Ticks)" } else { 'none' }
     if ($Cache.Stamp -ne $stamp) {
-        $Cache.History = @(Get-RunHistory); $Cache.Dashboard = $null
+        $Cache.History = @(Get-RunHistory); $Cache.Last = @(Get-LastRunRows $Cache.History); $Cache.Dashboard = $null
         $Cache.Stamp = $stamp   # last: a file that couldn't be read is read again next time
     }
     $running = Test-RunInProgress
     $data = @{
-        Running = $running; Progress = $(if ($running) { Get-RunProgress $Run.LogRoot }); History = $Cache.History
+        Running = $running; Progress = $(if ($running) { Get-RunProgress $Run.LogRoot }); History = $Cache.History; Last = $Cache.Last
         Health = (Get-SavedHealthScore $Run.LogRoot).Score
     }
     if (-not $Panel) { return $data }
@@ -545,7 +543,7 @@ function Test-TrayPanelOpen([hashtable]$State) {
 function Update-TrayIcon([hashtable]$State) {
     $open = [bool]($State.Panel -and $State.Panel.Window.IsVisible)
     $data = Get-TrayData $State.Cache -Panel:$open
-    $status = Get-TrayStatus $data.History $data.Running $data.Progress $data.Health
+    $status = Get-TrayStatus $data.Last $data.Running $data.Progress $data.Health
     $size = [Windows.Forms.SystemInformation]::SmallIconSize.Width
     $dark = Test-TaskbarDark
     $look = "$($status.Color) $size $dark"

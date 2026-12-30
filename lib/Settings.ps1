@@ -24,7 +24,9 @@ function Get-SettingKind([string]$Name) {
     if ($SettingChoices.ContainsKey($Name)) { return 'choice' }
     if ($Name -eq 'ScheduleDays') { return 'days' }
     if ($Name -eq 'ScheduleTime') { return 'time' }
-    $default = (Get-DefaultSettings)[$Name]
+    # Kept, as this is asked for every setting; only looked at, never changed.
+    if (-not $script:KnownDefaults) { $script:KnownDefaults = Get-DefaultSettings }
+    $default = $script:KnownDefaults[$Name]
     if ($default -is [bool]) { 'bool' }
     elseif ($default -is [int]) { 'int' }
     elseif ($default -is [hashtable]) { 'map' }

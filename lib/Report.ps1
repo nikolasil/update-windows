@@ -19,9 +19,12 @@ function ConvertTo-RunTime([string]$Text) {
 # Rows of a csv in the logs; times and minutes that an earlier version wrote the region's way
 # ('17.27', '1,5') are put right.
 function Repair-RunRows($Rows) {
+    # (Looked at quickly first: thousands of rows, nearly all of them fine.)
     foreach ($r in $Rows) {
-        if ($r.Run -match '^(\d{4}-\d\d-\d\d \d\d)[^\d:](\d\d)$') { $r.Run = "$($Matches[1]):$($Matches[2])" }
-        if ($r.PSObject.Properties['Minutes'] -and "$($r.Minutes)".Contains(',')) { $r.Minutes = "$($r.Minutes)".Replace(',', '.') }
+        $when = [string]$r.Run
+        if (($when.Length -ne 16 -or $when[13] -ne ':') -and $when -match '^(\d{4}-\d\d-\d\d \d\d)[^\d:](\d\d)$') { $r.Run = "$($Matches[1]):$($Matches[2])" }
+        $minutes = [string]$r.Minutes
+        if ($minutes -and $minutes.Contains(',')) { $r.Minutes = $minutes.Replace(',', '.') }
         $r
     }
 }
@@ -29,6 +32,13 @@ function Repair-RunRows($Rows) {
 function Get-RunHistory {
     $path = Get-HistoryPath
     if (Test-Path -LiteralPath $path) { @(Repair-RunRows @(Import-Csv -LiteralPath $path)) } else { @() }
+}
+
+# The rows of the newest run in $History.
+function Get-LastRunRows($History) {
+    $last = ''
+    foreach ($r in $History) { if ([string]::CompareOrdinal($r.Run, $last) -gt 0) { $last = $r.Run } }
+    foreach ($r in $History) { if ($r.Run -eq $last) { $r } }
 }
 
 # Appends this run's steps to history.csv and drops rows older than LogRetentionMonths.
@@ -517,7 +527,7 @@ function Write-RunReport([hashtable]$Info) {
 }
 
 # The rest, by topic (lib\report).
-. (Join-Path $PSScriptRoot 'report\Changes.ps1')
-. (Join-Path $PSScriptRoot 'report\HistoryPage.ps1')
-. (Join-Path $PSScriptRoot 'report\SupportBundle.ps1')
-. (Join-Path $PSScriptRoot 'report\Monthly.ps1')
+. (Get-ScriptFile (Join-Path $PSScriptRoot 'report\Changes.ps1'))
+. (Get-ScriptFile (Join-Path $PSScriptRoot 'report\HistoryPage.ps1'))
+. (Get-ScriptFile (Join-Path $PSScriptRoot 'report\SupportBundle.ps1'))
+. (Get-ScriptFile (Join-Path $PSScriptRoot 'report\Monthly.ps1'))

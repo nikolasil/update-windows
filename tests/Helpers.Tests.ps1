@@ -320,10 +320,60 @@ Describe 'What the cleanup cleans' {
             "(Recycle Bin $(Format-Size 8GB)); the cleanup would free about $(Format-Size (1GB + 50MB)) of it now.")
     }
     It 'measures in the background for the windows' {
-        $job = Start-CleanupSizes @{ TempFileAgeDays = 7; RecycleBinAgeDays = 30; ClearPackageCaches = $true }
-        $sizes = $null
-        for ($i = 0; $i -lt 600 -and $null -eq $sizes; $i++) { Start-Sleep -Milliseconds 100; $sizes = Receive-CleanupSizes $job }
+        # In a small Temp folder and caches, not this PC's own.
+        $was = $env:TEMP, $env:LOCALAPPDATA
+        try {
+            $env:TEMP = "$temp"; $env:LOCALAPPDATA = "$dir"
+            $job = Start-CleanupSizes @{ TempFileAgeDays = 7; RecycleBinAgeDays = 30; ClearPackageCaches = $true }
+            $sizes = $null
+            for ($i = 0; $i -lt 600 -and $null -eq $sizes; $i++) { Start-Sleep -Milliseconds 100; $sizes = Receive-CleanupSizes $job }
+        } finally { $env:TEMP, $env:LOCALAPPDATA = $was }
         @($sizes | ForEach-Object Name) | Should -Contain 'Recycle Bin'
+    }
+    Context 'old files' {
+        BeforeAll {
+            $root = Join-Path $TestTemp 'oldfiles'; $outside = Join-Path $TestTemp 'outside'
+            $cutoff = (Get-Date).AddDays(-7)
+            function New-AgedFile([string]$Path, [int]$Changed, [int]$Created) {
+                New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
+                if (Test-Path -LiteralPath $Path) { [IO.File]::SetAttributes($Path, 'Normal') }
+                [IO.File]::WriteAllBytes($Path, (New-Object byte[] 100))
+                [IO.File]::SetCreationTime($Path, (Get-Date).AddDays(-$Created)); [IO.File]::SetLastWriteTime($Path, (Get-Date).AddDays(-$Changed))
+            }
+        }
+        BeforeEach {
+            New-AgedFile "$root\old.tmp" 30 30
+            New-AgedFile "$root\a [1]\b\deep.tmp" 30 30
+            New-AgedFile "$root\unzipped.tmp" 30 0
+            New-AgedFile "$root\edited.tmp" 0 30
+            New-AgedFile "$root\hidden.tmp" 30 30; [IO.File]::SetAttributes("$root\hidden.tmp", 'Hidden, ReadOnly')
+            New-AgedFile "$outside\keep.txt" 30 30
+            if (-not (Test-Path -LiteralPath "$root\link")) { New-Item -ItemType Junction -Path "$root\link" -Target $outside | Out-Null }
+        }
+        AfterAll { if (Test-Path -LiteralPath "$root\link") { [IO.Directory]::Delete("$root\link") } }   # only the link
+        It 'finds those old by both dates, hidden ones too, and never goes through a link' {
+            @((Get-OldFiles $root $cutoff) | ForEach-Object Name | Sort-Object) | Should -Be @('deep.tmp', 'hidden.tmp', 'old.tmp')
+            $m = Measure-Files $root $cutoff
+            $m.Bytes | Should -Be 500
+            $m.Old | Should -Be 300
+        }
+        It 'takes a single file, and a path that is not there' {
+            (Get-OldFiles "$root\old.tmp" $cutoff).Count | Should -Be 1
+            (Get-OldFiles "$root\edited.tmp" $cutoff).Count | Should -Be 0
+            (Get-OldFiles "$root\none" $cutoff).Count | Should -Be 0
+            (Measure-Files "$root\none").Bytes | Should -Be 0
+        }
+        It 'the Disk cleanup step deletes those and nothing else' {
+            # Only its function: the step itself would clean this PC.
+            $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $RepoRoot 'steps\900-disk-cleanup.ps1'), [ref]$null, [ref]$null)
+            $code = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OldFiles' }, $true).Extent.Text
+            $record = New-Object 'System.Collections.Generic.List[object]'
+            . ([scriptblock]::Create($code))
+            Remove-OldFiles @($root, "$root\none") 'Temp files' | Should -Be 300
+            $record.Count | Should -Be 3
+            foreach ($gone in 'old.tmp', 'a [1]\b\deep.tmp', 'hidden.tmp') { Test-Path -LiteralPath "$root\$gone" | Should -BeFalse }
+            foreach ($kept in "$root\unzipped.tmp", "$root\edited.tmp", "$outside\keep.txt") { Test-Path -LiteralPath $kept | Should -BeTrue }
+        }
     }
 }
 

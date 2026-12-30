@@ -15,14 +15,16 @@
             if ($r.ReturnValue -eq 0) { Write-Host 'Asked the Store to look for updates again.' }
         } catch { Write-Host "Couldn't ask the Store to look again ($_)." }
 
-        # Give it up to two minutes.
+        # Give it up to two minutes, for apps waiting since today. One that has waited for days doesn't move in two
+        # minutes: a look is enough.
+        $today = (Get-Date).ToString('yyyy-MM-dd')
         $ids = @($waiting | ForEach-Object { "$($_.Id)" })
         for ($i = 0; $i -lt 5; $i++) {
             if ($i) { Start-Sleep -Seconds 30 }
             $behind = @(ConvertFrom-WingetTable @(winget upgrade --source msstore --accept-source-agreements --disable-interactivity 2>$null) |
                 Where-Object { $ids -contains "$($_.Id)" })
             $global:LASTEXITCODE = 0
-            if (-not $behind.Count) { break }
+            if (-not @(Merge-StoreWaiting $waiting $behind | Where-Object { $_.Since -eq $today }).Count) { break }
         }
 
         $still = @(Merge-StoreWaiting $waiting $behind)

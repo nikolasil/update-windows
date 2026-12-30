@@ -199,7 +199,11 @@ function Start-HiddenRun([string]$Root, [string[]]$Options) {
 function Update-RunWindow($Ui) {
     if ($Ui.Ended) { return }
     $gone = if ($Ui.Worker) { $Ui.Worker.HasExited } else { -not (Test-RunInProgress) }   # before reading, so nothing written last is missed
+    # Nothing new said since the last look: only what it printed. (It looks several times a second.)
+    $stamp = [IO.File]::GetLastWriteTimeUtc((Get-RunViewPath)).Ticks
+    if (-not $gone -and $Ui.LastView -and $stamp -eq $Ui.ViewStamp) { Update-RunText $Ui "$($Ui.LastView.Log)"; return }
     $view = Get-RunView $Run.LogRoot
+    $Ui.ViewStamp = if ($view) { $stamp } else { 0 }   # one that couldn't be read is read again
     # Only the run this window started; one left by an earlier run doesn't count.
     if ($view -and $Ui.Worker -and [int]$view.Process -ne $Ui.Worker.Id) { $view = $null }
     if ($view) { $Ui.LastView = $view; Update-RunText $Ui "$($view.Log)" }

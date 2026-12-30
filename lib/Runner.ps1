@@ -21,7 +21,7 @@ $StepHelpersPath = Join-Path $PSScriptRoot 'StepHelpers.ps1'
 # Reads steps\*.ps1 in file-name order and returns the step definitions they contain.
 function Get-StepDefinitions([string]$Directory) {
     foreach ($file in (Get-ChildItem -LiteralPath $Directory -Filter '*.ps1' | Sort-Object Name)) {
-        try { $defs = @(& $file.FullName) }
+        try { $defs = @(& (Get-ScriptFile $file.FullName)) }
         catch { Write-Host "steps\$($file.Name) couldn't be loaded: $_" -ForegroundColor Red; continue }
         foreach ($d in $defs) {
             if ($d -isnot [hashtable] -or -not $d.Name -or $d.Run -isnot [scriptblock]) {

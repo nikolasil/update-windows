@@ -145,6 +145,17 @@ Describe 'Morning summary' {
             Should -Invoke Show-MorningSummaryWindow -Times 1 -Exactly -ParameterFilter { $Title -eq 'T' -and $Lines -eq 'a' }
             Test-Path -LiteralPath (Get-MorningSummaryPath) | Should -BeFalse
         }
+        It 'stops waiting once a newer run left its own summary' {
+            New-Item -ItemType Directory -Force -Path (Split-Path (Get-MorningSummaryPath)) | Out-Null
+            @{ Run = 'x'; Title = 'T'; Lines = @('a') } | ConvertTo-Json | Set-Content -LiteralPath (Get-MorningSummaryPath)
+            Mock Get-IdleMinutes { 60 }
+            Mock Start-Sleep { @{ Run = 'y'; Title = 'T2'; Lines = @('b') } | ConvertTo-Json | Set-Content -LiteralPath (Get-MorningSummaryPath) }
+            Show-MorningSummaryWhenBack
+            Should -Invoke Start-Sleep -Times 1 -Exactly
+            Should -Invoke Show-MorningSummaryWindow -Times 0 -Exactly
+            Test-Path -LiteralPath (Get-MorningSummaryPath) | Should -BeTrue   # for the newer run's waiter
+            Remove-Item -LiteralPath (Get-MorningSummaryPath)
+        }
         It 'does nothing without a saved summary' {
             Show-MorningSummaryWhenBack
             Should -Invoke Show-MorningSummaryWindow -Times 0 -Exactly

@@ -45,6 +45,27 @@ Describe 'Files' {
     }
 }
 
+Describe 'Loading a script file' {
+    BeforeAll {
+        $steps = Join-Path $TestTemp 'own steps'; New-Item -ItemType Directory -Force -Path $steps | Out-Null
+        function Set-Script([string]$Name, [string]$Text, $Encoding = [Text.Encoding]::ASCII) { [IO.File]::WriteAllText("$steps\$Name", $Text, $Encoding) }
+    }
+    It 'keeps its folder and its name' {
+        Set-Script 'where.ps1' '$PSScriptRoot; $PSCommandPath'
+        @(& (Get-ScriptFile "$steps\where.ps1")) | Should -Be @($steps, "$steps\where.ps1")
+        Remove-Item -LiteralPath "$steps\where.ps1"
+    }
+    It 'reads your own steps as Windows PowerShell does, and names one with a mistake' {
+        $e = [string][char]0xE9
+        Set-Script '1.ps1' "@{ Name = 'Caf$e'; Run = { 1 } }" ([Text.Encoding]::UTF8)      # with a mark that says UTF-8
+        Set-Script '2.ps1' "@{ Name = 'Bar$e'; Run = { 1 } }" ([Text.Encoding]::Default)   # Windows' own code page
+        Set-Script '3.ps1' "@{ Name = 'Broken'; Run = { 1 }"
+        $said = @(Get-StepDefinitions $steps 6>&1)
+        @($said | Where-Object { $_ -is [hashtable] } | ForEach-Object Name) | Should -Be @("Caf$e", "Bar$e")
+        @($said | Where-Object { $_ -isnot [hashtable] }) -join '' | Should -BeLike "steps\3.ps1 couldn't be loaded: *"
+    }
+}
+
 Describe 'Step files' {
     It 'load' { $AllSteps.Count | Should -BeGreaterOrEqual 20 }
     It 'have unique names' {
