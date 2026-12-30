@@ -78,12 +78,14 @@ function Get-Median([double[]]$Values) {
     if ($s.Count % 2) { $s[$m] } else { ($s[$m - 1] + $s[$m]) / 2 }
 }
 
-# Usual minutes per step: the median of its successful runs before this one (needs 3 or more).
-function Get-UsualMinutes($History) {
+# Usual minutes per step: the median of its last 10 successful runs (needs $Least or more), so it follows a step that
+# takes longer from some day on. Without this run, and without the times a step wasn't due.
+function Get-UsualMinutes($History, [int]$Least = 3) {
     $runId = Format-RunTime $Run.Started
     $usual = @{}
-    $History | Where-Object { $_.Run -ne $runId -and $_.Status -like 'OK*' } | Group-Object Step | ForEach-Object {
-        if ($_.Count -ge 3) { $usual[$_.Name] = Get-Median @($_.Group | ForEach-Object { [double]$_.Minutes }) }
+    $History | Where-Object { $_.Run -ne $runId -and $_.Status -like 'OK*' -and "$($_.Note)" -notlike '*not due until*' } | Group-Object Step | ForEach-Object {
+        $last = @($_.Group | Sort-Object Run | Select-Object -Last 10)
+        if ($last.Count -ge $Least) { $usual[$_.Name] = Get-Median @($last | ForEach-Object { [double]$_.Minutes }) }
     }
     $usual
 }

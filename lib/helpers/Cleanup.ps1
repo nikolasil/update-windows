@@ -14,9 +14,11 @@ function Format-CleanupRecord($Items, [string]$Summary, [datetime]$When = (Get-D
         $sum = ($known | ForEach-Object { [double]$_.Bytes } | Measure-Object -Sum).Sum
         ''
         "$($g.Name): $($g.Count) item(s)$(if ($known.Count) { ", $(Format-Size $sum)" })"
-        foreach ($r in @($g.Group | Sort-Object { if ($null -eq $_.Bytes) { -1 } else { [double]$_.Bytes } } -Descending)) {
+        $sorted = @($g.Group | Sort-Object { if ($null -eq $_.Bytes) { -1 } else { [double]$_.Bytes } } -Descending)
+        foreach ($r in @($sorted | Select-Object -First 1000)) {   # a temp folder can hold hundreds of thousands
             "  $(if ($null -ne $r.Bytes) { (Format-Size $r.Bytes).PadLeft(10) } else { ''.PadLeft(10) })  $($r.Path)"
         }
+        if ($sorted.Count -gt 1000) { "  ... and $($sorted.Count - 1000) smaller ones" }
     }
 }
 
@@ -46,24 +48,31 @@ function Get-CleanupRecords([string]$Root = $LogRoot) {
 function Test-SafeTempFolder([string]$Path) {
     if (-not $Path) { return $false }
     if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return $true }   # nothing there
+    [bool](Get-SafeTempFolder $Path)
+}
+
+# Where that folder really is, without links, when old files may be deleted from it; $null otherwise. The cleanup uses
+# this place, so a link that is changed afterwards leads nowhere else.
+function Get-SafeTempFolder([string]$Path) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Container)) { return $null }
     Add-FolderSizesType
     $real = { param($p) if ($p -and (Test-Path -LiteralPath $p)) { "$([UpdateWindows.SafeDelete]::Real($p))".TrimEnd('\') } }   # without links and short names
     $t = & $real $Path
-    if (-not $t) { return $false }
-    if ($t -eq (& $real (Join-Path $env:LOCALAPPDATA 'Temp')) -and $t -like '*\AppData\Local\Temp') { return $true }
-    if ($t -match '^([A-Za-z]:|\\\\[^\\]+\\[^\\]+)$') { return $false }
+    if (-not $t) { return $null }
+    if ($t -eq (& $real (Join-Path $env:LOCALAPPDATA 'Temp')) -and $t -like '*\AppData\Local\Temp') { return $t }
+    if ($t -match '^([A-Za-z]:|\\\\[^\\]+\\[^\\]+)$') { return $null }
     $own = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), [Environment]::GetFolderPath('MyPictures'),
              [Environment]::GetFolderPath('MyMusic'), [Environment]::GetFolderPath('MyVideos'), (Get-DownloadsFolder)) | ForEach-Object { & $real $_ } | Where-Object { $_ }
     $keep = @($env:USERPROFILE, $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData, $AppRoot, (Get-DataFolder)) | ForEach-Object { & $real $_ } | Where-Object { $_ }
-    foreach ($k in @($own) + @($keep)) { if ("$k\".StartsWith("$t\", [StringComparison]::OrdinalIgnoreCase)) { return $false } }
-    foreach ($k in $own) { if ("$t\".StartsWith("$k\", [StringComparison]::OrdinalIgnoreCase)) { return $false } }
-    [bool]@($t -split '\\' | Where-Object { $_ -match '^(te?mp|temporary.*|.*[ _.-]te?mp|te?mp[ _.-].*)$' }).Count
+    foreach ($k in @($own) + @($keep)) { if ("$k\".StartsWith("$t\", [StringComparison]::OrdinalIgnoreCase)) { return $null } }
+    foreach ($k in $own) { if ("$t\".StartsWith("$k\", [StringComparison]::OrdinalIgnoreCase)) { return $null } }
+    if (@($t -split '\\' | Where-Object { $_ -match '^(te?mp|temporary.*|.*[ _.-]te?mp|te?mp[ _.-].*)$' }).Count) { $t }
 }
 
 # The folders it removes old files from, by what they hold.
 function Get-CleanupPaths {
     [ordered]@{
-        'Temp files'                    = @($(if (Test-SafeTempFolder $env:TEMP) { $env:TEMP }), (Join-Path $env:SystemRoot 'Temp') | Where-Object { $_ })
+        'Temp files'                    = @((Get-SafeTempFolder $env:TEMP), (Join-Path $env:SystemRoot 'Temp') | Where-Object { $_ })
         'Windows Update downloads'      = @(Join-Path $env:SystemRoot 'SoftwareDistribution\Download')
         'Crash dumps and error reports' = @(
             (Join-Path $env:LOCALAPPDATA 'CrashDumps'), (Join-Path $env:SystemRoot 'Minidump'), (Join-Path $env:SystemRoot 'MEMORY.DMP'),
@@ -91,18 +100,14 @@ function Measure-Files([string]$Path, $Cutoff) {
     $m = [UpdateWindows.FileWalker]::Measure($Path, $(if ($null -eq $Cutoff) { [datetime]::MaxValue } else { $Cutoff }))
     @{ Bytes = $m[0]; Old = $m[1] }
 }
-function Get-OldFiles([string]$Path, [datetime]$Cutoff) {
-    Add-FolderSizesType
-    , [UpdateWindows.FileWalker]::Old($Path, $Cutoff)
-}
 
-# Deletes the old files (Get-OldFiles) under a folder, or that single file, and returns those deleted; ones in use
+# Deletes the old files under a folder, or that single file, and returns those deleted; ones in use
 # stay. Any account can write to some of these folders, and this runs as administrator: each file is opened first and
 # only deleted when what was opened really is under $Path, so a folder swapped for a link meanwhile leads nowhere.
-# A $Path that is itself a link is left alone, except the Temp folder ($AllowLink), which people do move.
-function Remove-OldFilesUnder([string]$Path, [datetime]$Cutoff, [switch]$AllowLink) {
+# A $Path that is itself a link, or goes through one, is left alone.
+function Remove-OldFilesUnder([string]$Path, [datetime]$Cutoff) {
     Add-FolderSizesType
-    , [UpdateWindows.SafeDelete]::Old($Path, $Cutoff, [bool]$AllowLink)
+    , [UpdateWindows.SafeDelete]::Old($Path, $Cutoff)
 }
 
 # How much space what it cleans takes up now: one row per kind with Name, Bytes, and Freeable (what
@@ -219,20 +224,31 @@ namespace UpdateWindows {
             using (var h = CreateFile(path, ReadAttributes, ShareAll, IntPtr.Zero, Existing, Folders, IntPtr.Zero)) {
                 string real = h.IsInvalid ? null : Final(h);
                 if (real == null) return null;
-                return real.StartsWith(@"\\?\UNC\") ? @"\\" + real.Substring(8) : real.StartsWith(@"\\?\") ? real.Substring(4) : real;
+                return Plain(real);
             }
         }
-        public static List<FileInfo> Old(string path, DateTime cutoff, bool allowLink) {
+        static string Plain(string real) {
+            return (real.StartsWith(@"\\?\UNC\") ? @"\\" + real.Substring(8) : real.StartsWith(@"\\?\") ? real.Substring(4) : real).TrimEnd('\\');
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetLongPathName(string path, StringBuilder full, uint size);
+        // The same path without short names (NIKOLA~1); links stay.
+        static string Long(string path) {
+            var full = new StringBuilder(32768);
+            uint n = GetLongPathName(path, full, (uint)full.Capacity);
+            return Path.GetFullPath(n == 0 || n >= full.Capacity ? path : full.ToString()).TrimEnd('\\');
+        }
+        public static List<FileInfo> Old(string path, DateTime cutoff) {
             var gone = new List<FileInfo>();
             bool single = File.Exists(path);
             if (!single && !Directory.Exists(path)) return gone;
             string root = single ? Path.GetDirectoryName(Path.GetFullPath(path)) : path;
             // Held open while it works, so it can't be swapped itself.
-            using (var held = CreateFile(root, List | ReadAttributes, ShareReadWrite, IntPtr.Zero, Existing, Folders | (allowLink ? 0 : NoFollow), IntPtr.Zero)) {
+            using (var held = CreateFile(root, List | ReadAttributes, ShareReadWrite, IntPtr.Zero, Existing, Folders | NoFollow, IntPtr.Zero)) {
                 if (held.IsInvalid) return gone;
-                if (!allowLink && (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) return gone;
+                if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) return gone;
                 string under = Final(held);
-                if (under == null) return gone;
+                if (under == null || !string.Equals(Plain(under), Long(root), StringComparison.OrdinalIgnoreCase)) return gone;
                 under = under.TrimEnd('\\') + "\\";
                 foreach (var f in FileWalker.Old(path, cutoff)) if (One(f.FullName, under)) gone.Add(f);
             }
@@ -280,6 +296,15 @@ namespace UpdateWindows {
         }
     }
     public static class FolderSizer {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetCompressedFileSizeW(string name, out uint high);
+        // The space a file takes up: a sparse one, or one that is only in the cloud, says it is far bigger.
+        static long OnDisk(FileInfo f) {
+            const int partly = 0x200 | 0x1000 | 0x400000;   // sparse, offline, recalled when read
+            if (((int)f.Attributes & partly) == 0) return f.Length;
+            uint high, low = GetCompressedFileSizeW(f.FullName, out high);
+            return low == 0xFFFFFFFF && Marshal.GetLastWin32Error() != 0 ? f.Length : ((long)high << 32) + low;
+        }
         public static Dictionary<string, Dictionary<string, long>> MeasureMany(string[] roots) {
             var tasks = new Task<Dictionary<string, long>>[roots.Length];
             for (int i = 0; i < roots.Length; i++) { string r = roots[i]; tasks[i] = Task.Run(() => Measure(r)); }
@@ -327,7 +352,7 @@ namespace UpdateWindows {
                             if (parts.Length <= 1 && !sizes.ContainsKey(f.FullName)) sizes[f.FullName] = 0;
                             stack.Push(f.FullName);
                         } else {
-                            long len = ((FileInfo)f).Length;
+                            long len = OnDisk((FileInfo)f);
                             if (k1 != null) sizes[k1] = (sizes.ContainsKey(k1) ? sizes[k1] : 0) + len;
                             if (k2 != null) sizes[k2] = (sizes.ContainsKey(k2) ? sizes[k2] : 0) + len;
                         }

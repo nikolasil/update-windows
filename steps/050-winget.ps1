@@ -15,9 +15,9 @@
 # - An app that fails WingetFailStreak runs in a row gets a warning with what to do about it.
 @{
     Name     = 'winget apps'
-    Requires = 'winget'
     Timeout  = 180
     Run      = {
+        if (-not (Test-Tool winget)) { Write-MissingWinget; return }
         $wingetArgs = Get-WingetArgs
         $leaveAlone = 'add it in Settings, What gets updated, "winget apps to leave alone"'
         $results = New-Object 'System.Collections.Generic.List[object]'
@@ -159,6 +159,7 @@
         $global:LASTEXITCODE = if ($failed.Count) { 1 } else { 0 }
     }
     Check    = {
+        if (-not (Test-Tool winget)) { Write-MissingWinget; return }
         $out = @(Get-WingetUpgrades '--include-unknown')
         $problem = Get-WingetListProblem $out $LASTEXITCODE
         $global:LASTEXITCODE = 0

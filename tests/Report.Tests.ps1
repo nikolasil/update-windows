@@ -523,3 +523,53 @@ Describe 'Runs on a Windows set to another region' {
         ConvertTo-RunTime 'nonsense' | Should -BeNullOrEmpty
     }
 }
+
+
+Describe 'Fixes from real runs' {
+    It 'the usual time follows the last 10 runs, without the ones that were not due' {
+        $rows = @(1..20 | ForEach-Object { [pscustomobject]@{ Run = '2026-01-{0:00} 03:00' -f $_; Step = 'Slow now'; Status = 'OK'; Minutes = $(if ($_ -le 12) { 1 } else { 9 }); Note = '' } }) +
+            @(1..5 | ForEach-Object { [pscustomobject]@{ Run = '2026-01-{0:00} 03:00' -f $_; Step = 'Weekly'; Status = 'OK'; Minutes = $(if ($_ -eq 3) { 6 } else { 0 }); Note = $(if ($_ -ne 3) { 'not due until 2026-02-01' }) } })
+        $usual = Get-UsualMinutes $rows
+        $usual['Slow now'] | Should -Be 9
+        $usual.ContainsKey('Weekly') | Should -BeFalse
+        (Get-UsualMinutes $rows 1)['Weekly'] | Should -Be 6
+    }
+    It 'a program with its version in its name is one update' {
+        $row = { param($n, $b, $a, $l = 'Programs') [pscustomobject]@{ List = $l; Name = $n; Before = $b; After = $a } }
+        $rows = @((& $row '7-Zip 26.06 (x64)' '26.06' $null), (& $row '7-Zip 26.07 (x64)' $null '26.07'), (& $row 'Tool' $null '1'), (& $row 'Py 3.11' '3.11' $null), (& $row 'Py 3.12' $null '3.12'), (& $row 'Py 3.13' $null '3.13'), (& $row '7zip.7zip' '26.06' '26.07' 'winget'))
+        $joined = @(Join-RenamedPrograms $rows)
+        @($joined | ForEach-Object { "$($_.Name): $($_.Before) > $($_.After)" }) | Should -Be @('7-Zip 26.07 (x64): 26.06 > 26.07', 'Tool:  > 1', 'Py 3.11: 3.11 > ', 'Py 3.12:  > 3.12', 'Py 3.13:  > 3.13', '7zip.7zip: 26.06 > 26.07')
+    }
+    It 'the support bundle hides mail addresses, sign-ins and other accounts, not versions' {
+        $text = Hide-PrivateText 'a.b@example.com https://me:pass1@host.example/x Authorization: Bearer abcdefghijklmnop123 C:\Users\SomeoneElse\x typescript@5.3.0 C:\Users\Public\y' @()
+        $text | Should -Not -Match 'a\.b@|pass1|abcdefghij|SomeoneElse'
+        $text | Should -BeLike '*typescript@5.3.0 C:\Users\Public\y'
+    }
+    It 'a long cleanup record names the biggest thousand' {
+        $items = @(1..1200 | ForEach-Object { [pscustomobject]@{ Group = 'Temp files'; Path = "f$_"; Bytes = [double]$_ } })
+        $text = @(Format-CleanupRecord $items 'x')
+        $text | Should -Contain '  ... and 200 smaller ones'
+        @($text -match '  f\d+$').Count | Should -Be 1000
+        $text -match '^Temp files: 1200 item' | Should -Not -BeNullOrEmpty
+    }
+    It 'a sparse file counts for what it takes up' {
+        $dir = Join-Path $TestTemp 'sparse'; New-Item -ItemType Directory -Force "$dir\a" | Out-Null
+        [IO.File]::WriteAllText("$dir\a\small.bin", 'x')
+        fsutil sparse setflag "$dir\a\small.bin" | Out-Null
+        $f = [IO.File]::OpenWrite("$dir\a\small.bin"); $f.SetLength(300MB); $f.Dispose()
+        (Get-FolderSizes $dir)["$dir\a"] | Should -BeLessThan 5MB
+    }
+    It 'reads the version winget shows in any language' {
+        foreach ($l in 'Version: 24.12.0', "Version$([char]0xA0): 24.12.0", "$([char]0x7248)$([char]0x672C)$([char]0xFF1A) 24.12.0", "Versi$([char]0xF3)n: 24.12.0") {
+            "$(Get-WingetShowVersion @('Found Node.js (LTS) [OpenJS.NodeJS.LTS]', $l, 'Other: 9.9.9'))" | Should -Be '24.12.0' -Because $l
+        }
+    }
+    It 'programs get an empty input, so a question ends at once' {
+        $code = ". '$RepoRoot\lib\StepHelpers.ps1'; . '$RepoRoot\lib\Session.ps1'; `$Run = @{ LogRoot = '$TestTemp\input' }; Disable-ConsoleInput; `$a = cmd /c 'set /p x=Go on? & echo done'; Write-Output `"`$a`""
+        $out = "$TestTemp\input.txt"
+        $p = Start-Process powershell.exe -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code)))
+        $ended = $p.WaitForExit(30000); if (-not $ended) { $p.Kill() }
+        $ended | Should -BeTrue
+        Get-Content $out -Raw | Should -Match 'done'
+    }
+}

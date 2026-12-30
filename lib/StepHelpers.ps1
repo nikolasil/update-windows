@@ -221,6 +221,19 @@ function Get-WingetUpgrades([string[]]$More) {
     finally { try { [Console]::OutputEncoding = $was } catch { } }
 }
 
+# Without winget no app is updated: a warning, not a step passed over in silence.
+function Write-MissingWinget {
+    Write-Warning 'Your apps were not looked at: winget is missing. Open the Microsoft Store, install or update App Installer (winget is part of it), and run this step again.'
+    Set-StepNote 'winget is missing'
+    $global:LASTEXITCODE = 0
+}
+
+# The version in what "winget show" prints: the first line that is a name and a version, as the names are in Windows'
+# language ("Version :" in French).
+function Get-WingetShowVersion([string[]]$Lines) {
+    foreach ($line in $Lines) { if ($line -match '^\s*[^\s:\uFF1A][^:\uFF1A]*[:\uFF1A]\s*(\d+(\.\d+)+)\s*$') { return [version]$Matches[1] } }
+}
+
 # The same for "winget list": everything that is installed.
 function Get-WingetInstalled {
     $was = [Console]::OutputEncoding

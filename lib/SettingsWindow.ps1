@@ -216,11 +216,6 @@ function Set-SettingEditor($Editor, $Value) {
     }
 }
 
-# The settings whose values in the window ($Values) differ from $Saved.
-function Get-ChangedSettings($Values, [hashtable]$Saved) {
-    @($Values.Keys | Where-Object { (ConvertTo-SettingText $Values[$_]) -cne (ConvertTo-SettingText $Saved[$_]) })
-}
-
 # The values in the window, and what's wrong with them (name -> reason).
 function Get-SettingsFormValues($Editors) {
     $values = [ordered]@{}; $problems = [ordered]@{}
@@ -921,8 +916,8 @@ function Show-SettingsWindow([string]$Root) {
     if ((Show-Message @($question, 'Settings', 'YesNo', 'Question')) -eq 'Yes') {
         $script = Join-Path $Root 'update.ps1'
         try { if (Test-IsAdmin) { Register-UpdateTask $script (Read-Settings $mainPath $localPath) } else { Restart-Elevated $script @{ Schedule = $true; Windowed = $true } } }
-        catch { [void](Show-Message @("Your settings are saved, but the schedule wasn't changed: $($_.Exception.Message)`n`nSwitch Run by itself off and on again (on the This tool page) to try again.", 'Settings', 'OK', 'Warning')) }
+        catch { [void](Show-Message @("Your settings are saved, but the schedule wasn't changed: $($_.Exception.Message)`n`nSwitch Scheduled runs off and on again (on the This tool page) to try again.", 'Settings', 'OK', 'Warning')) }
     } else {
-        Write-Host 'The new schedule applies after enable-schedule.cmd runs.'
+        Write-Host 'The new schedule applies once Scheduled runs is switched off and on again (on the This tool page).'
     }
 }

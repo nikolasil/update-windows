@@ -239,7 +239,8 @@ value that doesn't fit (`MinFreeSpaceGB = 'ten'`) is reported and the earlier on
 `update.ps1 -Unattended` as administrator on `ScheduleDays` at `ScheduleTime`. It runs while you're
 signed in, wakes the PC from sleep, and doesn't start on battery (one going on isn't cut off when you unplug the charger); if the
 PC was off, it runs as soon as possible afterwards. After changing the days or the time, say yes when Save offers to apply them
-(or run `enable-schedule.cmd` again).
+(or run `enable-schedule.cmd` again). Use the installed program for scheduled runs, not a copy made with git: any
+program of yours can change such a copy, and the runs start it as administrator.
 
 - **Waits while you use the PC** (`WaitWhileInUse`): keyboard or mouse used in the last 10 minutes,
   a full-screen app or game, or the microphone or camera in use. It starts anyway after `WaitWhileInUseMinutes`.
@@ -352,6 +353,9 @@ and `-Doctor` show it.
   put back, and Home says so (`update-logs\installer.log` has the details).
 - **A git clone** is pulled instead, when none of its files were changed; it's used from the next run.
 
+To take a release back, delete it on GitHub but keep its tag, and raise `VERSION` for the next one: otherwise the next
+change would publish it again.
+
 To release one: raise `VERSION` and describe it in `CHANGELOG.md` in a pull request. When that is merged, GitHub runs
 the tests, builds the installer, installs and uninstalls it on a test machine, and publishes the release. Pull
 requests build and test the installer too, but never publish. `installer\Build.ps1` builds it here (it needs Inno
@@ -401,7 +405,8 @@ installed, and pass over steps for tools that aren't there. For the rest, the me
   maker's page when the program names one. Games, drivers and Microsoft's own programs are left out.
 - **Steps of your own**: opens the folder `my-steps`, with how to write one (see below). Updates of this tool replace
   `steps\` but never touch that folder, and uninstalling leaves it there too. In an installed copy only an
-  administrator can change it, because steps run as administrator.
+  administrator can change it, because steps run as administrator. Copy files in, don't move them: a moved file keeps
+  its old rights, so any program could still change it, and it's left out.
 
 To add an extra step for everyone, add an entry to `lib\KnownTools.ps1` in a pull request, or
 [ask for one](https://github.com/nikolasil/update-windows/issues).

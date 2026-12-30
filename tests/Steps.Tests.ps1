@@ -596,7 +596,7 @@ Describe 'Docker cleanup' {
             $global:LASTEXITCODE = 0
             $global:dockerCalls += ($args -join ' ')
             if ($args[0] -eq 'context') { 'npipe:////./pipe/dockerDesktopLinuxEngine' }
-            if ($args[0] -eq 'image') { 'Total reclaimed space: 1.2GB' } elseif ($args[0] -eq 'builder') { 'Total reclaimed space: 300MB' }
+            if ($args[0] -eq 'image') { 'Total reclaimed space: 1.2GB' } elseif ($args[0] -eq 'builder') { "Total:`t300MB" }
         }
         (Invoke-StepBody $step @{ Settings = (New-TestSettings @{}) }).Note | Should -Be 'reclaimed 1.2GB images, 300MB build cache'
         $global:dockerCalls | Select-Object -Skip 1 | Should -Be @('info', 'image prune -f', 'builder prune -f')

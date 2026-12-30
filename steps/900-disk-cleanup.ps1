@@ -17,7 +17,7 @@
         function Remove-OldFiles([string[]]$Paths, [string]$Group) {
             $bytes = 0
             foreach ($p in $Paths) {
-                foreach ($f in (Remove-OldFilesUnder $p $cutoff -AllowLink:($p -eq $env:TEMP))) {
+                foreach ($f in (Remove-OldFilesUnder $p $cutoff)) {
                     $bytes += $f.Length
                     $record.Add([pscustomobject]@{ Group = $Group; Path = $f.FullName; Bytes = [double]$f.Length })
                 }
@@ -68,7 +68,12 @@
                 if ($size) { $record.Add([pscustomobject]@{ Group = 'Caches'; Path = "$($c.Name) (all of it): $($c.Path)"; Bytes = $size }) }
             }
             if (Test-Tool choco)  { choco cache remove }
-            if (Test-Tool npm)    { npm cache verify }
+            # npm reads its whole cache for this (half a minute for 3 GB) and rarely finds something to drop: once a month.
+            $last = "$((Get-StepState 'npm-cache').Verified)" -as [datetime]
+            if ((Test-Tool npm) -and (-not $last -or $last -lt (Get-Date).AddDays(-30))) {
+                npm cache verify
+                if ($LASTEXITCODE -eq 0) { Save-StepState 'npm-cache' @{ Verified = (Get-Date).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } }
+            }
             # These print harmless warnings (e.g. pip's "No matching packages" for an empty cache),
             # so only say what was cleared.
             if (Test-Tool yarn) { yarn cache clean *> $null; Write-Host 'Cleared the Yarn cache.' }
@@ -93,10 +98,10 @@
             $record.Add([pscustomobject]@{ Group = 'Windows components'; Path = 'Superseded Windows components (DISM /StartComponentCleanup)'; Bytes = $null })
         }
 
-        $freedGB = [math]::Max(0, [math]::Round(((Get-PSDrive $driveName).Free - $freeBefore) / 1GB, 2))
-        Write-Host "Freed about $freedGB GB on ${driveName}:."
-        $saved = Save-CleanupRecord $record.ToArray() "Freed about $freedGB GB on ${driveName}:." $saved
+        $freed = Format-Size ([math]::Max(0.0, [double]((Get-PSDrive $driveName).Free - $freeBefore)))   # 0 would round it
+        Write-Host "Freed about $freed on ${driveName}:."
+        $saved = Save-CleanupRecord $record.ToArray() "Freed about $freed on ${driveName}:." $saved
         if ($saved) { Write-Host "The list of what was removed: $saved" }
-        Set-StepNote "freed about $freedGB GB"
+        Set-StepNote "freed about $freed"
     }
 }

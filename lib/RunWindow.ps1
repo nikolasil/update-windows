@@ -123,7 +123,7 @@ function Get-RunEnding($View) {
     if ($View.Kind -eq 'check') {
         $have = @($steps | Where-Object { "$($_.Note)" -match 'available' })
         if ($have.Count) { return @{ Head = 'There are updates'; Lead = "$(($have | ForEach-Object Name) -join ', '). Nothing was installed: Update everything does that."; Icon = 0xE896; Tone = 'Accent' } }
-        if (-not $failed.Count) { return @{ Head = 'Everything checked is up to date'; Lead = 'Nothing was installed.'; Icon = 0xEC61; Tone = 'Good' } }
+        if (-not $failed.Count -and -not $warned.Count) { return @{ Head = 'Everything checked is up to date'; Lead = 'Nothing was installed.'; Icon = 0xEC61; Tone = 'Good' } }
     }
     $end = if ($failed.Count) { @{ Head = "Finished, but $(Format-Count $failed.Count 'step') failed"; Lead = "What failed: $(($failed | ForEach-Object Name) -join ', ')."; Icon = 0xEA39; Tone = 'Bad' } }
            elseif ($warned.Count) { @{ Head = 'Finished'; Lead = "Worth a look: $(($warned | ForEach-Object Name) -join ', ')."; Icon = 0xE7BA; Tone = 'Warning' } }
@@ -251,6 +251,7 @@ function Show-RunWindow([string]$Root, $Options) {
     Add-UiHandler $ui.RestartButton 'Click' {
         param($Source)
         $u = Get-UiRoot $Source
+        if (Test-AppInstalling $u.Root $u.Worker) { Show-MenuMessage $u 'Update Windows is installing its own new version. Press this again in a minute.'; return }
         if ((Show-MenuQuestion $u 'Restart the PC now? Save your work in other apps first.' 'YesNo' 'Warning' -Yes 'Restart') -ne 'Yes') { return }
         [void](Invoke-Shutdown '/a')   # one planned already (RestartWhenNeeded = 'auto') would be in the way
         if (Invoke-Shutdown '/r /t 5 /d p:2:17 /c "Restarting to finish installing updates."') { Show-MenuMessage $u "Windows didn't restart. Restart it from the Start menu." }
@@ -298,7 +299,8 @@ exit [int]`$bad
 }
 
 # Runs $Command without a terminal and shows what it prints. $Lead: a line about it. $Done: what to say when it went
-# well. Nobody can answer a question it asks, so it gets none: the command must not need any. True when it went well.
+# well. Nobody can answer a question it asks, so it gets none: the command must not need any. True when it went well;
+# $CommandGoesOn says whether the window was closed before the end.
 function Show-CommandWindow([string]$Title, [string]$Command, [string]$Lead = '', [string]$Done = 'Done.') {
     $log = Join-Path ([IO.Path]::GetTempPath()) "update-windows-$([guid]::NewGuid().ToString('N')).log"
     $none = "$log.in"
@@ -320,6 +322,7 @@ function Show-CommandWindow([string]$Title, [string]$Command, [string]$Lead = ''
     $timer.Start()
     try { [void](Show-UiWindow $ui) } finally { $timer.Stop() }
     foreach ($f in $log, $none) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    $script:CommandGoesOn = -not $ui.Ended
     $ui.WentWell
 }
 function Update-CommandWindow($Ui) {

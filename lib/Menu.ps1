@@ -222,7 +222,11 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
         }
         'WhatsNew' { Open-AsUser $ReleasePage; Set-VersionSeen $Root }
         'Schedule' { if (Test-OtherAccount) { return Get-OtherAccountText }; Register-UpdateTask $script $Run.Settings }
-        'Unschedule' { [void](Unregister-UpdateTask) }
+        'Unschedule' {
+            $owner = Get-OtherTaskOwner
+            if ($owner -and -not (& $AskYesNo "Switch the scheduled runs off?`n`n$owner set them up, for the whole PC. After this, nobody's do that any more.")) { return $null }
+            [void](Unregister-UpdateTask)
+        }
         'Uninstall' {
             if (Test-RunInProgress) { return 'A run is going on. Remove it once the run has finished.' }
             $items = @(Get-UninstallItems $Root)
@@ -271,6 +275,7 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
             if (-not (& $AskYesNo "Reinstall Gaming Services?`n`nIt's removed and installed again from the Microsoft Store. Xbox app games stay installed; close them first.")) { return $null }
             [void](New-SafetyRestorePoint 'repairing Gaming Services')
             $well = Show-CommandWindow 'Repairing Gaming Services' (Get-GamingServicesRepairCommand) 'Removing it and installing it again from the Microsoft Store.' 'Gaming Services is installed again. Restart the PC now.'
+            if ($script:CommandGoesOn) { return 'The repair goes on by itself. Give it a few minutes, then restart the PC.' }
             if (-not $well) { return "That didn't finish. If Gaming Services is gone now, press Repair again to install it." }
         }
         'Logs' { return Show-LogWindow }
@@ -302,9 +307,9 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
             if ($failed) { return "Moved to the Recycle Bin, except $failed item(s) in use." }
             return 'All runs and the history are in the Recycle Bin; restore them from there if you need them.'
         }
-        'Desktop' { Set-Shortcut 'Desktop' $Root }
+        'Desktop' { if (Test-OtherAccount) { return Get-OtherAccountText }; Set-Shortcut 'Desktop' $Root }
         'NoDesktop' { Set-Shortcut 'Desktop' $Root -Remove }
-        'Tray' { Set-Shortcut 'Tray' $Root }
+        'Tray' { if (Test-OtherAccount) { return Get-OtherAccountText }; Set-Shortcut 'Tray' $Root }
         'NoTray' { Set-Shortcut 'Tray' $Root -Remove }
     }
     $null
@@ -512,6 +517,8 @@ function New-MenuForm([string]$Root, [switch]$Dark = (Test-DarkMode)) {
     $ui.Backups.Margin = '0,12,0,0'
     [void]$ui.Pages['Fix and go back'].Children.Add($ui.Backups)
     Add-MenuSteps $ui
+    # Back from the settings, or from the folder of your own steps.
+    Add-UiHandler $ui.Window 'Activated' { param($Source) if (Update-MenuSteps $Source.Tag) { $Source.Tag.Cache.Stamp = $null; Update-MenuForm $Source.Tag } } 'Menu'
 
     # At the bottom, once steps are ticked.
     foreach ($b in @(@('skip', 'Run all but these'), @('only', 'Run only these'))) {
@@ -648,7 +655,7 @@ function Add-MenuSteps($Ui) {
         foreach ($s in $g.Steps) {
             $box = New-Object Windows.Controls.CheckBox
             $def = @($definitions | Where-Object { $_.Name -eq $s })[0]
-            $does = Get-StepHelp $s "$($def.File)" "$($def.Own)"
+            $does = if ($def.Help) { "$($def.Help)" } else { Get-StepHelp $s "$($def.File)" "$($def.Own)" }
             $words = New-Object Windows.Controls.StackPanel
             [void]$words.Children.Add((New-UiText $s)); [void]$words.Children.Add((New-UiText $does 'Caption'))
             $box.Content = $words
@@ -664,7 +671,30 @@ function Add-MenuSteps($Ui) {
         }
         [void]$all.Children.Add($grid)
     }
-    [void]$page.Children.Add($top); [void]$page.Children.Add($lead); [void]$page.Children.Add($card)
+    # What is wrong with the files of your own steps.
+    $wrong = @(foreach ($p in @($Run.StepProblems | Where-Object { $_ })) { $t = New-UiText $p 'Caption' 'Warning'; $t.Margin = '0,0,0,8'; $t })
+    $Ui.StepParts = @($top, $lead) + $wrong + $card
+    foreach ($p in $Ui.StepParts) { [void]$page.Children.Add($p) }
+    $Ui.StepStamp = Get-StepStamp $Ui.Root
+}
+
+# Changes when the steps may have: the settings (ExtraSteps) or the files in my-steps.
+function Get-StepStamp([string]$Root) {
+    $files = @(Get-Item -LiteralPath (Get-LocalSettingsPath $Root) -ErrorAction SilentlyContinue) + @(Get-ChildItem -LiteralPath (Join-Path $Root $OwnStepsName) -Filter '*.ps1' -File -ErrorAction SilentlyContinue)
+    ($files | ForEach-Object { "$($_.Name) $($_.LastWriteTimeUtc.Ticks)" }) -join '|'
+}
+
+# Lists the steps again when they changed; what was ticked stays ticked. True when it did.
+function Update-MenuSteps($Ui) {
+    if (-not $Ui.StepParts -or $Ui.StepStamp -eq (Get-StepStamp $Ui.Root)) { return $false }
+    Update-RunSettings $Ui.Root
+    $ticked = @(Get-MenuTicks $Ui)
+    foreach ($p in $Ui.StepParts) { $Ui.Pages['Update'].Children.Remove($p) }
+    $Ui.Steps = [ordered]@{}
+    Add-MenuSteps $Ui
+    foreach ($n in $ticked) { if ($Ui.Steps[$n]) { $Ui.Steps[$n].IsChecked = $true } }
+    Update-MenuTicks $Ui
+    $true
 }
 
 # The names of the steps ticked.
@@ -744,7 +774,7 @@ function Set-MenuSearch($Ui, [string]$Text) {
     $Ui.Found.Children.Clear()
     # The steps with it too, to tick on the Update page.
     $words = @($Text -split '\s+' | Where-Object { $_ })
-    $steps = @($Ui.Steps.Keys | Where-Object { $all = "$_ $(Get-StepHelp $_)"; -not @($words | Where-Object { $all.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count } | Where-Object { @($found | ForEach-Object { $_.Title }) -notcontains $_ } | Select-Object -First 6)
+    $steps = @($Ui.Steps.Keys | Where-Object { $all = "$_ $([Windows.Automation.AutomationProperties]::GetHelpText($Ui.Steps[$_]))"; -not @($words | Where-Object { $all.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count } | Where-Object { @($found | ForEach-Object { $_.Title }) -notcontains $_ } | Select-Object -First 6)
     $title = New-UiText $(if ($found.Count + $steps.Count) { "$($found.Count + $steps.Count) found" } else { 'Nothing found' }) 'Title'
     $title.Margin = '0,0,0,14'
     [void]$Ui.Found.Children.Add($title)
@@ -757,7 +787,7 @@ function Set-MenuSearch($Ui, [string]$Text) {
         [void]$Ui.Found.Children.Add($card.Root)
     }
     foreach ($s in $steps) {
-        $card = New-UiCard -Icon 0xE73E -Title $s -Help "$(Get-StepHelp $s). A step of every run; tick it on the Update page to run it alone." -Fact 'On Update' -Chevron
+        $card = New-UiCard -Icon 0xE73E -Title $s -Help "$([Windows.Automation.AutomationProperties]::GetHelpText($Ui.Steps[$s])). A step of every run; tick it on the Update page to run it alone." -Fact 'On Update' -Chevron
         $card.Root.Tag = $s
         Add-UiHandler $card.Root 'Click' {
             param($Source)
@@ -933,7 +963,7 @@ function Set-MenuView($Ui, [hashtable]$Data) {
         $Ui.Buttons[$i.Key].ToolTip = "$($i.Label). $($i.Help)"
     }
     $Ui.Status.Text = Get-ScheduleText $Data.Scheduled $Data.NextRun $Data.Status
-    $Ui.Backups.Text = if ($Data.Backups) { "$($Data.Backups) They are copies of the drivers from before an update, in case a new one is bad; If a device stopped working after an update, try Restore points above first; the copies, in update-logs\Driver backups, are for someone who helps you." } else { '' }
+    $Ui.Backups.Text = if ($Data.Backups) { "$($Data.Backups) They are copies of the drivers from before an update, in case a new one is bad. If a device stopped working after an update, try Restore points above first; the copies, in $(Join-Path $Run.LogRoot 'Driver backups'), are for someone who helps you." } else { '' }
     foreach ($k in 'unused', 'duplicates', 'cleanups') { $Ui.Facts[$k].Text = "$($Data.Facts[$k])" }
     foreach ($s in $Ui.Steps.Keys) { $Ui.Steps[$s].ToolTip = if ($Data.Tips[$s]) { $Data.Tips[$s] } else { 'Not run yet.' } }
 
@@ -1217,7 +1247,9 @@ function Invoke-MenuKey($Ui, [string]$Key) {
     catch { $message = "That didn't work: $_`n`nTry it once more. If it keeps happening, Check this setup (on the This tool page) may say why." }
     if ($script:MenuCloses) { $Ui.Window.Close(); return }
     if ($message) { [void](Show-Message @($Ui.Window, $message, 'Update Windows', 'OK', 'Information')) }
+    if ($message) { $Ui.Pending.Remove($Key) }   # it wasn't done
     $Ui.Cache.Stamp = $null   # it may have changed what the pages say
+    [void](Update-MenuSteps $Ui)
     Update-MenuForm $Ui
 }
 

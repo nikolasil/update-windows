@@ -23,6 +23,23 @@ Describe 'Known tools' {
             Get-StepHelp $step.Name $step.File | Should -Be 'An extra step you switched on'
         }
     }
+    It 'their text for a program has no double quotes, which Windows PowerShell drops' {
+        foreach ($k in $known) {
+            foreach ($c in ([regex]::Matches($k.Run, "(sh -c|-lc|-Command) \('?[^\r\n]*|(sh -c|-lc) '[^\r\n]*"))) { $c.Value | Should -Not -Match '"' -Because $k.Name }
+        }
+        ($known | Where-Object Name -eq 'Lenovo drivers and BIOS').Run | Should -Match '-includerebootpackages 3 -noreboot'
+    }
+    It 'says which Linux systems failed' {
+        $step = ConvertTo-ExtraStep ($known | Where-Object Name -eq 'WSL Linux packages')
+        Mock Get-LinuxSystems { 'Debian', 'Ubuntu' }
+        function wsl { $global:LASTEXITCODE = if ($args[1] -eq 'Debian') { 100 } else { 0 } }
+        $script:noted = ''
+        Mock Set-StepNote { $script:noted = $Text }
+        . $step.Run 6>$null
+        $script:noted | Should -Be '1 of 2 Linux system(s) updated, failed: Debian'
+        $LASTEXITCODE | Should -Be 1
+        $global:LASTEXITCODE = 0
+    }
 }
 
 Describe 'Extra steps' {
@@ -112,6 +129,20 @@ Describe 'Steps of your own' {
         $said = @(Get-AllSteps $root 6>&1 | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { "$_" })
         $said -match '^my-steps\\960-bad\.ps1 couldn''t be loaded' | Should -Not -BeNullOrEmpty
         $said -match "^my-steps\\970-twice\.ps1: there is a step named 'One' already" | Should -Not -BeNullOrEmpty
+    }
+    It 'in an installed copy, only what administrators alone can change' {
+        # This folder belongs to whoever runs the tests.
+        Test-AdminOnly $TestTemp | Should -BeFalse
+        Test-AdminOnly "$env:SystemRoot\System32\drivers\etc\hosts" | Should -BeTrue
+        Test-AdminOnly "$TestTemp\not there" | Should -BeFalse
+        Set-Content "$root\installed.txt" 'x'
+        try {
+            @(Get-AllSteps $root 6>$null | ForEach-Object { $_.Name }) | Should -Be @('One', 'One b', 'Last')
+            $Run.StepProblems | Should -BeLike 'The steps in my-steps were left out*'
+            Mock Test-AdminOnly { $Path -notlike '*zzz.ps1' }
+            @(Get-AllSteps $root 6>$null | ForEach-Object { $_.Name }) | Should -Be @('Early', 'One', 'One b', 'Last', 'End')
+            @($Run.StepProblems) -match '^my-steps\\zzz\.ps1 was left out' | Should -Not -BeNullOrEmpty
+        } finally { Remove-Item "$root\installed.txt"; $Run.StepProblems = @() }
     }
     It 'survives an update of the program' {
         $iss = Get-Content "$RepoRoot\installer\setup.iss" -Raw

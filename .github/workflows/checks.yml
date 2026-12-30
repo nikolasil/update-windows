@@ -160,6 +160,9 @@ jobs:
       (needs.checks.result == 'success' || (needs.checks.result == 'skipped' && needs.same.outputs.tested == 'true')) }}
     runs-on: windows-latest
     timeout-minutes: 10
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:

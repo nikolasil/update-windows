@@ -224,6 +224,7 @@ if (-not (Enter-SingleRun)) {
 Start-KeepAwake
 Disable-QuickEdit   # a click in the window would otherwise pause the run
 Start-RunTranscript
+if ($Run.Windowed -or $Run.Unattended) { Disable-ConsoleInput }
 Start-RunView $(if ($Check) { 'check' } else { 'run' }) 'Getting ready...'
 
 $info = $null; $checked = $false
@@ -348,7 +349,7 @@ try {
     }
 
     $info = @{
-        Warnings       = @($interrupted | Where-Object { $_ }) + @($SettingProblems) + @($preflight.Warnings) + @(Get-StuckWarnings $Run.Stuck)
+        Warnings       = @($interrupted | Where-Object { $_ }) + @($SettingProblems) + @($Run.StepProblems | Where-Object { $_ }) + @($preflight.Warnings) + @(Get-StuckWarnings $Run.Stuck)
         Suggestions    = $suggestions
         NewSuggestions = $newSuggestions
         Restart        = Test-RestartPending
@@ -365,6 +366,8 @@ try {
         CleanupSizes   = @()   # what the Disk cleanup step cleans, and how much space it takes up now
         Health         = $null # Get-HealthScore
     }
+    # What the cleanup could free, measured meanwhile: it takes about as long as the lists below.
+    $measuring = Start-CleanupSizes $Settings
     # Free space on each drive over time: warn about a sudden drop, or one heading for MinFreeSpaceGB.
     try {
         $drives = @(Get-DiskSpace)
@@ -372,7 +375,6 @@ try {
         $grown = @(Get-FolderGrowth)
         foreach ($d in $drives) { $info.Warnings += @(Get-DiskTrendWarnings $before $d $Settings (Get-Date) $grown) }
         $info.Drives = $drives; $info.DrivesBefore = $before; $info.Grown = $grown
-        $info.CleanupSizes = @(Get-CleanupSizes $Settings)
         Add-DiskSpaceRows $drives
     } catch { Write-Host "Couldn't record the free space: $_" -ForegroundColor Yellow }
     if ($appDir) {
@@ -387,6 +389,7 @@ try {
             }
         } catch { Write-Host "Couldn't compare the app lists: $_" -ForegroundColor Yellow }
     }
+    if ($measuring.Handle.AsyncWaitHandle.WaitOne(120000)) { $info.CleanupSizes = @(Receive-CleanupSizes $measuring) } else { $Run.LeftBehind = $true }
     # Measurements for History.html's charts (trends.csv): what the steps recorded, and how many
     # apps this run updated.
     try {

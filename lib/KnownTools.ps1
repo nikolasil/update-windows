@@ -6,8 +6,11 @@
 #   Name      the step's name (once a file in steps\ has a step with this name, this one is no longer used)
 #   Help      what it updates, in a few words
 #   Requires  command(s) that must exist for it to be detected
-#   Detect    optional scriptblock instead of Requires; detected when it returns something truthy
-#   Run       body of the step's Run block, as text
+#   Detect    optional scriptblock instead of Requires; detected when it returns something truthy. Only look for
+#             files: a program started here can ask something, or take its time.
+#   Run       body of the step's Run block, as text. Nobody can answer a question: runs give programs an empty
+#             input, and "@() | tool" does too in a terminal. Only the last program's exit code counts, so keep an
+#             earlier one that failed. (Windows PowerShell drops double quotes inside a program's argument.)
 #   Timeout   optional: minutes (default StepTimeoutMinutes)
 #   Note      optional: why it's worth adding, or what to watch out for
 
@@ -17,7 +20,9 @@
     Requires = 'scoop'
     Run      = @'
 scoop update
+$first = $LASTEXITCODE
 scoop update *
+if ($first) { $global:LASTEXITCODE = $first }
 '@
 }
 
@@ -45,9 +50,9 @@ scoop update *
 @{
     Name     = 'Conda'
     Help     = 'Conda itself, not the packages in your environments'
-    Requires = 'conda'
-    Run      = 'conda update -n base conda -y'
-    Note     = 'Updates conda itself in the base environment, not the packages in your environments.'
+    Detect   = { Get-CondaPath }
+    Run      = '@() | & (Get-CondaPath) update -n base conda -y'
+    Note     = 'Updates conda itself in the base environment, not the packages in your environments. Newer versions want Anaconda''s terms accepted first: open a conda prompt and run conda tos accept.'
 }
 
 @{
@@ -77,6 +82,7 @@ scoop update *
     Requires = 'mise'
     Run      = @'
 mise self-update --yes
+if ($LASTEXITCODE -ne 0) { Write-Host 'mise itself was not updated: what installed it (winget, Scoop) does that.' }
 mise upgrade
 '@
 }
@@ -86,8 +92,9 @@ mise upgrade
     Help     = 'Ruby''s packages'
     Requires = 'gem'
     Run      = @'
-gem update --system
-gem update
+@() | gem update --system
+if ($LASTEXITCODE -ne 0) { Write-Warning 'RubyGems itself could not be updated. An old Ruby may need a newer one first.' }
+@() | gem update
 '@
 }
 
@@ -96,8 +103,12 @@ gem update
     Help     = 'Composer, and PHP''s global packages'
     Requires = 'composer'
     Run      = @'
-composer self-update
-composer global update
+composer self-update --no-interaction
+$first = $LASTEXITCODE
+# Without global packages there is nothing more, and "global update" would fail.
+$folder = "$(composer config --global home 2>$null)".Trim()
+if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'composer.json'))) { composer global update --no-interaction } else { $global:LASTEXITCODE = 0 }
+if ($first) { $global:LASTEXITCODE = $first }
 '@
 }
 
@@ -105,22 +116,41 @@ composer global update
     Name     = 'Google Cloud CLI'
     Help     = 'Google Cloud''s command-line tools'
     Requires = 'gcloud'
-    Run      = 'gcloud components update --quiet'
+    Run      = @'
+# Without questions it only updates when it runs on a copy of its own Python, not the one it would replace.
+$was = $env:CLOUDSDK_PYTHON
+try {
+    if (-not $was) {
+        $python = "$(@(gcloud components copy-bundled-python 2>$null)[-1])".Trim()
+        if ($python -and (Test-Path -LiteralPath $python)) { $env:CLOUDSDK_PYTHON = $python }
+    }
+    gcloud components update --quiet
+} finally { $env:CLOUDSDK_PYTHON = $was }
+'@
 }
 
 @{
     Name     = 'Azure CLI'
-    Help     = 'Microsoft Azure''s command-line tool'
+    Help     = 'Extensions of Microsoft Azure''s command-line tool; winget updates the tool itself'
     Requires = 'az'
-    Run      = 'az upgrade --yes'
+    Run      = @'
+# Not "az upgrade": it opens an installer and doesn't wait for it.
+$names = @(az extension list --query '[].name' -o tsv | Where-Object { $_ })
+$failed = @()
+if ($LASTEXITCODE -ne 0) { return }
+foreach ($n in $names) { az extension update --name $n; if ($LASTEXITCODE -ne 0) { $failed += $n } }
+Set-StepNote $(if ($failed.Count) { "failed: $($failed -join ', ')" } else { "$($names.Count) extension(s) looked at" })
+$global:LASTEXITCODE = [int][bool]$failed.Count
+'@
 }
 
 @{
     Name     = 'Android SDK'
     Help     = 'The parts of the Android developer kit'
     Timeout  = 60
-    Requires = 'sdkmanager'
-    Run      = 'sdkmanager --update'
+    Detect   = { Get-SdkManagerPath }
+    Run      = '@() | & (Get-SdkManagerPath) --update'
+    Note     = 'Needs Java. A part with a licence you have not accepted yet stays as it is: accept it in Android Studio.'
 }
 
 @{
@@ -141,10 +171,10 @@ composer global update
 @{
     Name     = 'PowerShell 7 modules'
     Help     = 'Add-ons of PowerShell 7'
-    Requires = 'pwsh'
-    Detect   = { (Test-Tool pwsh) -and (pwsh -NoProfile -Command 'Get-InstalledModule -ErrorAction SilentlyContinue | Select-Object -First 1') }
+    Detect   = { (Test-Tool pwsh) -and @(Get-ChildItem -LiteralPath (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Modules'), "$env:ProgramFiles\PowerShell\Modules" -Directory -ErrorAction SilentlyContinue).Count }
     Run      = @'
-pwsh -NoProfile -Command 'Get-InstalledModule | ForEach-Object { Update-Module -Name $_.Name -Force }'
+$keep = (@(Get-KeptPackages) | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ','
+pwsh -NoProfile -NonInteractive -Command ('$keep = @(' + $keep + '); $bad = 0; Get-InstalledModule | Where-Object { $keep -notcontains $_.Name } | ForEach-Object { try { Update-Module -Name $_.Name -Force -ErrorAction Stop } catch { Write-Host $_; $bad = 1 } }; exit $bad')
 '@
     Note     = 'Modules installed for PowerShell 7 are separate from the ones the "PowerShell modules" step updates.'
 }
@@ -164,16 +194,18 @@ Set-StepNote 'Office update started'
     Name     = 'WSL Linux packages'
     Help     = 'The programs inside your Linux systems'
     Timeout  = 60
-    Requires = 'wsl'
     # Any distribution besides Docker Desktop's own.
-    Detect   = { (Test-Tool wsl) -and (@((wsl -l -q) -replace "`0", '' | Where-Object { $_.Trim() -and $_ -notlike 'docker-desktop*' }).Count) }
+    Detect   = { @(Get-LinuxSystems).Count }
     Run      = @'
-$distros = @((wsl -l -q) -replace "`0", '' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notlike 'docker-desktop*' })
+$distros = @(Get-LinuxSystems); $failed = @()
 foreach ($d in $distros) {
     Write-Host "--- $d ---"
-    wsl -d $d -u root -- sh -c 'if command -v apt-get >/dev/null; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade; elif command -v dnf >/dev/null; then dnf -y upgrade; elif command -v pacman >/dev/null; then pacman -Syu --noconfirm; else echo "no known package manager"; fi'
+    # A settings file you changed stays as it is: nobody could answer the question.
+    @() | wsl -d $d -u root -- sh -c 'if command -v apt-get >/dev/null; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade; elif command -v dnf >/dev/null; then dnf -y upgrade; elif command -v pacman >/dev/null; then pacman -Syu --noconfirm; else echo no known package manager; exit 3; fi'
+    if ($LASTEXITCODE -ne 0) { $failed += $d }
 }
-Set-StepNote "$($distros.Count) distribution(s) updated"
+Set-StepNote "$($distros.Count - $failed.Count) of $($distros.Count) Linux system(s) updated$(if ($failed.Count) { ", failed: $($failed -join ', ')" })"
+$global:LASTEXITCODE = [int][bool]$failed.Count
 '@
 }
 
@@ -204,20 +236,40 @@ Set-StepNote "$($distros.Count) distribution(s) updated"
 @{
     Name     = 'Yarn global packages'
     Help     = 'Command-line tools installed with Yarn 1'
-    Requires = 'yarn'
-    Detect   = { (Test-Tool yarn) -and "$(yarn --version 2>$null)" -like '1.*' }
-    Run      = 'yarn global upgrade'
+    Detect   = { (Test-Tool yarn) -and (Test-Path -LiteralPath "$env:LOCALAPPDATA\Yarn\Data\global\package.json") }
+    Run      = @'
+if ("$(@() | yarn --version 2>$null)" -notlike '1.*') { $global:LASTEXITCODE = 0; Set-StepNote 'not Yarn 1'; return }
+yarn global upgrade
+'@
     Note     = 'Yarn 1 only; newer Yarn versions have no global packages.'
+}
+
+@{
+    Name     = 'Julia'
+    Help     = 'The Julia programming language'
+    Requires = 'juliaup'
+    Run      = 'juliaup update'
+}
+
+@{
+    Name     = 'MSYS2 packages'
+    Help     = 'The programs inside MSYS2'
+    Timeout  = 60
+    Detect   = { Test-Path "$env:SystemDrive\msys64\usr\bin\bash.exe" }
+    Run      = @'
+# Twice: the first time can stop after updating its own core.
+foreach ($i in 1, 2) { @() | & "$env:SystemDrive\msys64\usr\bin\bash.exe" -lc 'pacman --noconfirm -Syuu' }
+'@
 }
 
 @{
     Name     = 'Dell drivers and BIOS'
     Help     = 'With Dell Command | Update; may need a restart'
     Timeout  = 60
-    Detect   = { Test-Path "$env:ProgramFiles\Dell\CommandUpdate\dcu-cli.exe" }
+    Detect   = { Get-DellUpdatePath }
     Run      = @'
 # Dell Command | Update. Exit codes: 0 = done, 1 or 5 = restart needed, 500 = nothing to install.
-& "$env:ProgramFiles\Dell\CommandUpdate\dcu-cli.exe" /applyUpdates -reboot=disable -silent
+& (Get-DellUpdatePath) /applyUpdates -reboot=disable -silent
 if ($LASTEXITCODE -in 1, 5) { Set-StepNote 'updates installed - restart needed'; $global:LASTEXITCODE = 0 }
 elseif ($LASTEXITCODE -eq 500) { Set-StepNote 'nothing to install'; $global:LASTEXITCODE = 0 }
 elseif ($LASTEXITCODE -eq 0) { Set-StepNote 'updates installed' }
@@ -231,10 +283,11 @@ elseif ($LASTEXITCODE -eq 0) { Set-StepNote 'updates installed' }
     Timeout  = 60
     Detect   = { Test-Path "${env:ProgramFiles(x86)}\Lenovo\System Update\tvsu.exe" }
     Run      = @'
-# Lenovo System Update: installs recommended and critical updates without restarting.
-& "${env:ProgramFiles(x86)}\Lenovo\System Update\tvsu.exe" /CM -search R -action INSTALL -noicon -includerebootpackages 1,3,4 -noreboot -nolicense
+# Lenovo System Update: installs recommended and critical updates. Only type 3 ones: types 1 and 4 restart or shut
+# down the PC themselves, whatever -noreboot says.
+& "${env:ProgramFiles(x86)}\Lenovo\System Update\tvsu.exe" /CM -search R -action INSTALL -noicon -includerebootpackages 3 -noreboot -nolicense
 '@
-    Note     = 'Lenovo System Update may return before it finishes installing.'
+    Note     = 'Updates that restart the PC by themselves (some BIOS ones) are left to you: open Lenovo System Update for those. It may return before it finishes installing.'
 }
 
 @{
@@ -245,9 +298,9 @@ elseif ($LASTEXITCODE -eq 0) { Set-StepNote 'updates installed' }
     Run      = @'
 # HP Image Assistant: installs recommended drivers, BIOS and firmware silently.
 $report = Join-Path $LogRoot 'HP Image Assistant'
-& "$env:ProgramFiles\HP\HPIA\HPImageAssistant.exe" /Operation:Analyze /Action:Install /Selection:All /Category:Drivers,BIOS,Firmware /Silent /ReportFolder:"$report"
-# 256 = nothing to install, 3010 = restart needed.
-if ($LASTEXITCODE -in 256, 3010) { $global:LASTEXITCODE = 0 }
+& "$env:ProgramFiles\HP\HPIA\HPImageAssistant.exe" /Operation:Analyze /Action:Install /Selection:All /Category:Drivers,BIOS,Firmware /Silent /AutoCleanup /ReportFolder:"$report"
+# 256 and 257 = nothing to install, 3010 = restart needed.
+if ($LASTEXITCODE -in 256, 257, 3010) { $global:LASTEXITCODE = 0 }
 '@
     Note     = 'Expects HP Image Assistant extracted to Program Files\HP\HPIA (it has no installer).'
 }

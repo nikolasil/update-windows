@@ -365,16 +365,17 @@ Describe 'What the cleanup cleans' {
             if (-not (Test-Path -LiteralPath "$root\link")) { New-Item -ItemType Junction -Path "$root\link" -Target $outside | Out-Null }
         }
         AfterAll { if (Test-Path -LiteralPath "$root\link") { [IO.Directory]::Delete("$root\link") } }   # only the link
+        BeforeAll { Add-FolderSizesType }
         It 'finds those old by both dates, hidden ones too, and never goes through a link' {
-            @((Get-OldFiles $root $cutoff) | ForEach-Object Name | Sort-Object) | Should -Be @('deep.tmp', 'hidden.tmp', 'old.tmp')
+            @(([UpdateWindows.FileWalker]::Old($root, $cutoff)) | ForEach-Object Name | Sort-Object) | Should -Be @('deep.tmp', 'hidden.tmp', 'old.tmp')
             $m = Measure-Files $root $cutoff
             $m.Bytes | Should -Be 500
             $m.Old | Should -Be 300
         }
         It 'takes a single file, and a path that is not there' {
-            (Get-OldFiles "$root\old.tmp" $cutoff).Count | Should -Be 1
-            (Get-OldFiles "$root\edited.tmp" $cutoff).Count | Should -Be 0
-            (Get-OldFiles "$root\none" $cutoff).Count | Should -Be 0
+            [UpdateWindows.FileWalker]::Old("$root\old.tmp", $cutoff).Count | Should -Be 1
+            [UpdateWindows.FileWalker]::Old("$root\edited.tmp", $cutoff).Count | Should -Be 0
+            [UpdateWindows.FileWalker]::Old("$root\none", $cutoff).Count | Should -Be 0
             (Measure-Files "$root\none").Bytes | Should -Be 0
         }
         It 'a folder swapped for a link while it works leads nowhere' {
@@ -384,10 +385,17 @@ Describe 'What the cleanup cleans' {
             [UpdateWindows.SafeDelete]::One("$root\edited.tmp", $under) | Should -BeTrue
             Test-Path -LiteralPath "$root\edited.tmp" | Should -BeFalse
         }
-        It 'leaves a folder that is itself a link alone, unless it may be one, and one file in use' {
+        It 'leaves a folder that is itself a link alone, and one file in use' {
             (Remove-OldFilesUnder "$root\link" $cutoff).Count | Should -Be 0
             Test-Path -LiteralPath "$outside\keep.txt" | Should -BeTrue
-            (Remove-OldFilesUnder "$root\link" $cutoff -AllowLink).Count | Should -Be 1
+            # A temp folder that was moved with a link: the place it really is, and only that.
+            $temp = Join-Path $TestTemp 'my temp'
+            New-Item -ItemType Junction -Path $temp -Target $outside | Out-Null
+            try {
+                Get-SafeTempFolder $temp | Should -BeLike '*\outside'
+                (Remove-OldFilesUnder "$temp\keep.txt" $cutoff).Count | Should -Be 0
+            } finally { [IO.Directory]::Delete($temp) }
+            (Remove-OldFilesUnder $outside $cutoff).Count | Should -Be 1
             $open = [IO.File]::Open("$root\old.tmp", 'Open', 'Read', 'Read')
             try { (Remove-OldFilesUnder "$root\old.tmp" $cutoff).Count | Should -Be 0 } finally { $open.Dispose() }
             (Remove-OldFilesUnder "$root\old.tmp" $cutoff).Count | Should -Be 1
@@ -547,6 +555,7 @@ Describe 'Drivers, duplicates, backups, games, reinstalling and logs' {
         $same = @(Get-ReinstallCommands $dir $true)
         $same[0].Command | Should -Be 'npm install -g typescript@5.3.0'
         $same[1].Command | Should -Be 'code --install-extension ms-python.python@2024.1.0 --force'
+        $same[2].Command | Should -Be 'py -3.12 -m pip install requests==2.31.0'
         $same[3].Command | Should -Be 'Install-Module Pester -RequiredVersion 5.5.0 -Force -AllowClobber'
     }
     It "lists the steps' logs and filters their lines" {

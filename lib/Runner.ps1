@@ -5,6 +5,7 @@
 #   Name      (required) shown in the summary and matched by -Only / -Skip / DisabledSteps
 #   Run       (required) scriptblock with the work. It runs in its own runspace, so it only sees
 #             $Settings, $Results, $LogRoot, the functions in lib\StepHelpers.ps1 and its own Variables.
+#   Help      what it does, in a few words, for the menu (Get-StepHelp has those of the steps in steps\)
 #   Requires  commands that must exist, e.g. 'choco'; otherwise the step is left out
 #   Detect    scriptblock; the step is left out when it finds nothing on this PC (the extra steps)
 #   When      scriptblock; the step is left out when it returns false (e.g. a setting is off)
@@ -20,14 +21,25 @@
 
 $StepHelpersPath = Join-Path $PSScriptRoot 'StepHelpers.ps1'
 
+# Something wrong with a step's file: said now, in the run's report and under the menu's steps ($Run.StepProblems).
+function Add-StepProblem([string]$Text) {
+    Write-Host $Text -ForegroundColor Red
+    if ($Run) { $Run.StepProblems = @($Run.StepProblems | Where-Object { $_ }) + $Text }
+}
+
 # Reads a folder's *.ps1 (steps\, my-steps\) in file-name order and returns the step definitions they contain.
-function Get-StepDefinitions([string]$Directory) {
+# $AdminOnly: passes over files that others than administrators can change.
+function Get-StepDefinitions([string]$Directory, [switch]$AdminOnly) {
     foreach ($file in (Get-ChildItem -LiteralPath $Directory -Filter '*.ps1' | Sort-Object Name)) {
+        if ($AdminOnly -and -not (Test-AdminOnly $file.FullName)) {
+            Add-StepProblem "$(Split-Path $Directory -Leaf)\$($file.Name) was left out: any program on this PC can change it, and steps run as administrator. A file that was moved here stays like that: delete it here, and copy it in instead."
+            continue
+        }
         try { $defs = @(& (Get-ScriptFile $file.FullName)) }
-        catch { Write-Host "$(Split-Path $Directory -Leaf)\$($file.Name) couldn't be loaded: $_" -ForegroundColor Red; continue }
+        catch { Add-StepProblem "$(Split-Path $Directory -Leaf)\$($file.Name) couldn't be loaded: $("$_" -replace '\s*[\r\n]+\s*', ' ')"; continue }
         foreach ($d in $defs) {
             if ($d -isnot [hashtable] -or -not $d.Name -or $d.Run -isnot [scriptblock]) {
-                Write-Host "$(Split-Path $Directory -Leaf)\$($file.Name): a step needs at least Name and Run - ignored." -ForegroundColor Red
+                Add-StepProblem "$(Split-Path $Directory -Leaf)\$($file.Name): a step needs at least Name and Run - ignored."
                 continue
             }
             if ($d.Check -and $d.Check -isnot [scriptblock]) { $d.Remove('Check') }
@@ -138,9 +150,10 @@ $global:LASTEXITCODE = 0
 }
 
 # Warning lines that don't mean anything went wrong: Node.js deprecation notices that
-# tools built on Node (code, npm, ...) print to stderr.
+# tools built on Node (code, npm, ...) print to stderr, and Chocolatey's count of its own checks when a restart is
+# waiting (Windows status says that).
 function Test-IgnoredWarning([string]$Line) {
-    $Line -match '(?i)DeprecationWarning|--trace-deprecation'
+    $Line -match '(?i)DeprecationWarning|--trace-deprecation|^\d+ validations performed\.'
 }
 
 # ----- Warnings that come back -----
