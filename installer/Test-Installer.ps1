@@ -204,19 +204,21 @@ $view = Get-Content "$data\update-logs\state\run-view.json" -Raw -Encoding UTF8 
 Assert-That 'the run said how it went, for its window' ($view.Done -and -not $view.Outcome -and @($view.Steps).Count -eq 1 -and $view.Steps[0].State -like 'OK*')
 # Steps of your own, in a real run: one that asks something, and one that was moved in and could still be changed.
 New-Item -ItemType Directory "$app\my-steps" -Force | Out-Null
-Set-Content "$app\my-steps\145-asks.ps1" '@{ Name = "Asks"; Run = { cmd /c "set /p x=Go on? & echo it went on"; Set-StepNote "went on" } }'
-Set-Content "$env:RUNNER_TEMP\146-moved.ps1" '@{ Name = "Moved"; Run = { } }'
+Set-Content "$app\my-steps\145-asks.ps1" '@{ Name = "Own question"; Run = { cmd /c "set /p x=Go on? & echo it went on"; Set-StepNote "went on" } }'
+Set-Content "$env:RUNNER_TEMP\146-moved.ps1" '@{ Name = "Own moved"; Run = { } }'
 icacls "$env:RUNNER_TEMP\146-moved.ps1" /grant "*S-1-5-32-545:(M)" | Out-Null
 Move-Item "$env:RUNNER_TEMP\146-moved.ps1" "$app\my-steps\146-moved.ps1"
 icacls "$app\my-steps\146-moved.ps1" /grant "*S-1-5-32-545:(M)" | Out-Null   # as after a move on one drive
 $clock = [Diagnostics.Stopwatch]::StartNew()
-$p = Start-Process "$app\Update Windows.exe" -ArgumentList '-Only "Asks,Moved" -Unattended' -PassThru
+$p = Start-Process "$app\Update Windows.exe" -ArgumentList '-Only "Own question,Own moved" -Unattended' -PassThru
 if (-not $p.WaitForExit(300000)) { $p.Kill() }
 $mine = Get-Content "$data\update-logs\state\run-view.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 Write-Host "       ($([int]$clock.Elapsed.TotalSeconds) s: $(@($mine.Steps | ForEach-Object { "$($_.Name) $($_.State) $($_.Note)" }) -join '; '))"
-Assert-That 'a step of your own runs, and its question does not hold it up' (@($mine.Steps).Count -eq 1 -and $mine.Steps[0].Name -eq 'Asks' -and $mine.Steps[0].State -eq 'OK' -and $mine.Steps[0].Note -eq 'went on')
+Assert-That 'a step of your own runs, and its question does not hold it up' (@($mine.Steps).Count -eq 1 -and $mine.Steps[0].Name -eq 'Own question' -and $mine.Steps[0].State -eq 'OK' -and $mine.Steps[0].Note -eq 'went on')
 Assert-That 'one that others can change is left out' ((Invoke-App '-List') -like '*146-moved.ps1 was left out*')
-Assert-That 'all runs wrote their reports there' (@(Get-ChildItem "$data\update-logs\Report" -Recurse -Filter *.html -ErrorAction SilentlyContinue).Count -eq 3)
+$reports = @(Get-ChildItem "$data\update-logs\Report" -Recurse -Filter *.html -ErrorAction SilentlyContinue)
+Write-Host "       (reports: $($reports.Name -join ', '))"
+Assert-That 'all runs wrote their reports there' ($reports.Count -eq 3)
 
 # Again over itself, as an update does.
 Set-Content "$data\settings.local.psd1" "@{ TempFileAgeDays = 9 }"
@@ -260,6 +262,7 @@ Assert-That 'and so are the schedule and the Start menu entry' (-not (Get-Schedu
 Assert-That 'settings and reports are kept' (Test-Path "$data\update-logs\history.csv")
 if ($failed) {
     Write-Host $list; Write-Host $doctor
+    Get-ChildItem "$data\update-logs\Full run" -Recurse -Filter *.log | Sort-Object Name | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 80 }
     Get-ChildItem "$env:RUNNER_TEMP\*.log" | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_ -Tail 60 }
     throw "$failed check(s) failed"
 }
