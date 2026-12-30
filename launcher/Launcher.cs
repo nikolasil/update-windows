@@ -26,6 +26,7 @@ using Microsoft.Win32;
 static class Launcher
 {
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
+    [DllImport("shell32.dll")] static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);
 
     static readonly string[] NoAdmin = { "-List", "-Settings", "-EditSettings", "-MorningSummary", "-Tray", "-Doctor" };
     static readonly string[] NoWindow = { "-Unattended", "-Tray", "-MorningSummary", "-Quiet", "-AfterInstall" };
@@ -83,6 +84,7 @@ static class Launcher
             catch (Win32Exception) { return 1; }
         }
 
+        SetCurrentProcessExplicitAppUserModelID("nikolasil.UpdateWindows");   // one taskbar button with the windows of lib\Ui.ps1
         Application.EnableVisualStyles();
         using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\" + signal))
         using (var window = new Splash(SizeFor(args), elevate))

@@ -79,7 +79,7 @@ Source: "installed.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\VERSION"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Update Windows"; Filename: "{app}\Update Windows.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lib\app.ico"; Comment: "Update everything, check, reports, settings"
+Name: "{autoprograms}\Update Windows"; Filename: "{app}\Update Windows.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lib\app.ico"; AppUserModelID: "nikolasil.UpdateWindows"; Comment: "Update everything, check, reports, settings"
 ; (The desktop shortcut is asked for in the program: the first page, and This tool.)
 
 [Run]

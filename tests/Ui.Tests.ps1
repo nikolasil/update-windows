@@ -145,6 +145,25 @@ Describe 'Pieces' {
     }
 }
 
+Describe 'Taskbar' {
+    It 'shows this app instead of Windows PowerShell' {
+        Set-UiTaskbarName
+        $name = ''
+        [void][UpdateWindows.DarkTheme]::GetCurrentProcessExplicitAppUserModelID([ref]$name)
+        $name | Should -Be 'nikolasil.UpdateWindows'
+        foreach ($f in 'launcher\Launcher.cs', 'installer\setup.iss') { Get-Content "$RepoRoot\$f" -Raw | Should -BeLike "*`"$name`"*" }
+    }
+    It 'has the icon in each size, without holding on to its file' {
+        $copy = Join-Path $TestTemp 'app.ico'
+        Initialize-Ui
+        (Get-UiAppIcon).Decoder.Frames.Count | Should -BeGreaterThan 5
+        Copy-Item "$RepoRoot\lib\app.ico" $copy
+        $frame = [Windows.Media.Imaging.BitmapFrame]::Create([uri]$copy, 'None', 'OnLoad')
+        $frame | Should -Not -BeNullOrEmpty
+        { Remove-Item $copy -ErrorAction Stop } | Should -Not -Throw
+    }
+}
+
 Describe 'Closing a window' {
     BeforeEach {
         $ui = New-UiWindow -Title 'T' -Width 700 -Height 500 -Xaml '<Grid/>'
