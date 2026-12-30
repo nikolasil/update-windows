@@ -446,3 +446,34 @@ function Get-PersonalCertificates {
         }
     }
 }
+
+# How "sfc /scannow" ended: 'fine', 'repaired', 'broken' (damaged files it couldn't repair) or 'unknown'. $Text: what
+# it printed. In another language that says nothing here: then from what it wrote in $Log since $Since, always in English.
+function Get-SfcResult([string]$Text, [datetime]$Since, [string]$Log = "$env:SystemRoot\Logs\CBS\CBS.log") {
+    if ($Text -match 'did not find any integrity violations') { return 'fine' }
+    if ($Text -match 'unable to fix') { return 'broken' }
+    if ($Text -match 'found corrupt files and successfully repaired') { return 'repaired' }
+    $result = 'unknown'
+    try {
+        $reader = New-Object IO.StreamReader ([IO.File]::Open($Log, 'Open', 'Read', 'ReadWrite, Delete'))
+        try {
+            $from = $Since.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+            while ($null -ne ($line = $reader.ReadLine())) {
+                if (-not $line.Contains('[SR]') -or [string]::CompareOrdinal($line, 0, $from, 0, 19) -lt 0) { continue }
+                if ($line -match 'Cannot repair member file') { return 'broken' }
+                if ($line -match 'Repaired file|Repairing corrupted file') { $result = 'repaired' }
+                elseif ($result -eq 'unknown' -and $line -match 'Verify complete') { $result = 'fine' }
+            }
+        } finally { $reader.Dispose() }
+    } catch { }
+    $result
+}
+
+# The most space restore points may take on the Windows drive now, in GB ($null: not known, or none set).
+function Get-RestorePointSpace {
+    try {
+        $volume = (Get-CimInstance Win32_Volume -Filter "DriveLetter = '$env:SystemDrive'" -ErrorAction Stop).DeviceID
+        $s = @(Get-CimInstance Win32_ShadowStorage -ErrorAction Stop | Where-Object { $_.Volume.DeviceID -eq $volume })[0]
+        if ($s) { [math]::Round([math]::Min([double]$s.MaxSpace, 1PB) / 1GB, 1) }   # no limit is a huge number
+    } catch { }
+}

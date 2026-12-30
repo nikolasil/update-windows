@@ -42,6 +42,10 @@ param(
     [string]$Splash           # from Update Windows.exe: what tells it a window is on the screen
 )
 
+# PowerShell looks for modules in your Documents first, where any program of yours can put one: last instead, as runs
+# are administrator. (Not left out: PowerShell would put them back in front.)
+$folders, $own = @($env:PSModulePath -split ';' | Where-Object { $_ }).Where({ -not $_.StartsWith("$env:USERPROFILE\", [StringComparison]::OrdinalIgnoreCase) }, 'Split')
+$env:PSModulePath = (@($folders) + @($own)) -join ';'
 . (Join-Path $PSScriptRoot 'lib\StepHelpers.ps1')
 . (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Session.ps1'))
 . (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Theme.ps1'))
@@ -233,7 +237,8 @@ try {
     if ($Run.Unattended -and $Settings.WaitWhileInUse -and -not $Check) { Set-RunView @{ Phase = "Waiting until you're not using the PC..." }; [void](Wait-WhilePCInUse $Settings) }
 
     Set-RunView @{ Phase = 'Looking at the internet connection, power and free space...' }
-    $preflight = Test-Preflight $Settings -CheckOnly:$Check
+    $cleanupOnly = -not $Check -and "$(@($steps | Where-Object { -not (Get-StepSkipReason $_) } | ForEach-Object { $_.Name }) -join '|')" -eq 'Disk cleanup'
+    $preflight = Test-Preflight $Settings (Get-PreflightState $(if ($Run.Unattended) { 5 } else { 1 })) -CheckOnly:$Check -CleanupOnly:$cleanupOnly
     if ($preflight.Problems.Count) {
         Set-RunView @{ Outcome = 'cancelled'; Messages = @($preflight.Problems) }
         Write-CancelledRun $preflight.Problems $Settings.Notifications

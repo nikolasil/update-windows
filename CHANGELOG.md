@@ -3,6 +3,24 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.3.0
+
+- **Clean up now works when the disk is full**, when it's needed most. Before, it was cancelled for lack of space. It also
+  says what it deletes, and asks first.
+- **Fewer riddles.** Warnings no longer ask you to type commands. A step's log opens at its first warning, with a button
+  to run the step again, or to open the place in Windows that fixes it.
+- **The search knows everyday words**, like slow, disk full, undo or phone, and finds the steps too.
+- **Scheduled runs are cut off less.** Unplugging the charger no longer ends one, sleep no longer counts towards a step's
+  time limit, and a PC that just woke up gets time to connect.
+- **winget failing is no longer reported as nothing to update**, and its list is read in more languages.
+- **PCs without Python** get their app lists, What changed and Go back again.
+- **Safer as administrator.** Cleanup can't be led to files elsewhere by a swapped folder, and modules in your Documents no longer
+  come first. An unfinished download of a new version is never installed.
+- **More private.** A mistake in the settings file no longer puts a private address in the logs, and the support bundle leaves out
+  your user name, the PC's name and passwords in commands.
+- Restore points: a PC that allows them more space than the default keeps it.
+- Old driver versions start unticked. What starts with Windows is on the Clean up page.
+
 ## 1.2.1
 
 - **Faster, and far less memory.** Counting the temporary files, which happens at the end of a run and when the main

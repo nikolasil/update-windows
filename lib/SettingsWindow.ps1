@@ -43,7 +43,7 @@ $SettingCards = @{
     DriverBackupsCompress     = 0xF012, 'Zip the driver backups', '', 'About half the size. You unzip one before putting its drivers back.'
     DriverBackupsSkipGraphics = 0xE7F4, 'Leave graphics drivers out of the backups', '', "They're often most of the size, and easy to download again from the maker."
     RemoveOldDrivers          = 0xE74D, 'Remove old driver versions', '', 'Windows keeps old drivers after installing newer ones. On: each run removes them for good, except the two newest of each. Off: it only lists them, and "Old driver versions" in the menu removes the ones you pick.'
-    WingetExclude             = 0xE718, 'winget apps to leave alone', '', 'winget is Windows'' own app installer, and it updates most of your apps. The apps with these IDs keep their version, e.g. Microsoft.VisualStudio.2022.Community. "winget list" in a terminal shows the IDs.'
+    WingetExclude             = 0xE718, 'winget apps to leave alone', '', 'winget is Windows'' own app installer, and it updates most of your apps. The apps with these IDs keep their version, e.g. Microsoft.VisualStudio.2022.Community. The log of the step "winget apps" shows the ID of each app it updated, in brackets.'
     CheckInstallerSigners     = 0xEA18, 'Check who signed new installers', '', "A safety check before a winget app updates: if its installer isn't signed by the same company as last time, the update waits one run, with a warning. Each installer is downloaded twice for this."
     WingetFailStreak          = 0xE7BA, 'Warn after failed updates', 'runs', 'When a winget app failed to update this many runs in a row, say so and what to do. 0 = never.'
     KeepPackages              = 0xE718, 'Packages to keep on their version', '', 'Like "winget apps to leave alone", but for any kind: also npm, pip, Chocolatey and PowerShell packages and VS Code extensions, e.g. typescript. "Go back to an older version" can add to it.'
@@ -56,7 +56,7 @@ $SettingCards = @{
     TempFileAgeDays           = 0xE7C3, 'Temp files older than', 'days', '"Disk cleanup" deletes temp files, Windows Update downloads and crash reports older than this. 0 = all that aren''t in use.'
     RecycleBinAgeDays         = 0xE74D, 'Recycle Bin items older than', 'days', '"Disk cleanup" deletes items you threw away longer ago than this, for good. 0 = leave the Recycle Bin alone.'
     ClearPackageCaches        = 0xE7B8, 'Clear package caches', '', "Installers that pip, npm, Yarn, Chocolatey and NuGet kept after using them. They're downloaded again if needed."
-    RestorePointMaxGB         = 0xE81C, 'Space for System Restore', 'GB', "Each run makes a restore point to go back to. This is the most they may use on C:; when it's full, Windows deletes the oldest. 0 = no restore point at each run."
+    RestorePointMaxGB         = 0xE81C, 'Space for System Restore', 'GB', "Each run makes a restore point to go back to. This is the most they may use on C:; when it's full, Windows deletes the oldest. A PC that already allows more than 5 keeps that until you choose another number here. 0 = no restore point at each run."
 
     SystemFileCheckEveryDays  = 0xE9D9, 'System file check every', 'days', 'Finds damaged Windows files and repairs them. Takes 10-30 minutes. 0 = never.'
     MaxDaysWithoutRestart     = 0xE777, 'Warn without a restart for', 'days', "When Windows hasn't restarted for this long. 0 = don't check."
@@ -431,7 +431,7 @@ function Add-SettingCard($Ui, $Editor) {
 
 # At the end of Cleanup: runs the cleanup now.
 function Add-CleanupCard($Ui, $Editor) {
-    $card = New-UiCard -Icon 0xEA99 -Title $Editor.Title -Help $Editor.Help -ButtonText 'Clean up now'
+    $card = New-UiCard -Icon 0xEA99 -Title $Editor.Title -Help $Editor.Help -ButtonText 'Clean up now...'
     $total = New-UiText 'Measuring how much space they take up...' 'Caption' 'Text'
     $total.Margin = '0,6,0,0'
     [void]$card.Help.Parent.Children.Add($total)
@@ -840,6 +840,8 @@ function Start-SettingsCleanup($Ui) {
         if ($answer -eq 'Cancel') { return }
         if ($answer -eq 'Yes' -and -not (Save-SettingsForm $Ui)) { return }
     }
+    $question = Get-CleanupQuestion (Read-Settings $Ui.MainPath $Ui.LocalPath)
+    if ((Show-Message @($Ui.Window, $question, 'Settings', 'YesNo', 'Warning') -Labels @{ Yes = 'Clean up' }) -ne 'Yes') { return }
     Start-App $Ui.Root @('-Window', 'Run', '-Only', 'Disk cleanup')
 }
 

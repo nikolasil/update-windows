@@ -272,6 +272,10 @@ Describe 'Shortcuts' {
         Mock Get-ScheduledTask { [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = (Join-Path $copy $LauncherName); Arguments = '-Unattended' }) } }
         Update-OwnSetup $copy
         Should -Invoke Set-ScheduledTask -Times 1 -Exactly
+        # An older version's schedule ended a run when the charger was unplugged.
+        Mock Get-ScheduledTask { [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = (Join-Path $copy $LauncherName); Arguments = '-Unattended' }); Settings = (New-ScheduledTaskSettingsSet) } }
+        Update-OwnSetup $copy
+        Should -Invoke Set-ScheduledTask -Times 1 -Exactly -ParameterFilter { $Settings -and -not $Settings.StopIfGoingOnBatteries -and -not $Action }
         Set-Shortcut 'Desktop' $RepoRoot -Remove
         Test-Shortcut 'Desktop' | Should -BeFalse
         Test-Shortcut 'Tray' | Should -BeTrue

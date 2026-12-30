@@ -855,7 +855,7 @@ function New-UiCard([int]$Icon, [string]$Title, [string]$Help, [string]$Fact, [s
     }
     $root.Margin = '0,0,0,4'
     # For screen readers: a switch or a button says what card it's on.
-    if ($button -and -not $ButtonText) { [Windows.Automation.AutomationProperties]::SetName($button, $Title) }
+    if ($button) { [Windows.Automation.AutomationProperties]::SetName($button, $(if ($ButtonText -and $Title -and $ButtonText.TrimEnd('.') -ne $Title) { "${ButtonText}: $Title" } elseif ($ButtonText) { $ButtonText } else { $Title })) }
     if ($button) { [Windows.Automation.AutomationProperties]::SetHelpText($button, $(if ($ButtonText) { "$Title. $Help" } else { $Help })) }
     @{ Root = $root; Title = $body.Title; Help = $body.Help; Fact = $body.Fact; Button = $button }
 }
@@ -883,7 +883,7 @@ function New-UiRowCard($Rows) {
         $b = New-Object Windows.Controls.Button
         $b.Style = Get-UiStyle 'RowButton'
         $b.Content = $body.Grid; $b.Tag = $r.Tag
-        [Windows.Automation.AutomationProperties]::SetName($b, $r.Title)
+        [Windows.Automation.AutomationProperties]::SetName($b, "$(if ($r.Tone -eq 'Warning') { 'Warning: ' } elseif ($r.Tone -eq 'Bad') { 'Problem: ' })$($r.Title)")
         [Windows.Automation.AutomationProperties]::SetHelpText($b, "$($r.Help)")
         [void]$stack.Children.Add($b)
         $b

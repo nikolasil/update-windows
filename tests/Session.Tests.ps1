@@ -56,6 +56,22 @@ Describe 'Checks before the run' {
     It 'a disabled Windows Update service and a running installer warn' {
         (Test-With @{ UpdateServiceOff = $true; InstallerRunning = $true }).Warnings | Should -HaveCount 2
     }
+    It 'a cleanup by itself runs with a full disk, on battery and without internet' {
+        $state = $fine.Clone(); $state.FreeGB = 1; $state.Internet = 'timed out'; $state.Metered = $true; $state.OnBattery = $true; $state.BatteryPercent = 5
+        $r = Test-Preflight (Get-DefaultSettings) $state -CleanupOnly
+        $r.Problems | Should -BeNullOrEmpty
+        $r.LowSpace | Should -BeFalse
+    }
+    It 'gives a PC that just woke up time to connect' {
+        Mock Start-Sleep { }
+        $script:tries = 0
+        Mock Invoke-WebRequest { $script:tries++; if ($script:tries -lt 3) { throw 'no such host' }; @{ Content = 'Microsoft Connect Test' } }
+        (Get-PreflightState 5).Internet | Should -BeNullOrEmpty
+        $script:tries | Should -Be 3
+        $script:tries = -9
+        (Get-PreflightState).Internet | Should -Be 'no such host'
+        Should -Invoke Start-Sleep -Times 2 -Exactly
+    }
     It 'a check (-Check) only needs the internet' {
         $r = Test-With @{ FreeGB = 1; Metered = $true; OnBattery = $true; BatteryPercent = 5 } -CheckOnly
         $r.Problems | Should -BeNullOrEmpty
@@ -119,7 +135,18 @@ Describe 'Scheduling' {
             $t.Settings.WakeToRun | Should -BeTrue
             $t.Settings.StartWhenAvailable | Should -BeTrue
             $t.Settings.DisallowStartIfOnBatteries | Should -BeTrue
+            $t.Settings.StopIfGoingOnBatteries | Should -BeFalse   # it isn't cut off in the middle
         }
+    }
+    It 'gives the time in the form the schedule needs, whatever the region' {
+        $was = [Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            foreach ($c in 'fi-FI', 'th-TH') {
+                [Threading.Thread]::CurrentThread.CurrentCulture = $c
+                Register-UpdateTask 'C:\tools\update-windows\update.ps1' (Get-DefaultSettings)
+                $global:registered.Trigger.StartBoundary | Should -Match "^$([datetime]::UtcNow.Year)-\d\d-\d\dT03:00:00$"
+            }
+        } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $was }
     }
     It 'unscheduling a task that does not exist does nothing' {
         Mock Get-ScheduledTask { $null }

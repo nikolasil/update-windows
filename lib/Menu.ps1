@@ -33,7 +33,7 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Label = 'Show the steps'; Action = 'List'
            Help = "Opens a window with every step, whether it would run on this PC, and its time limit; and tools found that aren't updated yet." }
 
-        @{ Key = 'cleanup'; Page = 'Clean up'; Icon = 0xEA99; Title = 'Clean up now'; Button = 'Clean up now'; Accent = $true
+        @{ Key = 'cleanup'; Page = 'Clean up'; Icon = 0xEA99; Title = 'Clean up now'; Button = 'Clean up now...'; Accent = $true; Yes = 'Clean up'
            Label = 'Clean up now'; Args = @('-Only', 'Disk cleanup')
            Help = "Deletes files that Windows and apps no longer need, for good. The settings, under Cleanup, say which and how old. $CleanupTotal" }
         @{ Key = 'unused'; Page = 'Clean up'; Group = "Find things you don't need"; Icon = 0xE71D; Title = 'Unused apps'
@@ -48,6 +48,9 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
         @{ Key = 'olddrivers'; Page = 'Clean up'; Group = "Find things you don't need"; Icon = 0xE772; Title = 'Old driver versions'
            Label = 'Remove old driver versions'; Action = 'OldDrivers'
            Help = "Drivers make devices work. Windows keeps the old ones after installing newer ones, a gigabyte or more for graphics. Tick the ones to remove." }
+        @{ Key = 'startup'; Page = 'Clean up'; Group = 'Make the PC start faster'; Icon = 0xE7E8; Title = 'What starts with Windows'
+           Label = 'Choose what starts with Windows'; Action = 'Startup'
+           Help = 'Everything that starts by itself when you sign in, each with a switch. Fewer of them make the PC start faster.' }
         @{ Key = 'cleanups'; Page = 'Clean up'; Group = 'Afterwards'; Icon = 0xE8FD; Title = 'What cleanup removed'
            Label = 'Show what cleanup removed'; Action = 'CleanupRecords'
            Help = 'Opens a list in Notepad: each file, Recycle Bin item and cache the last cleanup removed, with its size.' }
@@ -93,9 +96,6 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
            Label = 'Repair Gaming Services'; Action = 'RepairGaming'
            Help = 'Reinstalls the part of Windows that runs Xbox app and Game Pass games: the usual fix when those won''t install or start. Asks first.' }
 
-        @{ Key = 'startup'; Page = 'This tool'; Group = 'Windows'; Icon = 0xE7E8; Title = 'What starts with Windows'
-           Label = 'Choose what starts with Windows'; Action = 'Startup'
-           Help = 'Everything that starts by itself when you sign in, each with a switch. Fewer of them make the PC start faster.' }
         @{ Key = 'schedule'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE787; Title = 'Scheduled runs'; Switch = $true } + $(
             if ($Scheduled) { @{ Label = 'Turn the scheduled runs off'; Action = 'Unschedule'
                                  Help = 'Stop updating by itself (the settings keep the schedule for later).' } }
@@ -147,6 +147,15 @@ function Get-LastReportPath([string]$LogRoot) {
     Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.html' -File | Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName
 }
 
+# What the cleanup deletes with these settings, to ask before it does.
+function Get-CleanupQuestion([hashtable]$Settings) {
+    $what = @("temporary files, update downloads and crash reports older than $($Settings.TempFileAgeDays) days")
+    if ($Settings.RecycleBinAgeDays -gt 0) { $what += "what has been in the Recycle Bin for more than $($Settings.RecycleBinAgeDays) days" }
+    if ($Settings.ClearPackageCaches) { $what += 'installers that developer tools downloaded' }
+    $what += 'old copies of Windows'' own files'
+    "Clean up now?`n`nThis deletes for good:`n$(($what | ForEach-Object { "- $_" }) -join "`n")`n`nYour documents, pictures and apps are not touched. The settings, under Cleanup, say what to delete."
+}
+
 # Does what a menu entry says. $Steps: the steps ticked for "Update only the ticked steps".
 # $AskYesNo: asks a yes/no question (the window shows a message box), true for yes; without it,
 # nothing that asks first is done. Returns a message to show, or $null.
@@ -157,6 +166,7 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
     if ($Item.Key -eq 'uninstall' -and (Test-Installed $Root)) { Start-Process (Join-Path $Root 'unins000.exe'); return $null }
     # A run, in a window of its own, or the settings.
     if ($Item.Key -eq 'settings') { Start-App $Root $Item.Args; return $null }
+    if ($Item.Key -eq 'cleanup' -and -not (& $AskYesNo (Get-CleanupQuestion (Read-Settings (Join-Path $Root 'settings.psd1') (Get-LocalSettingsPath $Root))))) { return $null }
     if ($Item.ContainsKey('Args')) { Start-App $Root (@('-Window', 'Run') + $Item.Args); return $null }
     switch ($Item.Action) {
         'Only' {
@@ -216,16 +226,16 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
         }
         'Report' {
             $report = Get-LastReportPath $Run.LogRoot
-            if ($report) { Start-Process $report } else { return 'No reports yet: each run writes one when it finishes. Update everything makes the first.' }
+            if ($report) { Open-Report $report } else { return 'No reports yet: each run writes one when it finishes. Update everything makes the first.' }
         }
         'History' {
             $page = Join-Path $Run.LogRoot 'History.html'
-            if (Test-Path -LiteralPath $page) { Start-Process $page } else { return 'No runs recorded yet: the history starts with the first run that finishes.' }
+            if (Test-Path -LiteralPath $page) { Open-Report $page } else { return 'No runs recorded yet: the history starts with the first run that finishes.' }
         }
         'Month' {
             # This month's, or the newest there is.
             $page = Get-ChildItem -Path (Join-Path $Run.LogRoot 'Monthly') -Filter '????-??.html' -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
-            if ($page) { Start-Process $page.FullName } else { return 'No monthly summary yet: a run writes it.' }
+            if ($page) { Open-Report $page.FullName } else { return 'No monthly summary yet: a run writes it.' }
         }
         'AllReports' { return Show-AllReports }
         'RestorePoints' { Show-RestorePoints }
@@ -283,10 +293,10 @@ function Get-MenuPages {
         @{ Name = 'Home'; Icon = 0xE80F }
         @{ Name = 'Update'; Icon = 0xE895
            Lead = "A run opens a window that shows each step. You can close that window and use the PC meanwhile, but an app may close while it's updated. The PC isn't restarted unless the settings say so." }
-        @{ Name = 'Clean up'; Icon = 0xEA99; Lead = 'Free some space on this PC.' }
+        @{ Name = 'Clean up'; Icon = 0xEA99; Lead = 'Free some space on this PC, and choose what starts with it.' }
         @{ Name = 'Reports'; Icon = 0xE9F9; Lead = 'What the runs did, and what they found. The first three open in your browser.' }
         @{ Name = 'Fix and go back'; Icon = 0xE90F; Lead = 'When something stopped working, or an update did harm.' }
-        @{ Name = 'This tool'; Icon = 0xE7F8; Lead = "When it runs, where it shows, and what starts with Windows. This is version $(Get-AppVersion)." }
+        @{ Name = 'This tool'; Icon = 0xE7F8; Lead = "When it runs and where it shows. This is version $(Get-AppVersion)." }
     )
 }
 
@@ -668,12 +678,24 @@ function Set-MenuLayout($Ui, [double]$Width) {
     $Ui.SearchTop.Visibility = if ($compact) { 'Visible' } else { 'Collapsed' }
 }
 
-# The menu entries with all the words of $Text in their title, label, help or page.
+# Other words people use for what an entry does, so that the search finds it.
+$MenuWords = @{
+    update = 'upgrade patch install software drivers'; check = 'available new versions'; stop = 'cancel abort'
+    cleanup = 'disk full storage delete junk cache recycle bin free up'; unused = 'uninstall remove programs software'
+    duplicates = 'copies double disk full'; biggest = 'large disk full storage games'; startup = 'slow boot autostart speed launch'
+    olddrivers = 'graphics nvidia amd'; report = 'results log'; logs = 'error failed why'; support = 'help problem bug'
+    undo = 'undo downgrade broke broken previous crash'; restore = 'undo rollback broke broken system'
+    reinstall = 'new pc move backup apps list'; gaming = 'xbox game pass'; tray = 'clock notification area'
+    schedule = 'automatic weekly time wake'; doctor = 'problem not working diagnose'; newversion = 'upgrade update this tool'
+    uninstall = 'delete'; settings = 'options preferences phone notifications quiet hours restart battery exclude skip'
+}
+
+# The menu entries with all the words of $Text in their title, label, help or page, or in $MenuWords.
 function Find-MenuItems([string]$Text) {
     $words = @($Text -split '\s+' | Where-Object { $_ })
     if (-not $words.Count) { return @() }
     @(Get-MenuItems $false | Where-Object {
-        $all = "$($_.Title) $($_.Label) $($_.Help) $($_.Page)"
+        $all = "$($_.Title) $($_.Label) $($_.Help) $($_.Page) $($MenuWords[$_.Key])"
         -not @($words | Where-Object { $all.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count
     })
 }
@@ -685,15 +707,35 @@ function Set-MenuSearch($Ui, [string]$Text) {
     foreach ($n in $Ui.Nav.Values) { $n.IsChecked = $false }
     $found = @(Find-MenuItems $Text)
     $Ui.Found.Children.Clear()
-    $title = New-UiText $(if ($found.Count) { "$($found.Count) found" } else { 'Nothing found' }) 'Title'
+    # The steps with it too, to tick on the Update page.
+    $words = @($Text -split '\s+' | Where-Object { $_ })
+    $steps = @($Ui.Steps.Keys | Where-Object { $all = "$_ $(Get-StepHelp $_)"; -not @($words | Where-Object { $all.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count } | Where-Object { @($found | ForEach-Object { $_.Title }) -notcontains $_ } | Select-Object -First 6)
+    $title = New-UiText $(if ($found.Count + $steps.Count) { "$($found.Count + $steps.Count) found" } else { 'Nothing found' }) 'Title'
     $title.Margin = '0,0,0,14'
     [void]$Ui.Found.Children.Add($title)
-    if (-not $found.Count) { [void]$Ui.Found.Children.Add((New-UiText 'Try another word. The settings have a search of their own, in their window.' 'Lead')) }
+    if (-not ($found.Count + $steps.Count)) { [void]$Ui.Found.Children.Add((New-UiText 'Try another word, or look in the settings.' 'Lead')) }
     foreach ($i in $found) {
         $icon = if ($i.Icon) { $i.Icon } elseif ($i.Key -eq 'settings') { 0xE713 } elseif ($i.Key -eq 'dashboard') { 0xE80F } else { 0xE895 }
         $card = New-UiCard -Icon $icon -Title $(if ($i.Title) { $i.Title } else { $i.Label }) -Help $i.Help -Fact $(if (Test-MenuOpens $i) { 'Opens now' } else { "On $($i.Page)" }) -Chevron
         $card.Root.Tag = $i.Key
         Add-UiHandler $card.Root 'Click' { param($Source) Open-MenuResult (Get-UiRoot $Source) $Source.Tag } 'Menu search'
+        [void]$Ui.Found.Children.Add($card.Root)
+    }
+    foreach ($s in $steps) {
+        $card = New-UiCard -Icon 0xE73E -Title $s -Help "$(Get-StepHelp $s). A step of every run; tick it on the Update page to run it alone." -Fact 'On Update' -Chevron
+        $card.Root.Tag = $s
+        Add-UiHandler $card.Root 'Click' {
+            param($Source)
+            $u = Get-UiRoot $Source
+            $u.Search.Text = ''
+            Set-MenuPage $u 'Update'
+            Update-UiNow; $u.Steps[$Source.Tag].BringIntoView(); [void]$u.Steps[$Source.Tag].Focus()
+        } 'Menu search'
+        [void]$Ui.Found.Children.Add($card.Root)
+    }
+    if (@($found | ForEach-Object { $_.Key }) -notcontains 'settings') {
+        $card = New-UiCard -Icon 0xE713 -Title "Look for `"$($Text.Trim())`" in the settings" -Help 'Opens the settings, which have a search of their own.' -Chevron
+        Add-UiHandler $card.Root 'Click' { param($Source) Open-MenuResult (Get-UiRoot $Source) 'settings' } 'Menu search'
         [void]$Ui.Found.Children.Add($card.Root)
     }
     $Ui.Found.Visibility = 'Visible'
@@ -848,7 +890,7 @@ function Set-MenuView($Ui, [hashtable]$Data) {
         $Ui.Buttons[$i.Key].ToolTip = "$($i.Label). $($i.Help)"
     }
     $Ui.Status.Text = Get-ScheduleText $Data.Scheduled $Data.NextRun $Data.Status
-    $Ui.Backups.Text = if ($Data.Backups) { "$($Data.Backups) They are copies of the drivers from before an update, in case a new one is bad; the README says how to put one back." } else { '' }
+    $Ui.Backups.Text = if ($Data.Backups) { "$($Data.Backups) They are copies of the drivers from before an update, in case a new one is bad; If a device stopped working after an update, try Restore points above first; the copies, in update-logs\Driver backups, are for someone who helps you." } else { '' }
     foreach ($k in 'unused', 'duplicates', 'cleanups') { $Ui.Facts[$k].Text = "$($Data.Facts[$k])" }
     foreach ($s in $Ui.Steps.Keys) { $Ui.Steps[$s].ToolTip = if ($Data.Tips[$s]) { $Data.Tips[$s] } else { 'Not run yet.' } }
 
@@ -924,7 +966,7 @@ function Set-MenuHome($Ui, [hashtable]$Data) {
     $problems = @($d.Problems | Where-Object { $_ } | Sort-Object { "$($_.Status)" -notlike 'FAILED*' }, Step)
     if ($problems.Count) {
         $head.Margin = '0,20,0,0'
-        $about = New-UiText 'What the runs warned about, and what to do. Click one for its log. It goes away once a run finds it fixed.' 'Caption'
+        $about = New-UiText 'What the last run found, and what you can do about it. Click one for its log and a way to try it again. It goes away once a run finds it fixed.' 'Caption'
         $about.Margin = '0,2,0,8'
         [void]$body.Children.Add($about)
         $few = -not $Ui.AllProblems -and $problems.Count -gt 6
@@ -934,7 +976,7 @@ function Set-MenuHome($Ui, [hashtable]$Data) {
             if ($note) { $note = $note.Substring(0, 1).ToUpper() + $note.Substring(1) }
             $advice = if ($Data.Advice) { $Data.Advice[$p.Step] }
             @{ Icon = $(if ($bad) { 0xEA39 } else { 0xE7BA }); Tone = $(if ($bad) { 'Bad' } else { 'Warning' }); Tag = $p.Step
-               Title = $(if ($bad) { "$($p.Step): $("$($p.Status)" -creplace '^FAILED', 'failed')" } else { $p.Step })
+               Title = $(if ($bad) { "$($p.Step): $("$($p.Status)" -creplace '^FAILED \(exit code -?\d+\)$', "didn't finish" -creplace '^FAILED', 'failed')" } else { $p.Step })
                Help = $(if ($bad) { "$(if ($note) { "$note. " })The next run tries it again. If it keeps failing, its log says why." } elseif ($advice) { $advice } elseif ($note) { $note } else { 'Finished with warnings; they are in its log.' }) }
         })
         foreach ($b in $rows.Buttons) { $b.ToolTip = "Open its log"; Add-UiHandler $b 'Click' { param($Source) Open-MenuLog (Get-UiRoot $Source) $Source.Tag } 'Menu' }
@@ -1073,7 +1115,7 @@ function New-MenuDriveCard($Drive) {
     $name.TextTrimming = 'CharacterEllipsis'; $name.Margin = '0,0,12,0'
     [void]$line.Children.Add($name)
     # Only when it's running out: the bar and the numbers say the rest.
-    $share = New-UiText $(if ($tone -ne 'Accent') { "$([math]::Round(100 * $free))% free, $(if ($tone -eq 'Bad') { 'almost full' } else { 'running low' }). Clean up can help." }) 'Caption'
+    $share = New-UiText $(if ($tone -ne 'Accent') { "$([math]::Round(100 * $free))% free, $(if ($tone -eq 'Bad') { 'almost full' } else { 'running low' }). $(if ($Drive.Drive -like "$env:SystemDrive*") { 'Clean up can help.' } else { 'Biggest files, on Clean up, shows what fills it.' })" }) 'Caption'
     $share.Margin = '0,6,0,0'
     $bar = New-UiMeter ($Drive.SizeGB - $Drive.FreeGB) $Drive.SizeGB $tone
     $bar.Margin = '0,10,0,0'

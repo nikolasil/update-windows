@@ -456,6 +456,14 @@ Describe 'Support bundle' {
             Should -Be @('support-2026-11-05_1200.zip', 'support-2026-12-04_1700.zip', 'support-2026-12-05_0900.zip')
         $z | Should -BeLike '*support-2026-12-05_0900.zip'
     }
+    It 'hides addresses, passwords and names' {
+        $text = Hide-PrivateText "x https://ntfy.sh/my-topic y`n--token=abc123 --size=5`nC:\Users\$env:USERNAME\x on $env:COMPUTERNAME" @()
+        $text | Should -Not -BeLike '*my-topic*'
+        $text | Should -Not -BeLike '*abc123*'
+        $text | Should -BeLike '*--size=5*'
+        $text | Should -Not -Match "(?i)\\$([regex]::Escape($env:USERNAME))\\"
+        $text | Should -BeLike '*on (this PC)'
+    }
     It 'is not made when there are no runs' {
         Export-SupportBundle (Join-Path $TestTemp 'no-logs') (Get-DefaultSettings) | Should -BeNullOrEmpty
     }

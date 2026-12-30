@@ -78,6 +78,8 @@ function ConvertFrom-UpdateLink([string]$Url) {
 function Get-UndoCommand($Change) {
     $n = "$($Change.Name)"; $v = "$($Change.Before)"
     if (-not $v -or $v -eq 'Unknown') { return $null }
+    # They go into a command: only what names and versions are made of.
+    if ($n -notmatch '^[@\w][\w./+-]*$' -or $v -notmatch '^\w[\w.+~!-]*$') { return $null }
     switch -Regex ("$($Change.List)") {
         '^winget$'                { "winget install --id $n --version $v --exact --force" }
         '^npm$'                   { "npm install -g $n@$v" }

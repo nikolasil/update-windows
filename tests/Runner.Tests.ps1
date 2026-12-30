@@ -252,6 +252,17 @@ Describe 'Checks side by side' {
     }
 }
 
+Describe 'A PC that slept' {
+    It "doesn't count the sleep towards a step's time limit" {
+        $x = @{ TryStart = (Get-Date).AddHours(-3) }
+        $clock = @{ At = (Get-Date).AddHours(-2.9) }   # asleep since six minutes after it started
+        Update-StepClock $clock @($x)
+        ((Get-Date) - $x.TryStart).TotalMinutes | Should -BeLessThan 7
+        Update-StepClock $clock @($x)
+        ((Get-Date) - $x.TryStart).TotalMinutes | Should -BeGreaterThan 5.9
+    }
+}
+
 Describe 'Stopping a run' {
     It 'a stop request stops the step running now' {
         Request-RunStop $Run.LogRoot

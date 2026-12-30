@@ -17,10 +17,19 @@
     Requires = 'winget'
     Run      = {
         $wingetArgs = Get-WingetArgs
+        $leaveAlone = 'add it in Settings, What gets updated, "winget apps to leave alone"'
         $pinned = @(Add-WingetExclusions)
         $results = New-Object 'System.Collections.Generic.List[object]'
         try {
             $listed = @(winget upgrade --include-unknown --accept-source-agreements --disable-interactivity 2>$null)
+            $problem = Get-WingetListProblem $listed $LASTEXITCODE
+            if ($problem) {
+                $listed | ForEach-Object { Write-Host $_ }
+                Write-Warning "No app was updated: $problem. If this goes on, open the Microsoft Store and update App Installer: winget is part of it."
+                Set-StepNote $problem
+                $global:LASTEXITCODE = 1
+                return
+            }
             $global:LASTEXITCODE = 0
             $leaveOut = @(@($Settings.WingetExclude) + @(Get-KeptPackages) | Where-Object { $_ })
             $apps = @(ConvertFrom-WingetTable $listed | Where-Object { $_.Id -and $_.Source -ne 'msstore' -and $leaveOut -notcontains $_.Id })
@@ -44,7 +53,9 @@
                     $sig = Get-InstallerSigner $app.Id
                     $change = Test-SignerChange $signers[$app.Id] $sig
                     if ($change) {
-                        Write-Warning "$($app.Name): $change - not updated this run. If you don't trust it, add $($app.Id) to WingetExclude; otherwise the next run updates it."
+                        # Without a signer there is nothing to remember, so it's skipped every time.
+                        Write-Warning ("$($app.Name): $change - not updated this run. " + $(if ($sig.Signer) { "If you don't trust it, $leaveAlone ($($app.Id)); otherwise the next run updates it." }
+                                       else { "Runs keep skipping it while its installer isn't signed. If you trust it, update it from its own menu or website." }))
                         $result.Result = 'skipped: installer signer changed'
                         if ($sig.Signer) { $signers[$app.Id] = $sig.Signer }
                         $results.Add($result)
@@ -107,13 +118,13 @@
             $often = $Settings.WingetFailStreak -gt 0 -and $n -ge $Settings.WingetFailStreak
             if ($r.Problem -eq 'checksum') {
                 Write-Warning ("$($r.Name) wasn't updated: the downloaded installer doesn't match winget's checksum, so winget won't run it. Nothing is wrong on your PC; it's tried again next run." +
-                               $(if ($often) { " It has been like this $n runs in a row: add $($r.Id) to WingetExclude to leave it alone." }))
+                               $(if ($often) { " It has been like this $n runs in a row. To stop trying, $leaveAlone ($($r.Id))." }))
             } elseif ($r.Problem -eq 'user only') {
-                Write-Warning ("$($r.Name) wasn't updated: it's installed for your user only, and winget won't update that as administrator. Update it from a normal PowerShell (winget upgrade --id $($r.Id) --exact), " +
-                               "or install it for everyone: winget uninstall --id $($r.Id) --exact, then winget install --id $($r.Id) --exact --scope machine. Or add $($r.Id) to WingetExclude.")
+                Write-Warning ("$($r.Name) wasn't updated: it's installed only for you, not for everyone on this PC, and runs can't update those. Open $($r.Name) and update it from its own menu. " +
+                               "To stop trying, $leaveAlone ($($r.Id)).")
             } elseif ($often) {
-                Write-Warning ("$($r.Name) has failed to update $n runs in a row. Reinstalling it often helps: winget uninstall --id $($r.Id) --exact, then winget install --id $($r.Id) --exact. " +
-                               "Or add $($r.Id) to WingetExclude to leave it alone.")
+                Write-Warning ("$($r.Name) has failed to update $n runs in a row. Uninstalling it and installing it again often helps. " +
+                               "To stop trying, $leaveAlone ($($r.Id)).")
             }
         }
 

@@ -73,6 +73,12 @@ Describe 'winget apps' {
         Get-FakeCalls winget | Where-Object { $_ -like '*XPFM5P5*' } | Should -BeNullOrEmpty
         $r.Output | Should -Contain '  Foo 1 -> 2: updated'
     }
+    It 'fails, instead of saying nothing is waiting, when winget itself fails' {
+        Set-Fake winget { 'Failed when opening source(s)'; $global:LASTEXITCODE = -1978335217 }
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings); LogRoot = $logs }
+        $r.Note | Should -BeLike "winget couldn't list the updates*"
+        $r.ExitCode | Should -Not -Be 0
+    }
     It 'goes on with the others when one fails, and names it' {
         Set-Fake winget {
             if ($args -contains 'Foo.Bar' -and $args -contains 'upgrade') { 'Installer failed with exit code: 5'; $global:LASTEXITCODE = -1978335226 }
@@ -123,7 +129,7 @@ Describe 'winget apps' {
             @($r.Output -like 'WARNING:*runs in a row*') | Should -HaveCount 0
         }
         $r = Invoke-StepBody $step @{ Settings = (Get-Settings @{ WingetFailStreak = 3 }); LogRoot = $logs }
-        @($r.Output -like 'WARNING:*Foo has failed to update 3 runs in a row*winget uninstall --id Foo.Bar --exact*') | Should -HaveCount 1
+        @($r.Output -like 'WARNING:*Foo has failed to update 3 runs in a row*winget apps to leave alone*(Foo.Bar)*') | Should -HaveCount 1
     }
     It "warns, without failing the step, about what nothing here can fix" {
         Set-Fake winget {
@@ -136,10 +142,10 @@ Describe 'winget apps' {
         $r.ExitCode | Should -Be 0
         $r.Note | Should -Be '0 updated, not updated (see the warnings): Foo.Bar, Baz.Qux'
         @($r.Output -like "WARNING:*Foo wasn't updated*checksum*") | Should -HaveCount 1
-        @($r.Output -like "WARNING:*Baz wasn't updated*winget install --id Baz.Qux --exact --scope machine*") | Should -HaveCount 1
+        @($r.Output -like "WARNING:*Baz wasn't updated*installed only for you*from its own menu*") | Should -HaveCount 1
         @($r.Output -like 'WARNING:*runs in a row*') | Should -HaveCount 0
         $r = Invoke-StepBody $step @{ Settings = (Get-Settings @{ WingetFailStreak = 2 }); LogRoot = $logs }
-        @($r.Output -like 'WARNING:*2 runs in a row: add Foo.Bar to WingetExclude*') | Should -HaveCount 1
+        @($r.Output -like 'WARNING:*2 runs in a row*winget apps to leave alone*(Foo.Bar)*') | Should -HaveCount 1
     }
     It 'skips an update whose installer is signed by someone else than last time' {
         Set-Fake winget { if ($args -contains '--id') { 'Successfully installed'; $global:LASTEXITCODE = 0 } else { $global:WingetList; $global:LASTEXITCODE = 0 } }
@@ -945,6 +951,13 @@ Describe 'Store apps, second look' {
         $r = Invoke-StepBody $step @{ Settings = (New-TestSettings @{ StoreWaitWarnDays = 7 }); LogRoot = $logs }
         @($r.Output -like 'WARNING:*Maps 5 -> 6: still waiting for the Store (9 day(s))*') | Should -HaveCount 1
         Should -Invoke Start-Sleep -Times 0 -Exactly   # one that has waited for days: a look is enough
+    }
+    It "keeps the list when winget can't look" {
+        Set-Waiting @(@{ Name = 'Maps'; Id = 'M1'; Version = '5'; Available = '6'; Since = '2026-12-01' })
+        Set-Fake winget { $global:LASTEXITCODE = -1978335217 }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = $logs }
+        $r.Note | Should -BeLike "couldn't look*"
+        @(Get-Content -LiteralPath (Join-Path $logs 'state\store-waiting.json') -Raw | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object Name) | Should -Be @('Maps')
     }
     It 'waits for one that is new today' {
         Set-Waiting @(@{ Name = 'Maps'; Id = 'M1'; Version = '5'; Available = '6'; Since = (Get-Date).ToString('yyyy-MM-dd') })

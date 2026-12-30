@@ -470,7 +470,7 @@ function Start-TrayWindow([string]$Root, [string]$Action) {
     Start-App $Root @('-Window', $Action)
 }
 
-function Open-TrayPage([string]$Path, [string]$Missing) { if ($Path -and (Test-Path -LiteralPath $Path)) { Start-Process $Path } else { Show-TrayTip $Missing } }
+function Open-TrayPage([string]$Path, [string]$Missing) { if ($Path -and (Test-Path -LiteralPath $Path)) { Open-Report $Path } else { Show-TrayTip $Missing } }
 
 # Does what the panel's $Key says; the panel goes away first. $Ui: the panel, or $null (the plain menu).
 function Invoke-TrayAction($Ui, [string]$Key, [string]$Root = $script:TrayState.Root) {
