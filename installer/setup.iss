@@ -19,6 +19,8 @@ VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\Update Windows
 ; Always there: a folder anyone can write to would let any program change what runs as administrator.
 DisableDirPage=yes
+; It says what is installed already (InitializeWizard). Inno Setup leaves this page out unless told.
+DisableWelcomePage=no
 UsePreviousAppDir=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
@@ -87,6 +89,33 @@ Type: files; Name: "{app}\Update Windows.old.exe"
 Type: filesandordirs; Name: "{app}\updates"
 
 [Code]
+{ The first page says which version is there already, and what installing this one does. }
+procedure InitializeWizard;
+var
+  Text: AnsiString;
+  Installed, Title, Body: String;
+  Old, New: Int64;
+begin
+  { Not the app folder's constant: it isn't known yet. The folder is always this one. }
+  if not LoadStringFromFile(ExpandConstant('{autopf}\Update Windows\VERSION'), Text) then exit;
+  Installed := Trim(String(Text));
+  if not StrToVersion(Installed, Old) or not StrToVersion('{#AppVersion}', New) then exit;
+  if ComparePackedVersion(Old, New) < 0 then begin
+    Title := 'Update to version {#AppVersion}';
+    Body := 'You have version ' + Installed + '. This replaces it with version {#AppVersion}.';
+    WizardForm.FinishedHeadingLabel.Caption := 'Updated to version {#AppVersion}';
+  end else if ComparePackedVersion(Old, New) = 0 then begin
+    Title := 'Version {#AppVersion} is already installed';
+    Body := 'You have this version already, so there is nothing to update. Choose Next only to install it again, for example to repair it.';
+  end else begin
+    Title := 'You have a newer version';
+    Body := 'You have version ' + Installed + ', which is newer than this one. Choose Next only to go back to version {#AppVersion}.';
+  end;
+  WizardForm.WelcomeLabel1.Caption := Title;
+  WizardForm.WelcomeLabel2.Caption := Body + #13#10#13#10 + 'Your settings, reports and schedule stay as they are.';
+  Log('Already installed: ' + Installed + '. ' + Title);
+end;
+
 function OpenAfter: Boolean;
 begin
   Result := ExpandConstant('{param:OPENAFTER|0}') = '1';
