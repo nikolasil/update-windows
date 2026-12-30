@@ -5,6 +5,7 @@
 @{
     Name     = 'WSL'
     Requires = 'wsl'
+    When     = { Test-WslInstalled }
     Run      = {
         # Without this wsl.exe prints UTF-16, which shows up as "C h e c k i n g".
         $env:WSL_UTF8 = '1'
@@ -25,7 +26,7 @@
             if (-not (@($out) -match $serverError)) { return }   # a real failure
             if ($try -ge 2) {
                 $global:LASTEXITCODE = 0
-                Write-Warning "Microsoft's WSL update server turned the update down twice ($(@(@($out) -match $serverError)[0].Trim())). WSL still works$(if ($before) { " at $before" }); it usually works again later, or run 'wsl --update' yourself."
+                Write-Warning "Microsoft's WSL update server turned the update down twice ($(@(@($out) -match $serverError)[0].Trim())). WSL still works$(if ($before) { " at $before" }); it usually works again by the next run."
                 Set-StepNote "update server refused - still $(if ($before) { $before } else { 'as it was' })"
                 return
             }

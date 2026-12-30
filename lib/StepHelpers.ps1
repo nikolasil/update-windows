@@ -174,24 +174,51 @@ function Merge-StoreWaiting($Old, $Behind, [datetime]$Now = (Get-Date)) {
 function ConvertFrom-WingetTable([string[]]$Lines) {
     $all = @($Lines | ForEach-Object { "$_" -replace '^.*\r', '' })   # progress spinners end in \r
     $h = -1
-    for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i] -match '^Name\s+Id\s+Version') { $h = $i; break } }
-    if ($h -lt 0) { return }
-    $head = $all[$h]
-    $cols = @('Name', 'Id', 'Version', 'Available', 'Source') | Where-Object { $head -match "\b$_\b" } |
-        ForEach-Object { @{ Name = $_; Start = $head.IndexOf($_) } } | Sort-Object { $_.Start }
+    for ($i = 0; $i -lt $all.Count; $i++) { if ($all[$i] -cmatch '^Name\s+Id\s+Version') { $h = $i; break } }
+    if ($h -ge 0) {
+        $head = $all[$h]
+        $cols = @('Name', 'Id', 'Version', 'Available', 'Source') | Where-Object { $head -cmatch "\b$_\b" } |
+            ForEach-Object { @{ Name = $_; Start = $head.IndexOf($_) } } | Sort-Object { $_.Start }
+    } else {
+        # In another language: the line above the dashes, when it has all five columns, which are always in this
+        # order. (Not in Chinese, Japanese or Korean, whose wide letters move the columns.)
+        for ($i = 1; $i -lt $all.Count; $i++) { if ($all[$i] -match '^-{5,}\s*$') { $h = $i - 1; break } }
+        if ($h -lt 0) { return }
+        $words = @([regex]::Matches($all[$h], '\S+'))
+        if ($words.Count -ne 5 -or $all[$h] -match '[\u1100-\u11FF\u2E80-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]') { return }
+        $names = 'Name', 'Id', 'Version', 'Available', 'Source'
+        $cols = @(for ($c = 0; $c -lt 5; $c++) { @{ Name = $names[$c]; Start = $words[$c].Index } })
+    }
     for ($i = $h + 1; $i -lt $all.Count; $i++) {
         $line = $all[$i]
         if ($line -match '^-{5,}') { continue }
         if (-not $line.Trim() -or $line -match '^\d+ (upgrades?|packages?) ') { break }
+        # A name in wide letters moves the rest of its row, which would cut its Id short: there's no space before a column then.
+        if (@($cols | Where-Object { $_.Start -and $_.Start -le $line.Length -and $line[$_.Start - 1] -ne ' ' }).Count) { continue }
         $row = [ordered]@{}
         for ($c = 0; $c -lt $cols.Count; $c++) {
             $from = $cols[$c].Start
             $to = if ($c + 1 -lt $cols.Count) { $cols[$c + 1].Start } else { $line.Length }
             $row[$cols[$c].Name] = if ($line.Length -gt $from) { $line.Substring($from, [math]::Min($to, $line.Length) - $from).Trim() } else { '' }
         }
+        if (-not $row.Id -or $row.Id -match '\s') { continue }   # no app: the line under the table in another language
         [pscustomobject]$row
     }
 }
+
+# Why what "winget upgrade" printed ($Lines; $Code: its exit code) doesn't say what is waiting, or $null when it
+# does. An empty list alone could also mean that winget failed.
+function Get-WingetListProblem([string[]]$Lines, [int]$Code) {
+    if (@(ConvertFrom-WingetTable $Lines).Count) { return $null }
+    # 0x8A150014 and 0x8A15002B: nothing found, no update that fits.
+    if ($Code -notin 0, -1978335212, -1978335189) { return "winget couldn't list the updates (exit code $Code)" }
+    if (@($Lines | Where-Object { "$_" -match '^-{5,}\s*$' }).Count) { return "winget's list of updates couldn't be read" }
+    $null
+}
+
+# Whether the Windows Subsystem for Linux is there: Windows 11 has a wsl.exe without it too, which only offers to
+# install it. One of its services comes with it.
+function Test-WslInstalled { [bool]@(Get-Service WslService, LxssManager -ErrorAction SilentlyContinue).Count }
 
 # Every installed Python: version -> python.exe (through the py launcher, or just 'python' without it).
 function Get-Pythons {
@@ -202,7 +229,9 @@ function Get-Pythons {
         }
     }
     if (-not $pythons.Count -and (Test-Tool python)) {
-        $pythons[(python -c "import sys; print('%d.%d' % sys.version_info[:2])").Trim()] = (Get-Command python).Source
+        # (Windows has a python.exe that only says Python isn't installed: no version comes out of that one.)
+        $version = "$(python -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null)".Trim()
+        if ($version -match '^\d+\.\d+$') { $pythons[$version] = (Get-Command python).Source }
     }
     $global:LASTEXITCODE = 0
     $pythons

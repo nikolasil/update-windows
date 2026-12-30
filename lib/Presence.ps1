@@ -203,7 +203,7 @@ function New-MorningSummaryWindow([string]$Title, [string[]]$Lines, [string]$Rep
     if ($ReportPath -and (Test-Path -LiteralPath $ReportPath)) {
         $ui.OpenButton = New-UiButton 'Open the report' 'AccentButton'
         $ui.OpenButton.Tag = $ReportPath
-        Add-UiHandler $ui.OpenButton 'Click' { param($Source) Start-Process $Source.Tag; (Get-UiRoot $Source).Window.Close() } 'Morning summary'
+        Add-UiHandler $ui.OpenButton 'Click' { param($Source) Open-Report $Source.Tag; (Get-UiRoot $Source).Window.Close() } 'Morning summary'
         [void]$ui.Bar.Children.Add($ui.OpenButton)
     }
     $ui.CloseButton = New-UiButton 'Close'

@@ -56,8 +56,10 @@ function Save-Release([hashtable]$Release, [string]$Root = $AppRoot) {
     $file = Join-Path $dir $Release.Name
     $progress = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'   # the progress bar makes it many times slower
     try {
-        Invoke-WebRequest $Release.Url -OutFile $file -UseBasicParsing -TimeoutSec 240
-        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Release.Sha256) { throw 'the download is not the file GitHub lists (its checksum differs)' }
+        # It gets its real name only once it's checked: a download cut off (the run was stopped) isn't taken for one.
+        Invoke-WebRequest $Release.Url -OutFile "$file.part" -UseBasicParsing -TimeoutSec 240
+        if ((Get-FileHash -LiteralPath "$file.part" -Algorithm SHA256).Hash -ne $Release.Sha256) { throw 'the download is not the file GitHub lists (its checksum differs)' }
+        Move-Item -LiteralPath "$file.part" -Destination $file
         $file
     } catch {
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue

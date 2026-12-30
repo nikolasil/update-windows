@@ -6,6 +6,19 @@
 # has them.
 function Test-PrivateSetting([string]$Name) { $Name -match 'Url$|Token|Password|Secret|Key$' }
 
+# A text without what is private in it: the values in $Private, addresses of notification services, what follows
+# "token=" and the like, and the names of this user and PC.
+function Hide-PrivateText([string]$Text, [string[]]$Private) {
+    $out = '(private - left out)'
+    foreach ($p in $Private) { $Text = $Text.Replace($p, $out) }
+    $Text = $Text -replace '(?i)https?://(?:ntfy\.sh|hooks\.slack\.com|(?:\w+\.)?discord(?:app)?\.com/api/webhooks|api\.telegram\.org)/[^\s"''<>)]+', $out
+    $Text = $Text -replace '(?i)\b((?:[\w-]*[_-])?(?:token|password|passwd|pwd|secret|api-?key)=)[^\s"''<>&;]+', "`$1$out"
+    foreach ($n in @(@($env:USERPROFILE, '%USERPROFILE%'), @($env:USERNAME, '(user)'), @($env:COMPUTERNAME, '(this PC)'))) {
+        if ("$($n[0])".Length -ge 3) { $Text = $Text -replace "(?i)(?<![\w-])$([regex]::Escape($n[0]))(?![\w-])", $n[1] }
+    }
+    $Text
+}
+
 # One zip to send to someone helping with a problem: the last run's report and transcript, the
 # day's summary, the logs of the steps that failed or warned in it, history.csv, and system.txt (the
 # Windows version, the PC, and the settings that differ from the defaults). Never settings.local.psd1
@@ -41,8 +54,7 @@ function Export-SupportBundle([string]$LogRoot, [hashtable]$Settings, [datetime]
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
     try {
         foreach ($name in $files.Keys) {
-            $text = [IO.File]::ReadAllText($files[$name])
-            foreach ($p in $private) { $text = $text.Replace($p, '(private - left out)') }
+            $text = Hide-PrivateText ([IO.File]::ReadAllText($files[$name])) $private
             [IO.File]::WriteAllText((Join-Path $stage ($name -replace '[\\/:*?"<>|]', '_')), $text, (New-Object Text.UTF8Encoding($true)))
         }
 
@@ -58,7 +70,7 @@ function Export-SupportBundle([string]$LogRoot, [hashtable]$Settings, [datetime]
         $defaults = Get-DefaultSettings
         $changed = @($Settings.Keys | Sort-Object | Where-Object { -not (Test-PrivateSetting $_) -and (ConvertTo-SettingText $Settings[$_]) -ne (ConvertTo-SettingText $defaults[$_]) })
         $info += if ($changed.Count) { $changed | ForEach-Object { "  $_ = $(ConvertTo-SettingText $Settings[$_])" } } else { '  none' }
-        $info += '', 'In this bundle:'
+        $info += '', 'Look through these before sending them: names of apps, files and folders are still in them.', '', 'In this bundle:'
         $info += @($files.Keys | ForEach-Object { "  $_" })
         Set-Content -LiteralPath (Join-Path $stage 'system.txt') -Value $info -Encoding UTF8
 

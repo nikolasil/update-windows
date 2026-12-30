@@ -252,6 +252,15 @@ function Get-RunOrder($Steps) {
 # out its status, Save-StepResult records it. Invoke-Step runs one step and shows its output as
 # it comes; Invoke-StepGroup runs several checks at once and shows each one's output when it ends.
 
+# Time the PC was asleep doesn't count towards a step's limit. $Clock: @{ At } from the last look, a moment ago;
+# a jump of over a minute since then was sleep, and moves the start of the steps running ($Execs) by as much.
+function Update-StepClock([hashtable]$Clock, $Execs) {
+    $now = Get-Date
+    $gap = $now - $Clock.At
+    if ($gap.TotalSeconds -gt 60) { foreach ($x in $Execs) { $x.TryStart += $gap } }
+    $Clock.At = $now
+}
+
 # Starts a step (one try). $Echo: show its output as it comes.
 function New-StepExec([hashtable]$Step, [string]$Log, [bool]$Echo) {
     $out = New-Object 'System.Management.Automation.PSDataCollection[psobject]'
@@ -372,9 +381,10 @@ function Invoke-Step([hashtable]$Step, [switch]$NoRetry) {
     for ($attempt = 1; ; $attempt++) {
         $x = New-StepExec $Step $log $true
         # Until the step ends, its time is up, or you ask to stop the run (the menu's or tray's "Stop the run").
-        $timedOut = $false; $stopped = $false; $checked = Get-Date
+        $timedOut = $false; $stopped = $false; $checked = Get-Date; $clock = @{ At = $checked }
         while (-not $x.Exec.Handle.IsCompleted) {
             Read-StepOutput $x
+            Update-StepClock $clock @($x)
             if (((Get-Date) - $x.TryStart).TotalMinutes -ge $timeout) { $timedOut = $true; break }
             if (((Get-Date) - $checked).TotalSeconds -ge 1) {
                 $checked = Get-Date
@@ -408,7 +418,7 @@ function Invoke-StepGroup([hashtable[]]$Steps, [int]$MaxAtOnce = 4, [scriptblock
     foreach ($s in $Steps) { $queue.Enqueue($s) }
     $running = New-Object 'System.Collections.Generic.List[hashtable]'
     $done = @{}
-    $stopped = $false; $checked = Get-Date
+    $stopped = $false; $checked = Get-Date; $clock = @{ At = $checked }
     while ($queue.Count -or $running.Count) {
         # Start more while there's room (none after "Stop the run").
         while (-not $stopped -and $queue.Count -and $running.Count -lt $MaxAtOnce) {
@@ -430,6 +440,7 @@ function Invoke-StepGroup([hashtable[]]$Steps, [int]$MaxAtOnce = 4, [scriptblock
                 Stop-ChildProcesses
             }
         }
+        Update-StepClock $clock $running
         foreach ($x in @($running)) {
             Read-StepOutput $x
             $timedOut = ((Get-Date) - $x.TryStart).TotalMinutes -ge $x.Timeout

@@ -21,7 +21,15 @@
         $ids = @($waiting | ForEach-Object { "$($_.Id)" })
         for ($i = 0; $i -lt 5; $i++) {
             if ($i) { Start-Sleep -Seconds 30 }
-            $behind = @(ConvertFrom-WingetTable @(winget upgrade --source msstore --accept-source-agreements --disable-interactivity 2>$null) |
+            $listed = @(winget upgrade --source msstore --accept-source-agreements --disable-interactivity 2>$null)
+            $problem = Get-WingetListProblem $listed $LASTEXITCODE
+            if ($problem) {   # not the same as nothing waiting
+                $global:LASTEXITCODE = 0
+                Write-Host "Couldn't see which still wait: $problem. The next run looks again."
+                Set-StepNote "couldn't look: $problem"
+                return
+            }
+            $behind = @(ConvertFrom-WingetTable $listed |
                 Where-Object { $ids -contains "$($_.Id)" })
             $global:LASTEXITCODE = 0
             if (-not @(Merge-StoreWaiting $waiting $behind | Where-Object { $_.Since -eq $today }).Count) { break }

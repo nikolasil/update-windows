@@ -77,6 +77,15 @@ function Get-OldFiles([string]$Path, [datetime]$Cutoff) {
     , [UpdateWindows.FileWalker]::Old($Path, $Cutoff)
 }
 
+# Deletes the old files (Get-OldFiles) under a folder, or that single file, and returns those deleted; ones in use
+# stay. Any account can write to some of these folders, and this runs as administrator: each file is opened first and
+# only deleted when what was opened really is under $Path, so a folder swapped for a link meanwhile leads nowhere.
+# A $Path that is itself a link is left alone, except the Temp folder ($AllowLink), which people do move.
+function Remove-OldFilesUnder([string]$Path, [datetime]$Cutoff, [switch]$AllowLink) {
+    Add-FolderSizesType
+    , [UpdateWindows.SafeDelete]::Old($Path, $Cutoff, [bool]$AllowLink)
+}
+
 # How much space what it cleans takes up now: one row per kind with Name, Bytes, and Freeable (what
 # the next cleanup would remove with these $Settings). Old Windows components aren't counted:
 # measuring them takes minutes.
@@ -169,8 +178,51 @@ function Get-FolderSizesAll([string[]]$Roots) {
 function Add-FolderSizesType {
     if (-not ('UpdateWindows.FolderSizer' -as [type])) {
         Add-Type -TypeDefinition @'
-using System; using System.Collections.Generic; using System.IO; using System.Threading.Tasks;
+using System; using System.Collections.Generic; using System.IO; using System.Runtime.InteropServices; using System.Text; using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 namespace UpdateWindows {
+    public static class SafeDelete {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref int info, int size);
+        const uint Delete = 0x00010000, List = 1, ReadAttributes = 0x80, ShareAll = 7, ShareReadWrite = 3, Existing = 3, Folders = 0x02000000, NoFollow = 0x00200000;
+
+        static string Final(SafeFileHandle file) {
+            var path = new StringBuilder(32768);
+            uint n = GetFinalPathNameByHandle(file, path, (uint)path.Capacity, 0);
+            return n == 0 || n >= path.Capacity ? null : path.ToString();
+        }
+        public static List<FileInfo> Old(string path, DateTime cutoff, bool allowLink) {
+            var gone = new List<FileInfo>();
+            bool single = File.Exists(path);
+            if (!single && !Directory.Exists(path)) return gone;
+            string root = single ? Path.GetDirectoryName(Path.GetFullPath(path)) : path;
+            // Held open while it works, so it can't be swapped itself.
+            using (var held = CreateFile(root, List | ReadAttributes, ShareReadWrite, IntPtr.Zero, Existing, Folders | (allowLink ? 0 : NoFollow), IntPtr.Zero)) {
+                if (held.IsInvalid) return gone;
+                if (!allowLink && (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) return gone;
+                string under = Final(held);
+                if (under == null) return gone;
+                under = under.TrimEnd('\\') + "\\";
+                foreach (var f in FileWalker.Old(path, cutoff)) if (One(f.FullName, under)) gone.Add(f);
+            }
+            return gone;
+        }
+        public static bool One(string file, string under) {
+            using (var h = CreateFile(file, Delete | ReadAttributes, ShareAll, IntPtr.Zero, Existing, NoFollow, IntPtr.Zero)) {
+                if (h.IsInvalid) return false;
+                string real = Final(h);
+                if (real == null || !real.StartsWith(under, StringComparison.OrdinalIgnoreCase)) return false;
+                int how = 0x11;   // delete, read-only ones too (FileDispositionInfoEx); not every file system knows it
+                if (SetFileInformationByHandle(h, 21, ref how, 4)) return true;
+                how = 1;
+                return SetFileInformationByHandle(h, 4, ref how, 4);
+            }
+        }
+    }
     public static class FileWalker {
         // Bytes of all files, and of the old ones.
         public static long[] Measure(string path, DateTime cutoff) {

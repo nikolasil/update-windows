@@ -27,22 +27,23 @@
         # DISM's repair, only when needed.
         $repairStore = {
             Write-Host 'Repairing the Windows component store (DISM, can take a while)...'
-            Dism.exe /Online /Cleanup-Image /RestoreHealth /Quiet
+            Dism.exe /Online /English /Cleanup-Image /RestoreHealth /Quiet
             if ($LASTEXITCODE -ne 0) { Write-Warning "DISM couldn't repair the component store (exit code $LASTEXITCODE)." }
             $global:LASTEXITCODE = 0
         }
         # SFC writes UTF-16 text, which arrives with a NUL between letters.
         $runSfc = {
             Write-Host 'Checking system files (SFC)...'
+            $began = Get-Date
             $o = @(sfc.exe /scannow | ForEach-Object { $_ -replace "`0", '' } | Where-Object { $_.Trim() })
             $o | Where-Object { $_ -notmatch '^\s*Verification\s+\d+% complete' } | ForEach-Object { Write-Host $_ }
             $global:LASTEXITCODE = 0
-            $o -join ' '
+            Get-SfcResult ($o -join ' ') $began
         }
 
         # DISM's quick check (seconds): is the component store damaged?
         Write-Host "Checking the Windows component store (DISM's quick check)..."
-        $health = @(Dism.exe /Online /Cleanup-Image /CheckHealth) -join ' '
+        $health = @(Dism.exe /Online /English /Cleanup-Image /CheckHealth) -join ' '
         $checkCode = $LASTEXITCODE
         $global:LASTEXITCODE = 0
         $repaired = $false
@@ -50,16 +51,15 @@
             & $repairStore; $repaired = $true
         } else { Write-Host 'No damage found in the component store.' }
 
-        $text = & $runSfc
+        $result = & $runSfc
         # SFC couldn't repair something: repair the store, then try again.
-        if ($text -match 'unable to fix' -and -not $repaired) {
+        if ($result -eq 'broken' -and -not $repaired) {
             & $repairStore
-            $text = & $runSfc
+            $result = & $runSfc
         }
-        $note = if ($text -match 'did not find any integrity violations') { 'no problems found' }
-                elseif ($text -match 'found corrupt files and successfully repaired') { 'repaired damaged files' }
-                elseif ($text -match 'unable to fix') { Write-Warning 'SFC found damaged files it could not repair - see C:\Windows\Logs\CBS\CBS.log.'; 'damaged files left unrepaired' }
-                # Unknown wording (e.g. Windows in another language): leave it to the log.
+        $note = if ($result -eq 'fine') { 'no problems found' }
+                elseif ($result -eq 'repaired') { 'repaired damaged files' }
+                elseif ($result -eq 'broken') { Write-Warning 'SFC found damaged files it could not repair - see C:\Windows\Logs\CBS\CBS.log.'; 'damaged files left unrepaired' }
                 else { Write-Host 'See C:\Windows\Logs\CBS\CBS.log for the result.'; 'finished - result in CBS.log' }
         $global:LASTEXITCODE = 0
 

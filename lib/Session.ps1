@@ -62,6 +62,10 @@ function Open-AsUser([string]$Path) {
     if (Test-IsAdmin) { Start-Process explorer.exe -ArgumentList "`"$Path`"" } else { Start-Process $Path }
 }
 
+# Opens a page this tool wrote. Only a page: where it is comes from files that any program of yours can change, and
+# this window may be running as administrator.
+function Open-Report([string]$Path) { if ($Path -match '\.html?$' -and (Test-Path -LiteralPath $Path)) { Open-AsUser $Path } }
+
 # After an update (the installer runs update.ps1 -AfterInstall): what an older version set up for this copy starts
 # it the way this version does. Only what is there; nothing new is added.
 function Update-OwnSetup([string]$Root) {
@@ -71,6 +75,11 @@ function Update-OwnSetup([string]$Root) {
         $c = Get-AppCommand $Root '-Unattended'
         if (@($task.Actions)[0].Execute -ne $c.File -or @($task.Actions)[0].Arguments -ne $c.Arguments) {
             Set-ScheduledTask -TaskName $TaskName -Action (New-ScheduledTaskAction -Execute $c.File -WorkingDirectory $Root -Argument $c.Arguments) | Out-Null
+        }
+        # Before 1.3.0 Windows ended a run when the charger was unplugged, maybe in the middle of an installation.
+        if ($task.Settings.StopIfGoingOnBatteries) {
+            $task.Settings.StopIfGoingOnBatteries = $false
+            Set-ScheduledTask -TaskName $TaskName -Settings $task.Settings | Out-Null
         }
     }
     foreach ($which in 'Desktop', 'Tray') {
@@ -202,7 +211,11 @@ function Read-Settings([string]$Path, [string]$LocalPath) {
         try {
             $fromFile = Import-PowerShellDataFile -LiteralPath $p -ErrorAction Stop
         } catch {
-            $script:SettingProblems += "Couldn't read $file ($($_.Exception.Message)) - its settings are ignored."
+            # Not PowerShell's own message: that can quote the file, and so a private address in it.
+            $mistakes = $null
+            try { [void][Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$mistakes) } catch { }
+            $where = if ($mistakes) { "there is a mistake in line $($mistakes[0].Extent.StartLineNumber), maybe a missing quote" } else { 'something in it is not a plain value, maybe text without quotes' }
+            $script:SettingProblems += "Couldn't read $file ($where) - its settings are ignored."
             continue
         }
         foreach ($k in $fromFile.Keys) {
@@ -225,16 +238,16 @@ $TaskName = 'Update Windows (update-windows)'
 
 # Registers a weekly Task Scheduler task that runs update.ps1 -Unattended as administrator while
 # you're signed in (so you see its notification; the run itself is hidden), on ScheduleDays at ScheduleTime.
-# Missed runs (PC off) start as soon as possible afterwards; it doesn't start on battery.
+# Missed runs (PC off) start as soon as possible afterwards; it doesn't start on battery, but one going on isn't cut off.
 function Register-UpdateTask([string]$ScriptPath, [hashtable]$Settings) {
     $command = Get-AppCommand (Split-Path $ScriptPath) '-Unattended'
     $action = New-ScheduledTaskAction -Execute $command.File -WorkingDirectory (Split-Path $ScriptPath) -Argument $command.Arguments
     $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $Settings.ScheduleDays -At $Settings.ScheduleTime
     # Windows PowerShell stores the time in UTC ("...Z"), which drifts by an hour when daylight saving
     # time starts or ends. Without the Z it stays at ScheduleTime local time all year.
-    $trigger.StartBoundary = (Get-Date $Settings.ScheduleTime).ToString('yyyy-MM-ddTHH:mm:ss')
+    $trigger.StartBoundary = (Get-Date $Settings.ScheduleTime).ToString('yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
     $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
-    $options = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -WakeToRun:([bool]$Settings.ScheduleWakePC) `
+    $options = New-ScheduledTaskSettingsSet -DontStopIfGoingOnBatteries -StartWhenAvailable -RunOnlyIfNetworkAvailable -WakeToRun:([bool]$Settings.ScheduleWakePC) `
         -ExecutionTimeLimit (New-TimeSpan -Hours 8) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $options `
         -Description 'Runs update-windows (update.ps1) unattended.' -Force | Out-Null
@@ -342,7 +355,8 @@ function Restore-ConsoleInput {
 
 # Facts about the PC that decide whether a run makes sense. Test-Preflight judges them;
 # the tests pass in made-up values instead.
-function Get-PreflightState {
+# $Tries: how often to look for the internet, half a minute apart: a PC that just woke up may not be connected yet.
+function Get-PreflightState([int]$Tries = 1) {
     $state = @{
         Internet          = $null   # $null = OK, otherwise what's wrong
         FreeGB            = [math]::Round((Get-PSDrive $env:SystemDrive.TrimEnd(':')).Free / 1GB, 1)
@@ -357,11 +371,15 @@ function Get-PreflightState {
 
     $oldPref = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
     try {
-        # Windows' own connectivity check address.
-        $r = Invoke-WebRequest 'http://www.msftconnecttest.com/connecttest.txt' -UseBasicParsing -TimeoutSec 15
-        if ($r.Content -notmatch 'Microsoft Connect Test') { $state.Internet = 'blocked' }
-    } catch {
-        $state.Internet = $_.Exception.Message
+        for ($try = 1; $try -le $Tries; $try++) {
+            if ($try -gt 1) { Start-Sleep -Seconds 30 }
+            try {
+                # Windows' own connectivity check address.
+                $r = Invoke-WebRequest 'http://www.msftconnecttest.com/connecttest.txt' -UseBasicParsing -TimeoutSec 15
+                $state.Internet = if ($r.Content -notmatch 'Microsoft Connect Test') { 'blocked' }
+            } catch { $state.Internet = $_.Exception.Message }
+            if (-not $state.Internet) { break }
+        }
     } finally { $ProgressPreference = $oldPref }
 
     try {
@@ -391,8 +409,10 @@ function Get-PreflightState {
 
 # Problems cancel the run; warnings are shown and the run goes on. LowSpace: cancelled for lack of
 # disk space. -CheckOnly (update.cmd -Check installs nothing): only the internet connection matters.
-function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-PreflightState), [switch]$CheckOnly) {
+# -CleanupOnly: nothing stands in the way of freeing space, least of all too little of it.
+function Test-Preflight([hashtable]$Settings, [hashtable]$State = (Get-PreflightState), [switch]$CheckOnly, [switch]$CleanupOnly) {
     $problems = @(); $warnings = @()
+    if ($CleanupOnly) { return @{ Problems = $problems; Warnings = $warnings; LowSpace = $false; OnBattery = [bool]$State.OnBattery } }
 
     if ($State.Internet -eq 'blocked') { $problems += 'The internet connection looks blocked (sign-in page or proxy?).' }
     elseif ($State.Internet) { $problems += "No internet connection ($($State.Internet))." }

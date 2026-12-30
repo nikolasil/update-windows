@@ -363,6 +363,21 @@ Describe 'What the cleanup cleans' {
             (Get-OldFiles "$root\none" $cutoff).Count | Should -Be 0
             (Measure-Files "$root\none").Bytes | Should -Be 0
         }
+        It 'a folder swapped for a link while it works leads nowhere' {
+            $under = "\\?\$((Get-Item -LiteralPath $root).FullName)\"
+            [UpdateWindows.SafeDelete]::One("$root\link\keep.txt", $under) | Should -BeFalse
+            Test-Path -LiteralPath "$outside\keep.txt" | Should -BeTrue
+            [UpdateWindows.SafeDelete]::One("$root\edited.tmp", $under) | Should -BeTrue
+            Test-Path -LiteralPath "$root\edited.tmp" | Should -BeFalse
+        }
+        It 'leaves a folder that is itself a link alone, unless it may be one, and one file in use' {
+            (Remove-OldFilesUnder "$root\link" $cutoff).Count | Should -Be 0
+            Test-Path -LiteralPath "$outside\keep.txt" | Should -BeTrue
+            (Remove-OldFilesUnder "$root\link" $cutoff -AllowLink).Count | Should -Be 1
+            $open = [IO.File]::Open("$root\old.tmp", 'Open', 'Read', 'Read')
+            try { (Remove-OldFilesUnder "$root\old.tmp" $cutoff).Count | Should -Be 0 } finally { $open.Dispose() }
+            (Remove-OldFilesUnder "$root\old.tmp" $cutoff).Count | Should -Be 1
+        }
         It 'the Disk cleanup step deletes those and nothing else' {
             # Only its function: the step itself would clean this PC.
             $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $RepoRoot 'steps\900-disk-cleanup.ps1'), [ref]$null, [ref]$null)
@@ -704,5 +719,42 @@ Describe 'Duplicates, Secure Boot, network, heat, sleep, crashes and certificate
         $x = @(Select-ExpiringCertificates $c 30 $now)
         @($x | ForEach-Object Subject) | Should -Be @('CN=Gone', 'CN=Signing')
         $x[0].Expired | Should -BeTrue
+    }
+}
+
+Describe 'PCs unlike this one' {
+    It "a python.exe that only says Python isn't installed is no Python" {
+        Mock Test-Tool { $Name -eq 'python' }
+        function python { $global:LASTEXITCODE = 9009 }
+        (Get-Pythons).Count | Should -Be 0
+    }
+    It "reads winget's table in another language" {
+        $rows = @(ConvertFrom-WingetTable @(
+            "Name        ID        Version  Verf$([char]0xFC)gbar  Quelle"
+            '----------------------------------------------'
+            'Foo App     Foo.Bar   1.0      2.0        winget'
+            'Wide app        Wide.App  1.0      2.0        winget'
+            'Baz App     Baz.Qux   1.0      2.0        winget'
+            "1 Aktualisierungen verf$([char]0xFC)gbar."))
+        $rows.Id | Should -Be @('Foo.Bar', 'Baz.Qux')   # one that doesn't line up is left out, not all after it
+        "$($rows[0].Name)|$($rows[0].Id)|$($rows[0].Version)|$($rows[0].Available)|$($rows[0].Source)" | Should -Be 'Foo App|Foo.Bar|1.0|2.0|winget'
+    }
+    It 'tells a failed winget from nothing to update' {
+        Get-WingetListProblem @('No installed package found matching input criteria.') -1978335212 | Should -BeNullOrEmpty
+        Get-WingetListProblem @() 0 | Should -BeNullOrEmpty
+        Get-WingetListProblem @('Failed when opening source(s)') -1978335217 | Should -BeLike "*couldn't list the updates*"
+        Get-WingetListProblem @('A B C', '-------', 'x y z') 0 | Should -BeLike "*couldn't be read"
+        Get-WingetListProblem @('Name  Id  Version  Available', '-------', 'Foo   F1  1        2') 1 | Should -BeNullOrEmpty
+    }
+    It "reads how SFC ended from Windows' log when it speaks another language" {
+        $log = Join-Path $TestTemp 'CBS.log'
+        $since = [datetime]'2026-12-02 03:00:00'
+        Set-Content $log '2026-12-01 03:00:00, Info  CSI  1 [SR] Cannot repair member file x', '2026-12-02 03:01:00, Info  CSI  2 [SR] Verify complete'
+        Get-SfcResult 'Der Windows-Ressourcenschutz hat keine...' $since $log | Should -Be 'fine'
+        Add-Content $log '2026-12-02 03:02:00, Info  CSI  3 [SR] Repairing corrupted file y'
+        Get-SfcResult '...' $since $log | Should -Be 'repaired'
+        Add-Content $log '2026-12-02 03:03:00, Info  CSI  4 [SR] Cannot repair member file z'
+        Get-SfcResult '...' $since $log | Should -Be 'broken'
+        Get-SfcResult '...' $since (Join-Path $TestTemp 'none.log') | Should -Be 'unknown'
     }
 }

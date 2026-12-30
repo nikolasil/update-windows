@@ -1,7 +1,21 @@
 # Update Windows
 
-Keeps this PC up to date and keeps an eye on it. One run updates Windows and every package manager
-on the PC, checks the PC's health and security, cleans up, and writes a report of what changed.
+Keeps a Windows 10 or 11 PC up to date with one click: Windows itself, your apps (winget, Microsoft Store,
+Chocolatey), browsers and developer tools. Then it checks the PC's health, cleans up old temporary files and writes a
+report of what changed. Free, open source, no account.
+
+![The main window: PC health, what needs a look and the free space](docs/home.png)
+
+- **Is it safe?** Nothing runs until you say so. A run makes a restore point first when Windows allows one (at most one
+  a day), and doesn't restart the PC unless you set it to. An app can close while it's updated. Cleanup deletes old
+  temporary files, downloads and caches for good, and old Recycle Bin items if you choose that. Many app updates can be
+  undone under **Fix and go back**.
+- **What goes online?** It gets updates from the makers' own services, looks for new versions of itself on GitHub, and
+  checks the connection. Nothing about you or the PC is collected. Notifications go to your phone only if you
+  give an address for them.
+- **How do I remove it?** Windows' Settings > Apps > Update Windows.
+
+![A run: each step, and how it went](docs/run.png)
 
 - [Getting started](#getting-started)
 - [What a run does](#what-a-run-does): [updates](#updates), [checks](#checks), [cleanup](#cleanup)
@@ -30,7 +44,8 @@ version**, or download the newest installer and open it (see [Versions](#version
 Windows 10 (1809) or later. The account that approves the admin question must be your own: with another
 administrator's account, the settings and reports are in that account's folder.
 
-Logs, reports and history go to `update-logs\`.
+Logs, reports and history are in `%LOCALAPPDATA%\Update Windows\update-logs` (in a copy of the code: `update-logs\` in its
+folder). Below, `update-logs\` means that folder.
 
 ## What a run does
 
@@ -43,19 +58,19 @@ backs up the drivers. Then come the updates, the checks and the cleanup, in file
 
 | Step | What it updates |
 |---|---|
-| Restore point | Makes one first, with the space System Restore may use capped. |
+| Restore point | Makes one first, with the space System Restore may use capped (`RestorePointMaxGB`; a PC that allows more than the default keeps that). |
 | PowerShell modules | Modules from the PowerShell Gallery. |
 | Driver backup | Not an update: backs up the third-party drivers when they changed (see [Reports and alerts](#reports-and-alerts)). |
-| Windows Update | Everything Windows Update offers, drivers included (`WindowsUpdateSkipDrivers`, `WindowsUpdateSkipKBs`). Never restarts by itself. |
+| Windows Update | What Windows Update offers, drivers included (`WindowsUpdateSkipDrivers`, `WindowsUpdateSkipKBs`). Never restarts by itself. |
 | Defender definitions | Microsoft Defender's virus definitions. |
-| winget apps | Every app winget knows, one at a time, so one that fails doesn't stop the rest; each app's result is in the log and the report. Retries ones blocked by another installation. With `CheckInstallerSigners` it first checks who signed each new installer and skips one signed by someone else than last time, with a warning. A download that doesn't match winget's checksum, or an app installed for your user only, is a warning with what to do, not a failed step. An app that fails `WingetFailStreak` runs in a row gets a warning saying what to do (reinstall it, or leave it out with `WingetExclude`). |
+| winget apps | Every app winget knows, one at a time, so one that fails doesn't stop the rest; each app's result is in the log and the report. Retries ones blocked by another installation. With `CheckInstallerSigners` it first checks who signed each new installer and skips one signed by someone else than last time, with a warning. A download that doesn't match winget's checksum, or an app installed only for you, is a warning with what to do, not a failed step. An app that fails `WingetFailStreak` runs in a row gets a warning saying what to do (reinstall it, or leave it out with `WingetExclude`). |
 | Microsoft Store apps | Asks the Store to update, and updates what it can through winget's `msstore` source right away. Names the apps only the Store itself can update (winget says the update doesn't apply here), with a link to the Store's updates page. |
 | Chocolatey packages | All Chocolatey packages. |
 | WSL | The Windows Subsystem for Linux itself. When Microsoft's update server turns the update down (403 and other HTTP errors), it tries again once, then warns instead of failing. |
 | Node.js | Moves to the current LTS release when on an older major version. |
 | npm global packages | Global packages, then npm itself (only to a version that supports the installed Node.js). |
 | VS Code extensions | All extensions. |
-| pip | One step per installed Python. |
+| pip | One step per installed Python: pip itself, and all its packages with `UpgradeAllPipPackages`. |
 | .NET tools, GitHub CLI extensions, Flutter | Each, when installed. |
 | Docker cleanup | Dangling images and unused build cache. Stopped containers and networks stay, unless `DockerPruneAll` is on. |
 | Browsers | Checks Chrome, Edge and Firefox are current; with `UpdateBrowsers` starts Chrome's and Edge's own updaters when one is behind. |
@@ -66,7 +81,8 @@ update all its extensions, so the kept ones are put back afterwards).
 
 ### Checks
 
-The checks change nothing; they warn (the step turns yellow) when something needs a look. Most can
+The checks only look, except System file check (it repairs Windows' own files) and Old driver versions (it removes them if
+you turn that on). They warn (the step turns yellow) when something needs a look. Most can
 be turned off with the setting named. The ones that only look run side by side, `ParallelChecks`
 at a time (4), all in one group before the slower checks, which makes a run shorter; each one's
 output is shown in one piece when it ends.
@@ -126,7 +142,8 @@ button to stop it.
   what it does (`$StepHelp` in `lib\Menu.ps1`); point at one for when it last ran and how it went.
 
 **Clean up**
-- **Clean up now**, with the space the cleanup items take up.
+- **Clean up now**, with the space the cleanup items take up. It says what it deletes and asks first. It also works when the
+  disk is too full for a whole run.
 - **Unused apps**: tick apps to uninstall them (each one's own uninstaller opens, after asking) or
   to leave them out of the list from now on.
 - **Duplicate files**: the copies the last search found, each file's copies together; tick
@@ -134,18 +151,21 @@ button to stop it.
   same content at the start, middle and end; the rest isn't compared.
 - **Biggest files**: a drive's 200 biggest files, with a button to show one in File Explorer. It
   deletes nothing.
-- **Old driver versions**: the ones Windows kept after installing newer ones, ticked, to remove (not
+- **Old driver versions**: the ones Windows kept after installing newer ones: tick the ones to remove (not
   undoable). The two newest of each driver aren't listed and stay.
+- **What starts with Windows**: a switch for each startup app, like Task Manager (from the next
+  sign-in). A scheduled task switched off doesn't run at its other times either.
 
 **Reports**
 - The last report, the history, this month's summary, **All reports** (every run's report, the months,
   the history and the last comparison, to open any of them), comparing two runs side by side, each step's logs by day (with a
-  filter box).
+  filter box, and buttons to run a step again or to open the place in Windows that fixes it).
 - **Support bundle**: one zip (`update-logs\Support\support-<date>_<time>.zip`) to send to
   someone helping with a problem: the last run's report, transcript and summary, the logs of the
   steps that failed or warned, `history.csv`, and `system.txt` (Windows version, PC, and the
   settings that differ from the defaults). Never `settings.local.psd1` or private values such as
-  `PushNotifyUrl`; a log line that holds one has it blanked. The newest five bundles are kept.
+  `PushNotifyUrl`; a log line that holds one has it blanked, and so have the names of your
+  user and the PC and what follows `token=` and the like. Names of apps and files stay: look through it first. The newest five bundles are kept.
 - Clearing all runs and the history (to the Recycle Bin; the driver backups and `state` stay).
 
 **Fix and go back**
@@ -163,8 +183,6 @@ button to stop it.
 - **Check this setup** (`update.cmd -Doctor`): quick checks of what runs need - winget and its
   sources, the internet, the schedule and how its last run ended, the settings files, free space,
   the logs folder, a pending restart - with what to do about each one that isn't OK.
-- **What starts with Windows**: a switch for each startup app, like Task Manager (from the next
-  sign-in). A scheduled task switched off doesn't run at its other times either.
 
 The menu, its windows, its messages and the tray icon's panel follow Windows' dark theme (Settings >
 Personalization > Colors > app mode).
@@ -204,8 +222,8 @@ for every setting. **Export...** saves the settings that differ from the default
 **Import...** loads such a file (from this or another PC) into the window. When the schedule
 changed, it offers to apply it.
 
-Editing the files by hand works too: `settings.psd1` has a comment on each setting, and
-`settings.local.psd1` overrides it, e.g. for private values:
+Editing by hand works too, in `settings.local.psd1` (installed: in `%LOCALAPPDATA%\Update Windows`). `settings.psd1` has a
+comment on each setting, but don't edit that one: updates replace it.
 
 ```powershell
 @{ PushNotifyUrl = 'https://ntfy.sh/<a long random topic name>' }
@@ -218,8 +236,9 @@ value that doesn't fit (`MinFreeSpaceGB = 'ten'`) is reported and the earlier on
 
 **Scheduled runs**, on the This tool page (or `enable-schedule.cmd`), adds a Task Scheduler task (`Update Windows (update-windows)`) that runs
 `update.ps1 -Unattended` as administrator on `ScheduleDays` at `ScheduleTime`. It runs while you're
-signed in, wakes the PC from sleep, and doesn't start on battery; if the PC was off, it runs as soon
-as possible afterwards. Run `enable-schedule.cmd` again after changing those settings.
+signed in, wakes the PC from sleep, and doesn't start on battery (one going on isn't cut off when you unplug the charger); if the
+PC was off, it runs as soon as possible afterwards. After changing the days or the time, say yes when Save offers to apply them
+(or run `enable-schedule.cmd` again).
 
 - **Waits while you use the PC** (`WaitWhileInUse`): keyboard or mouse used in the last 10 minutes,
   a full-screen app or game, or the microphone or camera in use. It starts anyway after `WaitWhileInUseMinutes`.

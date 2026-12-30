@@ -237,7 +237,7 @@ function Show-RunWindow([string]$Root, $Options) {
         $message = Invoke-MenuItem $item $u.Root @() { param($Question) (Show-MenuQuestion $u $Question 'YesNo' 'Warning' -Yes $item.Yes) -eq 'Yes' }
         if ($message -and (Test-StopRequested)) { $u.StopButton.IsEnabled = $false; $u.StopButton.Content = 'Stopping...' }
     } 'Run window'
-    Add-UiHandler $ui.ReportButton 'Click' { param($Source) Start-Process $Source.Tag } 'Run window'
+    Add-UiHandler $ui.ReportButton 'Click' { param($Source) Open-Report $Source.Tag } 'Run window'
     Add-UiHandler $ui.RestartButton 'Click' {
         param($Source)
         $u = Get-UiRoot $Source

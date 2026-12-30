@@ -237,11 +237,11 @@ function Show-UnusedApps([string]$Root) {
 # back is picked); each row's Data is the change. $Runs: Get-AppListRuns entries that have both lists.
 function New-UndoForm($Runs) {
     $ui = New-UiListWindow -Title 'Go back to an older version' -Width 1040 -Height 620 -Columns @(
-        @{ Title = 'Name'; Width = 230 }
-        @{ Title = 'Installed with'; Width = 150 }
-        @{ Title = 'Before the run'; Width = 110 }
-        @{ Title = 'After the run'; Width = 110 }
-        @{ Title = 'Command that puts it back'; Width = '*' })
+        @{ Title = 'Name'; Width = '*' }
+        @{ Title = 'Installed with'; Width = 160 }
+        @{ Title = 'Before the run'; Width = 140 }
+        @{ Title = 'After the run'; Width = 140 }
+        @{ Title = 'Can it go back?'; Width = 270 })
     $ui.RunBox = New-UiComboBox @($Runs | ForEach-Object Run) -Name 'Run'
     $ui.RunBox.MinWidth = 170
     Add-WindowFilter $ui 'Run' $ui.RunBox
@@ -249,7 +249,7 @@ function New-UndoForm($Runs) {
     $ui.KeepBox = New-WindowCheckBox 'and keep it at that version' $true
     $ui.KeepBox.VerticalAlignment = 'Center'; $ui.KeepBox.Margin = '16,0,8,0'
     $ui.Bar.Children.Insert(0, $ui.KeepBox)
-    $ui.Note.Text = "Go back runs the command and shows what it says. Unless you keep it at that version, the next run updates it again. Grey ones can't go back: they're new, or weren't installed with a tool that has their older versions."
+    $ui.Note.Text = "Go back installs the version from before the run. Unless you keep it at that version, the next run updates it again. Grey ones can't go back: they're new, or weren't installed with a tool that has their older versions."
     Set-FirstFocus $ui $ui.List
     Add-UiHandler $ui.List 'SelectionChanged' { param($Source) Update-UndoPick (Get-UiRoot $Source) } 'Go back'
     Update-UndoPick $ui
@@ -261,7 +261,7 @@ function Update-UndoPick($Ui) {
     $change = if ($Ui.List.SelectedItem) { $Ui.List.SelectedItem.Data }
     $can = [bool]($change -and (Get-UndoCommand $change))
     $Ui.GoButton.IsEnabled = $can
-    Set-ButtonTip $Ui.GoButton $(if ($can) { 'Runs the command, after asking' } else { 'Pick one that has a command first' })
+    Set-ButtonTip $Ui.GoButton $(if ($can) { 'Puts the older version back, after asking' } else { 'Pick one that can go back first' })
     $Ui.Count.Text = if ($can) { "$($change.Name), back to $($change.Before)" } elseif ($change) { "$($change.Name) can't go back from here" } else { '' }
 }
 
@@ -274,7 +274,7 @@ function Set-UndoView($Ui, $Entry) {
     $Ui.Empty.Text = "Nothing changed version in the run on $($Entry.Run)."
     Set-UiRows $Ui @(foreach ($c in $rows) {
         $command = Get-UndoCommand $c
-        New-UiRow @("$($c.Name)", "$($c.List)", $(if ($c.Before) { "$($c.Before)" } else { 'new' }), $(if ($c.After) { "$($c.After)" } else { 'removed' }), $(if ($command) { $command } else { "(can't go back from here)" })) `
+        New-UiRow @("$($c.Name)", "$($c.List)", $(if ($c.Before) { "$($c.Before)" } else { 'new' }), $(if ($c.After) { "$($c.After)" } else { 'removed' }), $(if ($command) { 'Yes' } elseif (-not $c.Before) { 'No, it was new' } else { "No, older versions aren't available" })) `
             -Data $c -Tone $(if ($command) { '' } else { 'Dim' }) -Tip $command
     })
     Update-UndoPick $Ui
@@ -375,7 +375,7 @@ function Show-CompareRuns {
     Add-UiHandler $ui.CompareButton 'Click' {
         $a = "$($ui.First.SelectedItem)"; $b = "$($ui.Second.SelectedItem)"
         if ($a -eq $b) { Show-MenuMessage $ui 'Pick two different runs.'; return }
-        try { Start-Process (Write-RunComparePage $a $b) }
+        try { Open-Report (Write-RunComparePage $a $b) }
         catch { Show-MenuMessage $ui "Couldn't compare them: $_" 'Error' }
     } 'Compare two runs'
     [void](Show-UiWindow $ui)
@@ -437,7 +437,7 @@ function New-AllReportsForm($Pages) {
 
 function Show-AllReports {
     $ui = New-AllReportsForm @(Get-ReportPages $Run.LogRoot (Get-RunHistory))
-    $open = { param($Page) if (Test-Path -LiteralPath $Page.Path) { Start-Process $Page.Path } else { Show-MenuMessage $ui "It's no longer there: $($Page.Path)" } }
+    $open = { param($Page) if (Test-Path -LiteralPath $Page.Path) { Open-Report $Page.Path } else { Show-MenuMessage $ui "It's no longer there: $($Page.Path)" } }
     Add-UiHandler $ui.OpenButton 'Click' { if ($ui.List.SelectedItem) { & $open $ui.List.SelectedItem.Data } } 'All reports'
     # A double-click on a row, not on a header or the scroll bar.
     Add-UiHandler $ui.List 'MouseDoubleClick' {
@@ -606,13 +606,48 @@ function New-LogForm($Logs) {
     [Windows.Automation.AutomationProperties]::SetName($ui.Filter, 'Only lines with')
     Add-WindowFilter $ui '' $ui.Filter
     [Windows.Automation.AutomationProperties]::SetName($ui.Text, 'The log')
+    # What can be done about the step picked: where to fix it, and running it again.
+    $ui.FixButton = Add-UiBarButton $ui 'Fix'
+    Add-UiHandler $ui.FixButton 'Click' { param($Source) Open-AsUser $Source.Tag } 'Step logs'
+    $ui.AgainButton = Add-UiBarButton $ui 'Run this step again'
+    Set-ButtonTip $ui.AgainButton 'Starts a run of this step only, in its own window'
+    Add-UiHandler $ui.AgainButton 'Click' { param($Source) Start-App $AppRoot @('-Window', 'Run', '-Only', "$((Get-UiRoot $Source).Steps.SelectedItem)") } 'Step logs'
     Set-FirstFocus $ui $ui.Steps
     $ui
+}
+
+# Where in Windows to do something about what a step warns of: @(button, address).
+$StepFixes = @{
+    'Backups'                 = 'Open backup settings', 'ms-settings:backup'
+    'Security status'         = 'Open Windows Security', 'windowsdefender:'
+    'Microsoft Store apps'    = "Open the Store's updates", 'ms-windows-store://downloadsandupdates'
+    'Store apps, second look' = "Open the Store's updates", 'ms-windows-store://downloadsandupdates'
+    'Optional updates'        = 'Open Windows Update', 'ms-settings:windowsupdate-optionalupdates'
+}
+
+# The buttons for the step picked. (Disk cleanup deletes: it starts from its own page, which asks.)
+function Set-LogButtons($Ui) {
+    $step = "$($Ui.Steps.SelectedItem)"
+    $fix = $StepFixes[$step]
+    $Ui.FixButton.Visibility = if ($fix) { 'Visible' } else { 'Collapsed' }
+    if ($fix) { $Ui.FixButton.Content = $fix[0]; $Ui.FixButton.Tag = $fix[1] }
+    $Ui.AgainButton.Visibility = if ((Get-StepHelp $step) -and $step -ne 'Disk cleanup') { 'Visible' } else { 'Collapsed' }
+}
+
+# Shows the first warning of the log's last run, when it has one, instead of the top.
+function Show-FirstWarning($Ui) {
+    $lines = @("$($Ui.Text.Text)" -split "`r`n")
+    $at = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -like '===== Run started*') { $at = -1 } elseif ($at -lt 0 -and $lines[$i] -like 'WARNING: *') { $at = $i } }
+    if ($at -lt 0) { return }
+    # From the end: it then stops with that line at the top.
+    try { $Ui.Text.ScrollToEnd(); $Ui.Text.UpdateLayout(); $Ui.Text.ScrollToLine($at) } catch { }
 }
 
 # Lists the days of the step picked; then shows the log of the day picked, filtered.
 function Set-LogFiles($Ui) {
     $Ui.Files.Items.Clear()
+    Set-LogButtons $Ui
     if ($Ui.Steps.SelectedIndex -lt 0) { return }
     $log = $Ui.Logs[$Ui.Steps.SelectedIndex]
     foreach ($f in $log.Files) { [void]$Ui.Files.Items.Add([IO.Path]::GetFileNameWithoutExtension($f)) }
@@ -626,6 +661,7 @@ function Set-LogText($Ui) {
     $shown = @(Select-LogLines $all $Ui.Filter.Text)
     $Ui.Text.Text = $shown -join "`r`n"
     $Ui.Text.ScrollToHome()
+    if (-not $Ui.Filter.Text.Trim()) { Show-FirstWarning $Ui }
     $Ui.Count.Text = if ($Ui.Filter.Text.Trim() -and -not $shown.Count) { "None of the $($all.Count) lines has that" } elseif ($Ui.Filter.Text.Trim()) { "$($shown.Count) of $($all.Count) lines" } else { "$($all.Count) lines" }
 }
 
@@ -641,7 +677,7 @@ function Show-LogWindow([string]$PickStep) {
     Add-UiHandler $ui.Files 'SelectionChanged' { Set-LogText $ui } 'Step logs'
     Add-UiHandler $ui.Filter 'TextChanged' { Set-LogText $ui } 'Step logs'
     $ui.Steps.SelectedIndex = $at
-    Add-UiHandler $ui.Window 'ContentRendered' { $ui.Steps.ScrollIntoView($ui.Steps.SelectedItem) } 'Step logs'
+    Add-UiHandler $ui.Window 'ContentRendered' { $ui.Steps.ScrollIntoView($ui.Steps.SelectedItem); Show-FirstWarning $ui } 'Step logs'
     [void](Show-UiWindow $ui)
     $null
 }
@@ -675,10 +711,10 @@ function New-OldDriversForm($Drivers) {
 
 function Set-OldDriversView($Ui, $Drivers) {
     $d = @($Drivers | Where-Object { $_ })
-    $Ui.Summary.Text = if ($d.Count) { "$(Format-Count $d.Count 'old version') of drivers that have a newer one installed, $(Format-Size (Get-TotalBytes $d)) in all. They only take up space: the two newest versions of each driver aren't listed and stay. Untick any you want to keep." }
+    $Ui.Summary.Text = if ($d.Count) { "$(Format-Count $d.Count 'old version') of drivers that have a newer one installed, $(Format-Size (Get-TotalBytes $d)) in all. They only take up space: the two newest versions of each driver aren't listed and stay. Tick the ones to remove, or the box at the top for all." }
     Set-UiRows $Ui @(foreach ($x in $d) {
         $version = "$($x.Version)" -as [version]
-        New-UiRow @("$($x.Name)", "$($x.Version)", (Format-ListDate $x.Date), (Format-DriverClass $x.Class), (Format-Size $x.Bytes), "$($x.Provider)") -Data $x -Ticked -Tip "$($x.Name) $($x.Version), $($x.Provider)" `
+        New-UiRow @("$($x.Name)", "$($x.Version)", (Format-ListDate $x.Date), (Format-DriverClass $x.Class), (Format-Size $x.Bytes), "$($x.Provider)") -Data $x -Tip "$($x.Name) $($x.Version), $($x.Provider)" `
             -Sort @($null, $(if ($version) { $version } else { [version]'0.0' }), $(if ($x.Date) { [datetime]$x.Date } else { [datetime]::MinValue }), $null, [double]$x.Bytes, $null)
     })
 }

@@ -59,6 +59,11 @@ Describe 'Reading settings files' {
         [void](Read-Settings $bad $null)
         $SettingProblems | Should -HaveCount 1
         $SettingProblems[0] | Should -BeLike "Couldn't read bad.psd1*"
+        # Never what is in it: it ends up in reports and support bundles.
+        Set-Content $bad "@{", "  PushNotifyUrl = https://ntfy.sh/my-private-topic", "}"
+        [void](Read-Settings $bad $null)
+        $SettingProblems | Should -HaveCount 1
+        "$SettingProblems" | Should -Not -BeLike '*private-topic*'
     }
     It 'has no problems with the real settings.psd1' {
         [void](Read-Settings (Join-Path $RepoRoot 'settings.psd1') $null)
@@ -332,7 +337,7 @@ Describe 'Settings window' {
         Get-SettingValueText $ui.Editors.UnusedAppDays | Should -Be '90'
     }
     It 'has a "Clean up now" button at the end of the Cleanup section' {
-        $ui.CleanupButton.Content | Should -Be 'Clean up now'
+        $ui.CleanupButton.Content | Should -Be 'Clean up now...'
         $last = @($ui.Sections['Cleanup'].Panel.Children)[-1]
         $last.IsAncestorOf($ui.CleanupButton) | Should -BeTrue
     }
@@ -601,6 +606,8 @@ Describe 'Menu' {
         }
         It 'finds entries by their words, and goes back to the page when the search is cleared' {
             @(Find-MenuItems 'old driver' | ForEach-Object Key) | Should -Contain 'olddrivers'
+            # Everyday words.
+            foreach ($w in @('slow', 'startup'), @('disk full', 'cleanup'), @('undo', 'undo'), @('phone', 'settings'), @('uninstall', 'unused')) { @(Find-MenuItems $w[0] | ForEach-Object Key) | Should -Contain $w[1] }
             $ui.Search.Text = 'driver'
             "$($ui.Found.Visibility)" | Should -Be 'Visible'
             "$($ui.Pages['Home'].Visibility)" | Should -Be 'Collapsed'
@@ -634,14 +641,18 @@ Describe 'Menu' {
     Context 'what the buttons do' {
         BeforeAll {
             Mock Start-Process { }
+            Mock Test-IsAdmin { $false }
             Mock Start-App { }
             Mock Set-Shortcut { }
             $Run = @{ LogRoot = Join-Path $TestTemp 'menu-logs' }
             New-Item -ItemType File -Force -Path (Join-Path $Run.LogRoot 'Report\2026-12\r.html') | Out-Null
             function Get-TestMenuItem([string]$Key) { Get-MenuItems $false | Where-Object Key -eq $Key }
         }
-        It '"Clean up now" runs only the Disk cleanup step' {
-            [void](Invoke-MenuItem (Get-TestMenuItem 'cleanup') $RepoRoot @())
+        It '"Clean up now" asks first, then runs only the Disk cleanup step' {
+            [void](Invoke-MenuItem (Get-TestMenuItem 'cleanup') $RepoRoot @() { param($Q) $script:asked = $Q; $false })
+            Should -Invoke Start-App -Times 0 -Exactly
+            $script:asked | Should -BeLike '*deletes for good*Your documents, pictures and apps are not touched*'
+            [void](Invoke-MenuItem (Get-TestMenuItem 'cleanup') $RepoRoot @() { $true })
             Should -Invoke Start-App -Times 1 -Exactly -ParameterFilter { ($Options -join '|') -eq '-Window|Run|-Only|Disk cleanup' }
         }
         It '"Clear all runs and history" asks first, then moves the runs to the Recycle Bin' {
@@ -786,8 +797,8 @@ Describe 'Menu' {
             $runs = @(Get-AppListRuns $logs)
             $ui = New-UndoForm $runs
             Set-UndoView $ui $runs[0]
-            $ui.List.Items[0].Cells | Should -Be @('typescript', 'npm', '5.3.0', '5.4.0', 'npm install -g typescript@5.3.0')
-            $ui.List.Items[1].Cells[4] | Should -Be "(can't go back from here)"
+            $ui.List.Items[0].Cells | Should -Be @('typescript', 'npm', '5.3.0', '5.4.0', 'Yes')
+            $ui.List.Items[1].Cells[4] | Should -Be "No, older versions aren't available"
             $ui.Summary.Text | Should -BeLike '2 changes in the run on 2026-12-04 03:00; 1 can go back*'
             $ui.GoButton.IsEnabled | Should -BeFalse
             Select-UndoApp $ui 'typescript'
@@ -1015,14 +1026,14 @@ Describe 'More menu windows' {
         Should -Invoke Show-UiWindow -Times 2 -Exactly
         Should -Invoke Write-WindowError -Times 0 -Exactly
     }
-    It 'lists the old driver versions, all ticked' {
+    It 'lists the old driver versions, none ticked' {
         $d = @([pscustomobject]@{ Published = 'oem1.inf'; Name = 'amd.inf'; Version = '31.0'; Date = (Get-Date '2025-01-01'); Class = 'Display'; Provider = 'AMD'; Bytes = 2GB })
         $ui = New-OldDriversForm $d
-        $ui.List.Items[0].Ticked | Should -BeTrue
+        $ui.List.Items[0].Ticked | Should -BeFalse
         $ui.List.Items[0].Cells[2] | Should -Be '1 January 2025'
         $ui.List.Items[0].Cells[3] | Should -Be 'Graphics'
         $ui.Summary.Text | Should -BeLike "1 old version of drivers*$(Format-Size 2GB)*"
-        $ui.Count.Text | Should -Be "1 driver ticked, $(Format-Size 2GB)"
+        $ui.Count.Text | Should -Be '0 drivers ticked'
         Set-OldDriversView $ui @()
         $ui.Empty.Text | Should -BeLike 'No old driver versions*'
         "$($ui.Empty.Visibility)" | Should -Be 'Visible'
@@ -1402,8 +1413,8 @@ Describe 'Dashboard' {
         Set-MenuView $ui (New-TestMenuData $data)
         $ui.Headline.Text | Should -Be '1 step failed, 7 things need a look'
         $text = @(Get-TestTexts $ui.HomeBody)
-        $text | Should -Contain 'winget apps: failed (exit code 1)'
-        [array]::IndexOf($text, 'winget apps: failed (exit code 1)') | Should -BeLessThan ([array]::IndexOf($text, 'Note 1'))
+        $text | Should -Contain "winget apps: didn't finish"
+        [array]::IndexOf($text, "winget apps: didn't finish") | Should -BeLessThan ([array]::IndexOf($text, 'Note 1'))
         $text | Should -Not -Contain 'Note 7'
         $ui.AllProblems = $true
         Set-MenuView $ui $ui.HomeData
@@ -1432,6 +1443,7 @@ Describe 'Dashboard' {
         $was = $Run.LogRoot
         $Run.LogRoot = $root
         Mock Start-Process { }
+        Mock Test-IsAdmin { $false }
         Mock Show-UiWindow {
             $Ui.OpenButton.IsEnabled | Should -BeFalse
             $Ui.List.SelectedItem = $Ui.Rows | Where-Object { $_.Data.Path -like '*2026-11-30_030000.html' }
@@ -1448,6 +1460,7 @@ Describe 'Dashboard' {
         $was = $Run.LogRoot
         $Run.LogRoot = Join-Path $TestTemp 'month-logs'
         Mock Start-Process { }
+        Mock Test-IsAdmin { $false }
         try {
             $item = Get-MenuItems $false | Where-Object Key -eq 'month'
             Invoke-MenuItem $item $RepoRoot @() | Should -BeLike 'No monthly summary yet*'

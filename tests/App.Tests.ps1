@@ -64,6 +64,12 @@ Describe 'Newer releases' {
             Invoke-StepBody (Get-TestStep 'Self-update') @{ Settings = @{ SelfUpdate = $Setting }; Root = $Root }
         }
     }
+    It 'a download that was cut off is not installed' {
+        $root = New-TestCopy 'cut' -Installed
+        New-Item -ItemType Directory -Force (Join-Path $root 'updates') | Out-Null
+        Set-Content (Join-Path $root 'updates\UpdateWindows-Setup-1.1.0.exe.part') 'half'
+        Get-WaitingUpdate $root | Should -BeNullOrEmpty
+    }
     It 'downloads the installer, and it is installed after the run' {
         $root = New-TestCopy 'new' -Installed
         Mock Invoke-RestMethod { New-TestRelease }

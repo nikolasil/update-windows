@@ -12,17 +12,14 @@
         # What was removed, for the record kept in update-logs\Cleanup records (Save-CleanupRecord).
         $record = New-Object 'System.Collections.Generic.List[object]'
 
-        # Deletes files older than the cutoff (Get-OldFiles) under each path (a folder or a single file); returns bytes freed.
+        # Deletes files older than the cutoff (Remove-OldFilesUnder) under each path (a folder or a single file); returns bytes freed.
         # Files in use can't be deleted and are skipped.
         function Remove-OldFiles([string[]]$Paths, [string]$Group) {
             $bytes = 0
             foreach ($p in $Paths) {
-                foreach ($f in (Get-OldFiles $p $cutoff)) {
-                    try {
-                        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
-                        $bytes += $f.Length
-                        $record.Add([pscustomobject]@{ Group = $Group; Path = $f.FullName; Bytes = [double]$f.Length })
-                    } catch { }
+                foreach ($f in (Remove-OldFilesUnder $p $cutoff -AllowLink:($p -eq $env:TEMP))) {
+                    $bytes += $f.Length
+                    $record.Add([pscustomobject]@{ Group = $Group; Path = $f.FullName; Bytes = [double]$f.Length })
                 }
             }
             $bytes
