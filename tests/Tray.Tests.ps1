@@ -257,19 +257,44 @@ Describe 'Shortcuts' {
         # With the launcher there (an update from 1.0.0), they start that; what isn't there isn't added.
         Set-Content (Join-Path $copy $LauncherName) 'x'
         Mock Get-ScheduledTask { [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = 'powershell.exe'; Arguments = "-File `"$copy\update.ps1`" -Unattended" }) } }
-        Mock Register-UpdateTask { }
+        Mock Set-ScheduledTask { }
         Remove-Item (Get-ShortcutPaths).Tray
-        Update-OwnSetup $copy (Get-DefaultSettings)
+        Update-OwnSetup $copy
         $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Get-ShortcutPaths).Desktop)
         $lnk.TargetPath | Should -Be (Join-Path $copy $LauncherName)
         Test-Shortcut 'Tray' | Should -BeFalse
-        Should -Invoke Register-UpdateTask -Times 1 -Exactly
+        # Only what the schedule starts changes, not when, as whom, or whether it's on.
+        Should -Invoke Set-ScheduledTask -Times 1 -Exactly -ParameterFilter { $Action.Execute -eq (Join-Path $copy $LauncherName) -and $Action.Arguments -eq '-Unattended' -and -not $Trigger -and -not $Principal }
         Set-Shortcut 'Tray' $copy -NoStart
         # Another copy's stay as they are.
-        Update-OwnSetup (Join-Path $dir 'other') (Get-DefaultSettings)
-        Should -Invoke Register-UpdateTask -Times 1 -Exactly
+        Update-OwnSetup (Join-Path $dir 'other')
+        # Nor one that is right already.
+        Mock Get-ScheduledTask { [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = (Join-Path $copy $LauncherName); Arguments = '-Unattended' }) } }
+        Update-OwnSetup $copy
+        Should -Invoke Set-ScheduledTask -Times 1 -Exactly
         Set-Shortcut 'Desktop' $RepoRoot -Remove
         Test-Shortcut 'Desktop' | Should -BeFalse
         Test-Shortcut 'Tray' | Should -BeTrue
+    }
+    It 'the one an older installer put on every desktop counts, and goes too' {
+        $dir = Join-Path $TestTemp "shared-$(Get-Random)"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Mock Get-ShortcutPaths { @{ Desktop = Join-Path $dir 'd.lnk'; Tray = Join-Path $dir 't.lnk'; Shared = Join-Path $dir 's.lnk' } }
+        Mock Write-Host { }
+        Test-Shortcut 'Desktop' | Should -BeFalse
+        Set-Content (Join-Path $dir 's.lnk') 'x'
+        Test-Shortcut 'Desktop' | Should -BeTrue
+        Test-Shortcut 'Tray' | Should -BeFalse
+        Set-Shortcut 'Desktop' $RepoRoot -Remove
+        Test-Shortcut 'Desktop' | Should -BeFalse
+    }
+    It 'opens as you, also from an administrator''s window' {
+        Mock Start-Process { }
+        Mock Test-IsAdmin { $true }
+        Open-AsUser 'C:\a b\t.lnk'
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'explorer.exe' -and "$ArgumentList" -eq '"C:\a b\t.lnk"' }
+        Mock Test-IsAdmin { $false }
+        Open-AsUser 'C:\a b\t.lnk'
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'C:\a b\t.lnk' }
     }
 }

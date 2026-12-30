@@ -112,7 +112,7 @@ if ($Tray) {
 }
 
 if ($AfterInstall) {
-    Update-OwnSetup $PSScriptRoot $Settings
+    Update-OwnSetup $PSScriptRoot
     exit
 }
 
@@ -400,7 +400,7 @@ try {
     if ($info.ReportPath) { Write-Host "This run's report: $($info.ReportPath)" }
     Set-RunView @{
         Report = "$($info.ReportPath)"; Restart = [bool]$info.Restart; Health = $(if ($info.Health) { $info.Health.Score })
-        Messages = @($(if (Get-WaitingUpdate $PSScriptRoot) { 'A new version of Update Windows is being installed.' })
+        Messages = @($(if ($Settings.SelfUpdate -eq 'pull' -and (Get-WaitingUpdate $PSScriptRoot)) { 'A new version of Update Windows is being installed.' })
                      $(if ($info.Restart -and $Settings.RestartWhenNeeded -eq 'auto') { "Windows restarts by itself in $($Settings.RestartDelayMinutes) minutes." }) | Where-Object { $_ })
         Done = $true
     }
@@ -413,6 +413,6 @@ try {
     if ($Run.View -and -not $Run.View.Done) { Set-RunView @{ Done = $true; Outcome = $(if ($Run.View.Outcome) { $Run.View.Outcome } elseif ($Check -and $checked) { '' } else { 'broken' }) } }
     Exit-SingleRun
 }
-try { Install-WaitingUpdate $PSScriptRoot } catch { Write-Host "Couldn't install the new version of Update Windows: $_" -ForegroundColor Yellow }
+try { if ($Settings.SelfUpdate -eq 'pull') { Install-WaitingUpdate $PSScriptRoot } } catch { Write-Host "Couldn't install the new version of Update Windows: $_" -ForegroundColor Yellow }
 if ($info) { Invoke-RestartIfNeeded $info.Restart $Settings $Run.Unattended }
 Wait-ForUser 'Done. Press Enter to close'

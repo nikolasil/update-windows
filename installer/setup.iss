@@ -21,6 +21,10 @@ DefaultDirName={autopf}\Update Windows
 DisableDirPage=yes
 ; It says what is installed already (InitializeWizard). Inno Setup leaves this page out unless told.
 DisableWelcomePage=no
+; The first page's button installs right away.
+DisableReadyPage=yes
+; Stopping halfway is not offered: it takes seconds, and what fails is put back (DeinitializeSetup).
+AllowCancelDuringInstall=no
 UsePreviousAppDir=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
@@ -33,25 +37,27 @@ CloseApplications=no
 SetupIconFile=..\lib\app.ico
 UninstallDisplayIcon={app}\lib\app.ico
 UninstallDisplayName=Update Windows
-WizardStyle=modern
+; Light or dark, as Windows is. The pictures are New-Icon.ps1's.
+WizardStyle=modern dynamic
+WizardImageFile=wizard.png
+WizardSmallImageFile=wizard-small.png
 Compression=lzma2
 SolidCompression=yes
 OutputDir=..\dist
 OutputBaseFilename=UpdateWindows-Setup-{#AppVersion}
 
 [Messages]
-WelcomeLabel2=This installs [name/ver].%n%nIt keeps Windows and your apps up to date, checks the PC's health and cleans up. Nothing runs by itself until you choose so, the first time you open it.
-FinishedLabel=Update Windows is installed. Open it from the Start menu.
-
-[Tasks]
-Name: desktop; Description: "A shortcut on the desktop"; Flags: unchecked
-
-[InstallDelete]
-; Files a newer version no longer has.
-Type: files; Name: "{app}\*.cmd"
-Type: files; Name: "{app}\Update Windows.old.exe"
-Type: filesandordirs; Name: "{app}\lib"
-Type: filesandordirs; Name: "{app}\steps"
+WelcomeLabel1=Install [name]
+WelcomeLabel2=Version {#AppVersion}. It keeps Windows and your apps up to date, checks the PC's health and cleans up.%n%nNothing runs by itself until you choose so, the first time you open it.
+ClickNext=Click Install to start, or Cancel to leave.
+FinishedHeadingLabel=Update Windows is installed
+FinishedLabel=When it opens, it says what it does and asks a few questions, such as whether it should run by itself.%n%nLater, you find it in the Start menu.
+ClickFinish=Click Finish to close this window.
+; A run going on (AppMutex). A scheduled one has no window that could be closed, as Inno Setup's own text asks for.
+SetupAppRunningError=Update Windows is updating this PC right now.%n%nWait until it has finished, then click OK. Or click Cancel and try again later.
+UninstallAppRunningError=Update Windows is updating this PC right now.%n%nWait until it has finished, then click OK. Or click Cancel and remove it later.
+ConfirmUninstall=Remove the app Update Windows from this PC?%n%nIts scheduled runs and the icon by the clock go too. Windows' own updates are not affected.
+UninstalledAll=Update Windows is removed from this PC.
 
 [Files]
 Source: "..\lib\*"; DestDir: "{app}\lib"; Flags: recursesubdirs ignoreversion
@@ -71,7 +77,7 @@ Source: "..\VERSION"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Update Windows"; Filename: "{app}\Update Windows.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lib\app.ico"; Comment: "Update everything, check, reports, settings"
-Name: "{autodesktop}\Update Windows"; Filename: "{app}\Update Windows.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lib\app.ico"; Comment: "Update everything, check, reports, settings"; Tasks: desktop
+; (The desktop shortcut is asked for in the program: the first page, and This tool.)
 
 [Run]
 ; The schedule and shortcuts an older version made start it the new way.
@@ -86,34 +92,25 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 
 [UninstallDelete]
 Type: files; Name: "{app}\Update Windows.old.exe"
+Type: filesandordirs; Name: "{app}\previous*"
 Type: filesandordirs; Name: "{app}\updates"
 
 [Code]
-{ The first page says which version is there already, and what installing this one does. }
-procedure InitializeWizard;
+const
+  { What an update replaces. unins000.* are Inno Setup's own; updates holds the installer that may be running. }
+  Folders = 'lib,steps';
+  Files = '"Update Windows.exe",menu.cmd,update.cmd,settings.cmd,tray.cmd,enable-schedule.cmd,disable-schedule.cmd,uninstall.cmd,update.ps1,settings.psd1,README.md,CHANGELOG.md,LICENSE,installed.txt,VERSION';
+
 var
-  Text: AnsiString;
-  Installed, Title, Body: String;
-  Old, New: Int64;
+  Installed: String;   { the version there already, or empty }
+  Compared: Integer;   { it is -1 older than this one, 0 the same, 1 newer }
+  Previous: String;    { where the replaced files wait until the new ones are in place, or empty }
+  Finished: Boolean;
+
+{ Always there (UsePreviousAppDir), and known before the wizard knows its app folder. }
+function AppDir: String;
 begin
-  { Not the app folder's constant: it isn't known yet. The folder is always this one. }
-  if not LoadStringFromFile(ExpandConstant('{autopf}\Update Windows\VERSION'), Text) then exit;
-  Installed := Trim(String(Text));
-  if not StrToVersion(Installed, Old) or not StrToVersion('{#AppVersion}', New) then exit;
-  if ComparePackedVersion(Old, New) < 0 then begin
-    Title := 'Update to version {#AppVersion}';
-    Body := 'You have version ' + Installed + '. This replaces it with version {#AppVersion}.';
-    WizardForm.FinishedHeadingLabel.Caption := 'Updated to version {#AppVersion}';
-  end else if ComparePackedVersion(Old, New) = 0 then begin
-    Title := 'Version {#AppVersion} is already installed';
-    Body := 'You have this version already, so there is nothing to update. Choose Next only to install it again, for example to repair it.';
-  end else begin
-    Title := 'You have a newer version';
-    Body := 'You have version ' + Installed + ', which is newer than this one. Choose Next only to go back to version {#AppVersion}.';
-  end;
-  WizardForm.WelcomeLabel1.Caption := Title;
-  WizardForm.WelcomeLabel2.Caption := Body + #13#10#13#10 + 'Your settings, reports and schedule stay as they are.';
-  Log('Already installed: ' + Installed + '. ' + Title);
+  Result := ExpandConstant('{autopf}\Update Windows');
 end;
 
 function OpenAfter: Boolean;
@@ -121,17 +118,160 @@ begin
   Result := ExpandConstant('{param:OPENAFTER|0}') = '1';
 end;
 
-{ A running program can't be overwritten but can be renamed: a scheduled run waits in Update Windows.exe while
-  it starts this installer. }
+{ The first page says which version is there already, and what installing this one does. }
+procedure InitializeWizard;
+var
+  Text: AnsiString;
+  Title, Body: String;
+  Old, New: Int64;
+begin
+  if not LoadStringFromFile(AppDir + '\VERSION', Text) then exit;
+  if not StrToVersion(Trim(String(Text)), Old) or not StrToVersion('{#AppVersion}', New) then exit;
+  Installed := Trim(String(Text));
+  Compared := ComparePackedVersion(Old, New);
+  if Compared < 0 then begin
+    Title := 'Update to version {#AppVersion}';
+    Body := 'You have version ' + Installed + '. This replaces it with version {#AppVersion}.';
+  end else if Compared = 0 then begin
+    Title := 'Version {#AppVersion} is already installed';
+    Body := 'You have this version already, so there is nothing to update. Reinstall it only if something in it is broken.';
+  end else begin
+    Title := 'You have a newer version';
+    Body := 'You have version ' + Installed + ', which is newer than this one. You can go back to version {#AppVersion}, but the next full run updates it again unless you turn that off in its settings.';
+  end;
+  WizardForm.WelcomeLabel1.Caption := Title;
+  WizardForm.WelcomeLabel2.Caption := Body + #13#10#13#10 + 'Your settings, reports and schedule stay as they are.';
+  Log('Already installed: ' + Installed + '. ' + Title);
+end;
+
+{ The button says what it does, and the last page what was done. }
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpWelcome then begin
+    if Installed = '' then WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall)
+    else if Compared < 0 then WizardForm.NextButton.Caption := '&Update'
+    else if Compared = 0 then WizardForm.NextButton.Caption := '&Reinstall'
+    else WizardForm.NextButton.Caption := '&Go back';
+  end;
+  if (CurPageID = wpFinished) and (Installed <> '') then begin
+    if Compared < 0 then WizardForm.FinishedHeadingLabel.Caption := 'Updated to version {#AppVersion}'
+    else if Compared = 0 then WizardForm.FinishedHeadingLabel.Caption := 'Version {#AppVersion} is installed again'
+    else WizardForm.FinishedHeadingLabel.Caption := 'You are back on version {#AppVersion}';
+    WizardForm.FinishedLabel.Caption := 'Your settings, reports and schedule are as they were.';
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID = wpWelcome) and (Installed <> '') and (Compared > 0) and not WizardSilent then
+    Result := MsgBox('Replace version ' + Installed + ' with the older version {#AppVersion}?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+end;
+
+{ Puts the files of the version before back, over what was installed of the new one. }
+procedure PutBack;
+var
+  Names: TStringList;
+  I: Integer;
+begin
+  if Previous = '' then exit;
+  Log('Putting the version before back.');
+  Names := TStringList.Create;
+  try
+    Names.CommaText := Folders;
+    for I := 0 to Names.Count - 1 do
+      if DirExists(Previous + '\' + Names[I]) then begin
+        DelTree(AppDir + '\' + Names[I], True, True, True);
+        if not RenameFile(Previous + '\' + Names[I], AppDir + '\' + Names[I]) then Log('Could not put back ' + Names[I]);
+      end;
+    Names.CommaText := Files;
+    for I := 0 to Names.Count - 1 do
+      if FileExists(Previous + '\' + Names[I]) then begin
+        DeleteFile(AppDir + '\' + Names[I]);
+        if not RenameFile(Previous + '\' + Names[I], AppDir + '\' + Names[I]) then Log('Could not put back ' + Names[I]);
+      end;
+  finally
+    Names.Free;
+  end;
+  { Only when it is empty: what could not be put back is still there then. }
+  RemoveDir(Previous);
+  Previous := '';
+end;
+
+{ Moves the files of the version before aside. (A running program can't be overwritten but can be moved: a
+  scheduled run waits in Update Windows.exe while it starts this installer.) Until the new ones are all there,
+  PutBack can undo it. This also takes away the files a newer version no longer has. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Exe, Old: String;
+  Names: TStringList;
+  I: Integer;
+  Failed: String;
 begin
   Result := '';
-  Exe := ExpandConstant('{app}\Update Windows.exe');
-  Old := ExpandConstant('{app}\Update Windows.old.exe');
-  DeleteFile(Old);
-  if FileExists(Exe) then RenameFile(Exe, Old);
+  { AppMutex looks only when the installer starts. }
+  if CheckForMutexes('Global\UpdateWindowsScript') then begin
+    Result := 'Update Windows is updating this PC right now. Wait until it has finished, then try again.';
+    exit;
+  end;
+  DeleteFile(AppDir + '\Update Windows.old.exe');   { from before 1.2.0 }
+  if not FileExists(AppDir + '\update.ps1') then exit;
+  { One from the last time may still be in use. }
+  I := 0;
+  repeat
+    I := I + 1;
+    Previous := AppDir + '\previous' + IntToStr(I);
+    if DirExists(Previous) then DelTree(Previous, True, True, True);
+  until not DirExists(Previous) or (I = 20);
+  if not ForceDirectories(Previous) then begin
+    Previous := '';
+    Result := 'The folder ' + AppDir + ' can''t be changed. Nothing was changed.';
+    exit;
+  end;
+  Failed := '';
+  Names := TStringList.Create;
+  try
+    Names.CommaText := Folders;
+    for I := 0 to Names.Count - 1 do
+      if (Failed = '') and DirExists(AppDir + '\' + Names[I]) and not RenameFile(AppDir + '\' + Names[I], Previous + '\' + Names[I]) then Failed := Names[I];
+    Names.CommaText := Files;
+    for I := 0 to Names.Count - 1 do
+      if (Failed = '') and FileExists(AppDir + '\' + Names[I]) and not RenameFile(AppDir + '\' + Names[I], Previous + '\' + Names[I]) then Failed := Names[I];
+  finally
+    Names.Free;
+  end;
+  if Failed <> '' then begin
+    Log('In use: ' + Failed);
+    PutBack;
+    Result := 'Another program is using ' + AppDir + '\' + Failed + '. Close it, then try again. Nothing was changed.';
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Found: TFindRec;
+begin
+  if CurStep <> ssPostInstall then exit;
+  Finished := True;
+  { Downloaded installers: one of a newer version would undo going back. The one running now can't be deleted. }
+  DelTree(AppDir + '\updates', True, True, True);
+  if FindFirst(AppDir + '\previous*', Found) then
+    try
+      repeat
+        if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then DelTree(AppDir + '\' + Found.Name, True, True, True);
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+end;
+
+procedure DeinitializeSetup;
+var
+  Code: Integer;
+begin
+  if Finished then exit;
+  PutBack;
+  { The main window closed for this update: it comes back, and says that the new version isn't installed. }
+  if OpenAfter then Exec(AppDir + '\Update Windows.exe', '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

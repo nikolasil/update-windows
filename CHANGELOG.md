@@ -3,6 +3,21 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.2.0
+
+- **An update that fails changes nothing.** When a file is in use or the disk is full, the version you had is put back
+  whole. Before, a stopped update could leave the program without its files. The main window then says so.
+- **A shorter installer.** One click installs. Its button says what it does (Install, Update, Reinstall or Go back), it is
+  light or dark as Windows is, and it asks before replacing a newer version with an older one.
+- **It says what's new.** Before installing a new version it lists what changed, and after an update the main window
+  says so. **What's new**, on the This tool page, has every version.
+- **The desktop shortcut** is chosen on the first page or the This tool page, no longer in the installer, which could
+  make a second one.
+- **Updates leave the schedule alone**: its days, its account, and whether it is switched off.
+- Going back to an older version stays that way when updating this tool is off in the settings.
+- The icon by the clock no longer runs as administrator until the next sign-in.
+- Removing the program also closes its windows.
+
 ## 1.1.1
 
 - **The installer says what you have.** Its first page tells which version is installed already and what it will do:

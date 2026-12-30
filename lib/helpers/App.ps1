@@ -7,6 +7,7 @@
 
 $AppRoot = Split-Path (Split-Path $PSScriptRoot)
 $ReleasesUrl = 'https://api.github.com/repos/nikolasil/update-windows/releases/latest'
+$ReleasePage = 'https://github.com/nikolasil/update-windows/releases'
 
 function Get-AppVersion([string]$Root = $AppRoot) {
     $file = Join-Path $Root 'VERSION'
@@ -29,7 +30,7 @@ function Test-NewerVersion([string]$New, [string]$Now) {
     $a -gt $b
 }
 
-# The newest release on GitHub: @{ Version; Url (of the installer); Sha256; Name }. The checksum is the one
+# The newest release on GitHub: @{ Version; Url (of the installer); Sha256; Name; News }. The checksum is the one
 # GitHub worked out when the file was uploaded. Url is $null when the release has no usable installer.
 function Get-LatestRelease {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -37,7 +38,12 @@ function Get-LatestRelease {
     $version = "$($r.tag_name)".TrimStart('v')
     $asset = @($r.assets | Where-Object { $_.name -eq "UpdateWindows-Setup-$version.exe" })[0]
     $ok = $asset -and "$($asset.browser_download_url)" -like 'https://github.com/nikolasil/update-windows/releases/download/*' -and "$($asset.digest)" -match '^sha256:([0-9a-f]{64})$'
-    @{ Version = $version; Name = "$($asset.name)"; Url = $(if ($ok) { "$($asset.browser_download_url)" }); Sha256 = $(if ($ok) { $Matches[1] }) }
+    @{ Version = $version; Name = "$($asset.name)"; Url = $(if ($ok) { "$($asset.browser_download_url)" }); Sha256 = $(if ($ok) { $Matches[1] }); News = @(Get-ReleaseNews "$($r.body)") }
+}
+
+# The points of a release's text, in short: what is bold at the start of each ("- **No more terminals.** A run...").
+function Get-ReleaseNews([string]$Text) {
+    @([regex]::Matches($Text, '(?m)^- \*\*(.+?)\*\*') | Select-Object -First 6 | ForEach-Object { $_.Groups[1].Value.TrimEnd('.', ':') })
 }
 
 # Downloads $Release's installer to the program's own folder (only administrators can change files there, so
@@ -68,10 +74,41 @@ function Get-WaitingUpdate([string]$Root = $AppRoot) {
 
 # Starts the downloaded installer, without questions. At the very end of a run: it replaces the program's files.
 # -Open: the installer opens the main window when it's done (the menu's Check for a new version).
+# What the installer did is in update-logs\installer.log.
 function Install-WaitingUpdate([string]$Root = $AppRoot, [switch]$Open) {
     $file = Get-WaitingUpdate $Root
     if (-not $file) { return }
+    $logs = Join-Path (Get-DataFolder $Root) 'update-logs'
+    New-Item -ItemType Directory -Force -Path $logs | Out-Null
     Write-Host "Installing the new version of Update Windows ($(Split-Path $file -Leaf))..."
-    $options = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') + $(if ($Open) { '/OPENAFTER=1' })
+    $options = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$(Join-Path $logs 'installer.log')`"") + $(if ($Open) { '/OPENAFTER=1' })
     Start-Process $file -ArgumentList $options
+}
+
+# ----- What Home says about the version -----
+
+function Get-SeenVersionPath([string]$Root) { Join-Path (Get-DataFolder $Root) 'update-logs\state\seen-version.txt' }
+
+# This version's news was seen, or isn't wanted.
+function Set-VersionSeen([string]$Root) {
+    $file = Get-SeenVersionPath $Root
+    New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+    Set-Content -LiteralPath $file -Value (Get-AppVersion $Root) -Encoding UTF8
+}
+
+# Something about the version to say on Home, or $null: @{ Kind; Title; Help }. 'waiting': a downloaded version
+# that didn't get installed. 'updated': this version is new since the last time.
+function Get-VersionNotice([string]$Root) {
+    $now = Get-AppVersion $Root
+    if (-not $now -or (Test-FirstStart $Root)) { return $null }
+    $file = Get-WaitingUpdate $Root
+    # Not while it's being installed, or a run that installs it at its end is going on.
+    if ($file -and -not (Get-Process -Name "$([IO.Path]::GetFileNameWithoutExtension($file))*" -ErrorAction SilentlyContinue) -and -not (Test-RunInProgress)) {
+        $new = [IO.Path]::GetFileNameWithoutExtension($file) -replace '^UpdateWindows-Setup-'
+        return @{ Kind = 'waiting'; Title = "Version $new of Update Windows was not installed"; Help = "You still have version $now, and it works. Try again now, or the next full run does." }
+    }
+    # Written by the first page, which a PC used before 1.2.0 may only have.
+    $seen = ''
+    foreach ($f in (Get-SeenVersionPath $Root), (Get-FirstStartMark $Root)) { if (Test-Path -LiteralPath $f) { $seen = "$(Get-Content -LiteralPath $f -TotalCount 1)".Trim(); break } }
+    if ($seen -ne $now) { @{ Kind = 'updated'; Title = "This is version $now of Update Windows"; Help = 'It changed since you last looked.' } }
 }

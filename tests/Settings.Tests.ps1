@@ -550,6 +550,16 @@ Describe 'Menu' {
             $ui.Status.Text | Should -BeLike 'Off: updates run only when you start them.*'
             $ui.Backups.Text | Should -BeLike 'Driver backups: 2*'
         }
+        It 'says at the top of Home that this version is new, until that is hidden' {
+            Mock Get-VersionNotice { @{ Kind = 'updated'; Title = 'This is version 9'; Help = 'x' } }
+            Mock Set-VersionSeen { }
+            Update-MenuForm $ui
+            $ui.Notice.Children.Count | Should -Be 1
+            $hide = $ui.Notice.Children[0].Child.Children | Where-Object { $_ -is [Windows.Controls.StackPanel] -and $_.Orientation -eq 'Horizontal' } | ForEach-Object { $_.Children } | Where-Object { $_ -is [Windows.Controls.Button] } | Select-Object -Last 1
+            Invoke-Click $hide
+            Should -Invoke Set-VersionSeen -Times 1 -Exactly
+            $ui.Notice.Children.Count | Should -Be 0
+        }
         It 'says when a run is going on, how far it is, and starts no other' {
             Mock Test-RunInProgress { $true }
             Mock Get-RunProgress { $null }
@@ -595,7 +605,7 @@ Describe 'Menu' {
             "$($ui.Found.Visibility)" | Should -Be 'Visible'
             "$($ui.Pages['Home'].Visibility)" | Should -Be 'Collapsed'
             @($ui.Found.Children | ForEach-Object Tag) | Should -Contain 'olddrivers'
-            foreach ($i in Get-MenuItems $false) { Test-MenuOpens $i | Should -Be ($i.Key -in 'unused', 'duplicates', 'biggest', 'olddrivers', 'cleanups', 'report', 'history', 'month', 'reports', 'compare', 'logs', 'undo', 'restore', 'reinstall', 'startup', 'settings') -Because $i.Key }
+            foreach ($i in Get-MenuItems $false) { Test-MenuOpens $i | Should -Be ($i.Key -in 'unused', 'duplicates', 'biggest', 'olddrivers', 'cleanups', 'report', 'history', 'month', 'reports', 'compare', 'logs', 'undo', 'restore', 'reinstall', 'startup', 'settings', 'whatsnew') -Because $i.Key }
             $ui.Search.Text = 'no such words here xyz'
             $ui.Found.Children[0].Text | Should -Be 'Nothing found'
             $ui.Search.Text = ''

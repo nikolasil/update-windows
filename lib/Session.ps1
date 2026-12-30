@@ -56,11 +56,23 @@ function Start-App([string]$Root, [string[]]$Options) {
     Start-Process $c.File @how
 }
 
+# Opens a file, shortcut or address the way a double-click does. From an administrator's window, what it starts
+# would be administrator too; the desktop (explorer.exe) starts it as you.
+function Open-AsUser([string]$Path) {
+    if (Test-IsAdmin) { Start-Process explorer.exe -ArgumentList "`"$Path`"" } else { Start-Process $Path }
+}
+
 # After an update (the installer runs update.ps1 -AfterInstall): what an older version set up for this copy starts
 # it the way this version does. Only what is there; nothing new is added.
-function Update-OwnSetup([string]$Root, [hashtable]$Settings) {
+function Update-OwnSetup([string]$Root) {
     $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-    if ($task -and (Test-AppCommand "$(@($task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' ')" $Root)) { Register-UpdateTask (Join-Path $Root 'update.ps1') $Settings }
+    if ($task -and (Test-AppCommand "$(@($task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' ')" $Root)) {
+        # Only what it starts: its days, its account and whether it's switched off stay.
+        $c = Get-AppCommand $Root '-Unattended'
+        if (@($task.Actions)[0].Execute -ne $c.File -or @($task.Actions)[0].Arguments -ne $c.Arguments) {
+            Set-ScheduledTask -TaskName $TaskName -Action (New-ScheduledTaskAction -Execute $c.File -WorkingDirectory $Root -Argument $c.Arguments) | Out-Null
+        }
+    }
     foreach ($which in 'Desktop', 'Tray') {
         $path = (Get-ShortcutPaths)[$which]
         if (-not (Test-Path -LiteralPath $path)) { continue }
@@ -489,10 +501,12 @@ function Test-EventSource([string]$Source) {
     try { [Diagnostics.EventLog]::SourceExists($Source) } catch { $false }
 }
 
-# The running copies of this script that stay open: the tray icon and the morning summary's waiter.
-function Get-ScriptProcesses([string]$ScriptPath) {
+# The running copies of this script that stay open: the tray icon and the morning summary's waiter, and with
+# -Windows its windows.
+function Get-ScriptProcesses([string]$ScriptPath, [switch]$Windows) {
+    $which = if ($Windows) { ' -(Tray|MorningSummary|Window|Menu|Settings|EditSettings)\b' } else { ' -(Tray|MorningSummary)\b' }
     @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
-        $_.ProcessId -ne $PID -and "$($_.CommandLine)".IndexOf($ScriptPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and "$($_.CommandLine)" -match ' -(Tray|MorningSummary)\b'
+        $_.ProcessId -ne $PID -and "$($_.CommandLine)".IndexOf($ScriptPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and "$($_.CommandLine)" -match $which
     })
 }
 
@@ -553,7 +567,11 @@ function Invoke-Uninstall([string]$Root, [string]$LogRoot, [switch]$Quiet) {
     } else {
         Write-Host 'Nothing is set up outside this folder (no schedule, shortcuts, tray icon, links or Event Log source).'
     }
-    if ($Quiet) { return }
+    if ($Quiet) {
+        # The program goes too: a window left open would have buttons that start what is gone.
+        foreach ($p in Get-ScriptProcesses (Join-Path $Root 'update.ps1') -Windows) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+        return
+    }
     if (Test-Path -LiteralPath $LogRoot) {
         Write-Host ''
         $size = Format-Size (Get-RunDataSize @(Get-Item -LiteralPath $LogRoot))

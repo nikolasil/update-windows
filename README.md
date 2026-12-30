@@ -1,4 +1,4 @@
-# update-windows
+# Update Windows
 
 Keeps this PC up to date and keeps an eye on it. One run updates Windows and every package manager
 on the PC, checks the PC's health and security, cleans up, and writes a report of what changed.
@@ -10,33 +10,25 @@ on the PC, checks the PC's health and security, cleans up, and writes a report o
 - [Scheduled runs](#scheduled-runs)
 - [Before and during a run](#before-and-during-a-run)
 - [Reports and alerts](#reports-and-alerts)
-- [Command line](#command-line)
+- [Using the code instead](#using-the-code-instead), [command line](#command-line)
 - [Versions](#versions)
 - [Layout](#layout), [suggested steps](#suggested-steps-for-new-tools), [adding a step](#adding-a-step), [tests](#tests)
 
 ## Getting started
 
-**Install it:** download `UpdateWindows-Setup-<version>.exe` from the
-[newest release](https://github.com/nikolasil/update-windows/releases/latest) and open it. It isn't signed yet,
-so Windows may say "Windows protected your PC": choose *More info*, then *Run anyway*. It's then in the Start menu
-as **Update Windows**. The first time, it says what a run does and asks what you want; nothing runs by itself
-until you say so. Settings and reports are in `%LOCALAPPDATA%\Update Windows`. New versions install themselves
-(see [Versions](#versions)), and Windows' Settings > Apps removes it.
+1. **[Download the newest version](https://github.com/nikolasil/update-windows/releases/latest)**: under *Assets*,
+   the file that starts with `UpdateWindows-Setup`.
+2. Open it. It's free and not signed, so Windows doesn't know its publisher and may say "Windows protected your PC":
+   choose *More info*, then *Run anyway*. Only do that for a file from the page above.
+3. Open **Update Windows** from the Start menu. It says what a run does and asks what you want; nothing runs by itself
+   until you say so.
+
+Each run looks for a newer version and installs it when the run is over. To look yourself: **This tool > Check for a new
+version**, or download the newest installer and open it (see [Versions](#versions)). Settings and reports stay; they are in
+`%LOCALAPPDATA%\Update Windows`. Windows' Settings > Apps removes the program.
 
 Windows 10 (1809) or later. The account that approves the admin question must be your own: with another
 administrator's account, the settings and reports are in that account's folder.
-
-**Or use the code:** clone the repository and double-click one of these. Its settings and reports then stay in
-that folder.
-
-| Double-click | What it does |
-|---|---|
-| `update.cmd` | Update everything now. Asks for admin rights once, shows each step in a window, and a notification at the end (click it for the report). |
-| `menu.cmd` | A window with everything: runs, reports, cleanup tools, settings. |
-| `settings.cmd` | Change the settings in a window. |
-| `enable-schedule.cmd` / `disable-schedule.cmd` | Switch the scheduled runs on or off (Sunday 03:00 by default). |
-| `tray.cmd` | A mark by the clock: how the last run went, or that one is going on. Click it for a small panel. |
-| `uninstall.cmd` | Removes what it set up on this PC: the scheduled runs, the shortcuts, the tray icon, the reports' Go back links and the Event Log source. Lists them and asks first; then offers to move `update-logs\` to the Recycle Bin. Delete the folder afterwards. Also in the menu (This tool). |
 
 Logs, reports and history go to `update-logs\`.
 
@@ -117,7 +109,7 @@ the menu's **What cleanup removed** (on Clean up) opens the last one.
 
 ## The menu
 
-`menu.cmd` opens a window with its pages at the left, and a box to find a task by its words. Runs
+**Update Windows** in the Start menu (`menu.cmd` in a copy of the code) opens a window with its pages at the left, and a box to find a task by its words. Runs
 open in a window of their own that shows each step, and what it prints under **Show details**. You can
 close it: the run goes on, and **Show the run** opens it again. No terminal shows; only `update.cmd` with
 options runs in one, because it was typed there.
@@ -183,7 +175,7 @@ so it may be today's run's).
 
 ## The tray icon
 
-`tray.cmd` (or "Tray icon at sign-in" in the menu, which also starts it at sign-in) puts a mark by the
+**Tray icon at sign-in**, on the This tool page (or `tray.cmd`, only for now), puts a mark by the
 clock for how the last run went: a green circle with a tick (all OK), a yellow triangle (warnings), a
 red square with a cross (a step failed), a blue arrow going round (a run is going on) or a grey ring
 (no runs yet). Point at it for the health score and the last run, or the step a run is on.
@@ -203,7 +195,7 @@ It runs without admin rights; what needs them asks for them. The arrow keys, Tab
 
 ## Settings
 
-`settings.cmd` opens every setting, in sections at the left, each with what it does, what its
+**Settings** (or `settings.cmd`) opens every setting, in sections at the left, each with what it does, what its
 value means and what 0 or off does. Type in
 **Find a setting** to show only the settings with those words, from every section. **Save** writes
 what you changed to `settings.local.psd1` (this PC only, not committed); `settings.psd1` keeps the
@@ -224,7 +216,7 @@ value that doesn't fit (`MinFreeSpaceGB = 'ten'`) is reported and the earlier on
 
 ## Scheduled runs
 
-`enable-schedule.cmd` adds a Task Scheduler task (`Update Windows (update-windows)`) that runs
+**Scheduled runs**, on the This tool page (or `enable-schedule.cmd`), adds a Task Scheduler task (`Update Windows (update-windows)`) that runs
 `update.ps1 -Unattended` as administrator on `ScheduleDays` at `ScheduleTime`. It runs while you're
 signed in, wakes the PC from sleep, and doesn't start on battery; if the PC was off, it runs as soon
 as possible afterwards. Run `enable-schedule.cmd` again after changing those settings.
@@ -296,6 +288,20 @@ say so, with the line of its output that most likely says why.
   driver (`DriverBackupsSkipGraphics`). To put them back, unzip `drivers.zip` there, then:
   `pnputil /add-driver "update-logs\Driver backups\<date>\*.inf" /subdirs /install`.
 
+## Using the code instead
+
+Clone the repository and double-click one of these. Its settings and reports then stay in
+that folder.
+
+| Double-click | What it does |
+|---|---|
+| `update.cmd` | Update everything now. Asks for admin rights once, shows each step in a window, and a notification at the end (click it for the report). |
+| `menu.cmd` | A window with everything: runs, reports, cleanup tools, settings. |
+| `settings.cmd` | Change the settings in a window. |
+| `enable-schedule.cmd` / `disable-schedule.cmd` | Switch the scheduled runs on or off (Sunday 03:00 by default). |
+| `tray.cmd` | A mark by the clock: how the last run went, or that one is going on. Click it for a small panel. |
+| `uninstall.cmd` | Removes what it set up on this PC: the scheduled runs, the shortcuts, the tray icon, the reports' Go back links and the Event Log source. Lists them and asks first; then offers to move `update-logs\` to the Recycle Bin. Delete the folder afterwards. Also in the menu (This tool). |
+
 ## Command line
 
 ```powershell
@@ -322,13 +328,14 @@ and `-Doctor` show it.
 
 - **An installed copy** looks for a newer release at each run, downloads its installer to its own folder in Program
   Files, compares it with the checksum GitHub lists, and installs it when the run is over. A tray icon that is
-  running starts again as the new version.
+  running starts again as the new version, and Home says that it's new. When installing fails, the version before is
+  put back, and Home says so (`update-logs\installer.log` has the details).
 - **A git clone** is pulled instead, when none of its files were changed; it's used from the next run.
 
 To release one: raise `VERSION` and describe it in `CHANGELOG.md` in a pull request. When that is merged, GitHub runs
 the tests, builds the installer, installs and uninstalls it on a test machine, and publishes the release. Pull
 requests build and test the installer too, but never publish. `installer\Build.ps1` builds it here (it needs Inno
-Setup 6).
+Setup 6.7).
 
 ## Layout
 

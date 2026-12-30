@@ -11,8 +11,10 @@ $ErrorActionPreference = 'Stop'
 $setup = Get-Item -LiteralPath (Join-Path $root "dist\UpdateWindows-Setup-$version.exe")
 $notes = Get-ReleaseNotes (Join-Path $root 'CHANGELOG.md') $version
 $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLower()
-$notes += "`n`n### Installing it`n`nDownload **$($setup.Name)** below and open it. It isn't signed yet, so Windows may say " +
-    "**Windows protected your PC**: choose *More info*, then *Run anyway*. To check that you have the real file, compare its SHA-256 " +
+$notes = "**To install or update:** download **$($setup.Name)** under Assets below and open it. Your settings and reports stay.`n`n$notes"
+$notes += "`n`n### If Windows warns you`n`nUpdate Windows is free and not signed, so Windows doesn't know its publisher. If it says " +
+    "**Windows protected your PC**, choose *More info*, then *Run anyway*. Only do that for a file from this page. " +
+    "To check that you have the real file, compare its SHA-256 " +
     "(``Get-FileHash $($setup.Name)`` in PowerShell):`n`n``````text`n$hash`n``````"
 $file = Join-Path ([IO.Path]::GetTempPath()) 'release-notes.md'
 [IO.File]::WriteAllText($file, $notes, (New-Object Text.UTF8Encoding($false)))

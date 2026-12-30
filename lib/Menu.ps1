@@ -112,6 +112,9 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
         @{ Key = 'newversion'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE896; Title = 'Check for a new version'; Button = 'Check'; Yes = 'Install'
            Label = 'Check for a new version'; Action = 'NewVersion'
            Help = "Looks for a newer Update Windows, and asks before installing it. This is version $(Get-AppVersion). Full runs look for one too." }
+        @{ Key = 'whatsnew'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE781; Title = "What's new"
+           Label = "What's new"; Action = 'WhatsNew'
+           Help = 'What changed in each version. Opens the page on GitHub in your browser.' }
         @{ Key = 'doctor'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE95E; Title = 'Check this setup'; Button = 'Check'
            Label = 'Check this setup'; Action = 'Doctor'
            Help = "When runs don't work: looks at the internet, the schedule, the settings, the free space and more, and says in a window what to do. Changes nothing." }
@@ -183,13 +186,15 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
             if (-not (Test-Installed $Root)) { return "$out This copy wasn't made by the installer: get the new version with git pull, in $Root" }
             if (-not $release.Url) { return "$out Its installer can't be downloaded yet: try again in a few minutes." }
             if (Test-RunInProgress) { return "$out A run is going on: try again once it has finished." }
-            if (-not (& $AskYesNo "$out Install it now?`n`nThis window closes, and opens again by itself in about a minute. Your settings and reports stay.")) { return $null }
+            $news = if ($release.News.Count) { "`n`nWhat's new:`n$(($release.News | ForEach-Object { "- $_" }) -join "`n")" }
+            if (-not (& $AskYesNo "$out$news`n`nInstall it now? This window closes, and opens again by itself in about a minute. Your settings and reports stay.")) { return $null }
             Set-UiWait $true
             try { [void](Save-Release $release $Root) } catch { return "Version $($release.Version) was not installed: $_" }
             finally { Set-UiWait $false }
             Install-WaitingUpdate $Root -Open
             $script:MenuCloses = $true
         }
+        'WhatsNew' { Open-AsUser $ReleasePage; Set-VersionSeen $Root }
         'Schedule' { Register-UpdateTask $script $Run.Settings }
         'Unschedule' { [void](Unregister-UpdateTask) }
         'Uninstall' {
@@ -569,7 +574,8 @@ function Add-MenuHome($Ui) {
     $run = Add-MenuRunCard $Ui
     $run.Margin = '0,14,0,16'
     $Ui.HomeBody = New-Object Windows.Controls.StackPanel
-    foreach ($c in $headRow, $Ui.LastRun, $Ui.HomeActions, $Ui.HomeNote, $run, $Ui.HomeBody) { [void]$page.Children.Add($c) }
+    $Ui.Notice = New-Object Windows.Controls.StackPanel   # Set-MenuNotice
+    foreach ($c in $Ui.Notice, $headRow, $Ui.LastRun, $Ui.HomeActions, $Ui.HomeNote, $run, $Ui.HomeBody) { [void]$page.Children.Add($c) }
 }
 
 # The steps to tick, on the Update page.
@@ -804,6 +810,7 @@ function Get-MenuData($Ui) {
         Backups = "$(Get-DriverBackupsText $Run.LogRoot)"
         Running = $running; Progress = $(if ($running) { Get-RunProgress $Run.LogRoot })
         LastRunText = $c.LastRunText; LastSteps = $c.LastSteps; LastUpdates = $c.LastUpdates
+        Notice = Get-VersionNotice $Ui.Root
         Tips = $c.Tips; Facts = $c.Facts; Dashboard = $c.Dashboard; Advice = $c.Advice
     }
 }
@@ -874,10 +881,35 @@ function Set-MenuView($Ui, [hashtable]$Data) {
     } else { 'Press Update everything: the first run also checks the PC, and what it finds shows here.' }
     $Ui.LastRun.ToolTip = if ($d.LastRun) { $Data.LastRunText }
 
+    Set-MenuNotice $Ui $Data.Notice
     # The rest of Home is made again only when it changed, so the keyboard's place in it isn't lost.
     $Ui.HomeData = $Data
     $shown = "$(ConvertTo-Json @($d.Health, $d.Fresh, $d.LastRun, $d.Problems, $d.Drives, $Data.Advice) -Depth 5 -Compress) $($Data.NextRun) $($Data.Scheduled) $($Ui.AllProblems) $((Get-Date).Date.Ticks)"
     if ($shown -ne $Ui.HomeShown) { $Ui.HomeShown = $shown; Set-MenuHome $Ui $Data }
+}
+
+# At the top of Home: that this version is new, or that a new one wasn't installed (Get-VersionNotice).
+function Set-MenuNotice($Ui, $Notice) {
+    $shown = if ($Notice) { "$($Notice.Kind) $($Notice.Title)" } else { '' }
+    if ($shown -eq "$($Ui.NoticeShown)") { return }
+    $Ui.NoticeShown = $shown
+    $Ui.Notice.Children.Clear()
+    if (-not $Notice) { return }
+    $row = New-Object Windows.Controls.StackPanel
+    $row.Orientation = 'Horizontal'
+    $do = New-UiButton $(if ($Notice.Kind -eq 'waiting') { 'Try again' } else { "See what's new" })
+    $do.Tag = if ($Notice.Kind -eq 'waiting') { 'newversion' } else { 'whatsnew' }
+    Add-UiHandler $do 'Click' { param($Source) Invoke-MenuKey (Get-UiRoot $Source) $Source.Tag } 'Menu'
+    [void]$row.Children.Add($do)
+    if ($Notice.Kind -eq 'updated') {
+        $hide = New-UiButton 'Hide'
+        $hide.Margin = '8,0,0,0'
+        Add-UiHandler $hide 'Click' { param($Source) $ui = Get-UiRoot $Source; Set-VersionSeen $ui.Root; Set-MenuNotice $ui $null } 'Menu'
+        [void]$row.Children.Add($hide)
+    }
+    $card = New-UiCard -Icon $(if ($Notice.Kind -eq 'waiting') { 0xE7BA } else { 0xE781 }) -Title $Notice.Title -Help $Notice.Help -Control $row
+    $card.Root.Margin = '0,0,0,16'
+    [void]$Ui.Notice.Children.Add($card.Root)
 }
 
 # The health card, what needs a look, the drives and the next run.
