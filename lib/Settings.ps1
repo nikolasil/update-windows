@@ -143,6 +143,7 @@ function Add-LocalSettingItems([string]$Root, [string]$Name, [string[]]$Items) {
     $mainPath = Join-Path $Root 'settings.psd1'; $localPath = Get-LocalSettingsPath $Root
     $base = Read-Settings $mainPath $null
     $values = Read-Settings $mainPath $localPath
+    if ($SettingsUnreadable) { throw "$SettingsUnreadable Correct the file, or open the settings and save them again." }
     $list = @(@($values[$Name]) + @($Items) | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim() } | Select-Object -Unique)
     $values[$Name] = [string[]]$list
     [void](Save-LocalSettings $localPath $values $base)
@@ -151,7 +152,8 @@ function Add-LocalSettingItems([string]$Root, [string]$Name, [string[]]$Items) {
 
 # Writes settings.local.psd1 with the settings in $Values that differ from $Base (settings.psd1 and
 # the defaults); the rest keep following settings.psd1. Returns the names written. $Comment: the
-# lines at the top (the settings window's Export writes its own).
+# lines at the top (the settings window's Export writes its own). A file there that can't be read (a typing
+# mistake) is first copied to <file>.broken-<time>; when that fails, nothing is written.
 function Save-LocalSettings([string]$Path, [System.Collections.IDictionary]$Values, [hashtable]$Base,
                             [string[]]$Comment = @('# Settings for this PC only: they override settings.psd1 and are not committed to git.',
                                                    '# Written by the settings window (settings.cmd); editing it by hand works too.')) {
@@ -159,6 +161,10 @@ function Save-LocalSettings([string]$Path, [System.Collections.IDictionary]$Valu
     $lines = @($Comment) + '@{'
     foreach ($k in $changed) { $lines += "    $k = $(ConvertTo-SettingText $Values[$k])" }
     $lines += '}'
+    if (Test-Path -LiteralPath $Path) {
+        $readable = try { [void](Import-PowerShellDataFile -LiteralPath $Path -ErrorAction Stop); $true } catch { $false }
+        if (-not $readable) { Copy-Item -LiteralPath $Path -Destination "$Path.broken-$((Get-Date).ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture))" -ErrorAction Stop }
+    }
     Write-FileSafely $Path $lines
     $changed
 }

@@ -201,7 +201,7 @@ Describe 'Settings window' {
         $ui.Editors.RestartWhenNeeded.Control.SelectedItem = 'Restart by itself'
         $ui.Editors.MinFreeSpaceGB.Control.Text = ' 25 '
         $ui.Editors.WingetExclude.Control.Text = "Foo.Bar`r`n`r`n  Baz.Qux  "
-        $ui.Editors.WindowsUpdateSkipKBs.Control.Text = 'KB1'
+        $ui.Editors.WindowsUpdateSkipKBs.Control.Text = 'KB5034441'
         $e = $ui.Editors.StepTimeouts
         Invoke-Click $e.AddButton; Invoke-Click $e.AddButton; Invoke-Click $e.AddButton
         $rows = @($e.Control.Children | ForEach-Object { $_.Tag })
@@ -504,6 +504,8 @@ Describe 'Menu' {
             @($ui.Nav.Keys) | Sort-Object | Should -Be ('Clean up', 'Fix and go back', 'Home', 'Reports', 'This tool', 'Update')
             Invoke-Click $ui.Nav['Reports']
             @($ui.Pages.Keys | Where-Object { "$($ui.Pages[$_].Visibility)" -eq 'Visible' }) | Should -Be @('Reports')
+            $ui.Nav['Update'].IsChecked = $true   # picked without a click
+            $ui.Page | Should -Be 'Update'
             Set-MenuPage $ui 'Home'
             $ui.Nav['Home'].IsChecked | Should -BeTrue
             $ui.Nav['Reports'].IsChecked | Should -BeFalse
@@ -532,7 +534,7 @@ Describe 'Menu' {
         }
         It 'keeps the schedule''s switch where it was clicked to until the schedule changed' {
             Mock Invoke-MenuItem { }
-            Invoke-Click $ui.Buttons['schedule']
+            $ui.Buttons['schedule'].IsChecked = $true   # as a screen reader does: no click
             Should -Invoke Invoke-MenuItem -Times 1 -Exactly -ParameterFilter { $Item.Key -eq 'schedule' -and $Item.Action -eq 'Schedule' }
             $ui.Buttons['schedule'].IsChecked | Should -BeTrue
             $ui.Pending['schedule'].Until = (Get-Date).AddSeconds(-1)   # it didn't happen
@@ -941,7 +943,7 @@ Describe 'More menu windows' {
             [pscustomobject]@{ Name = 'OneDrive'; Where = 'Run (you)'; Command = 'onedrive.exe'; Enabled = $false }
         )
         $ui = New-StartupAppsForm $apps
-        $ui.Summary.Text | Should -BeLike '1 of 2 start with Windows*'
+        $ui.Summary.Text | Should -BeLike '1 of the 2 listed here start with Windows*'
         @($ui.List.Items | ForEach-Object Ticked) | Should -Be @($true, $false)
         Get-StartupChanges $ui.Rows | Should -BeNullOrEmpty
         $ui.ApplyButton.IsEnabled | Should -BeFalse
@@ -1065,6 +1067,7 @@ Describe 'Biggest files window' {
     }
     It 'looks at the drive picked, and opens the folder of the file picked, also after sorting' {
         Mock Get-CimInstance { [pscustomobject]@{ DeviceID = 'X:'; Size = 1 }, [pscustomobject]@{ DeviceID = 'Y:'; Size = 1 } }
+        Mock Invoke-UiJob { & $Command @Parameters }
         Mock Get-BiggestFiles { [pscustomobject]@{ Path = "${Root}a\small.bin"; Bytes = 1GB; Modified = $null }, [pscustomobject]@{ Path = "${Root}b\big.bin"; Bytes = 20GB; Modified = $null } }
         Mock Show-FileInExplorer { }
         Mock Write-WindowError { }
@@ -1151,6 +1154,8 @@ Describe 'Acting on what is ticked' {
                 [pscustomobject]@{ Name = $a[0]; Bytes = $a[1] * 1GB; LastUsed = '2026-01-01'; Uninstall = "$($a[0]).exe /remove"; Key = $key }
             })
             Save-UnusedAppsState $root @{ Run = '2026-12-04 03:00'; Days = 90; Since = '2025-01-14'; Apps = $apps }
+            Mock Get-CurrentUninstall { @{ Text = "$($App.Uninstall)"; User = $script:forUser } }
+            $script:forUser = $false
             Mock Start-Uninstall { $script:did += "uninstall: $($Command.File) $($Command.Arguments)"; Remove-Item (Join-Path $Run.LogRoot ($Command.File -replace 'exe$', 'key')) }
         }
         It 'uninstalls the ticked ones, each after its question, and a restore point first' {
@@ -1170,10 +1175,18 @@ Describe 'Acting on what is ticked' {
             }
             Show-UnusedApps $RepoRoot | Should -BeNullOrEmpty
             $script:shown | Should -Be @('Zebra,Mango,Apple,Berry', 'Apple,Berry,Mango,Zebra', 'Berry,Zebra', 0, 'Berry')
-            $script:asked | Should -Be @('Apple', 'Mango', 'Zebra' | ForEach-Object { "Uninstall $_ ($(Format-Size (@{ Apple = 5GB; Mango = 7GB; Zebra = 9GB }[$_])))?`n`nIts own uninstaller opens: follow it there. To get the app back you'd install it again." })
+            $script:asked | Should -Be @('Apple', 'Mango', 'Zebra' | ForEach-Object { "Uninstall $_ ($(Format-Size (@{ Apple = 5GB; Mango = 7GB; Zebra = 9GB }[$_])))?`n`nIts own uninstaller opens: follow it there. It starts $_.exe. To get the app back you'd install it again." })
             $script:did | Should -Be @('restore point: uninstalling Apple', 'uninstall: Apple.exe /remove', 'uninstall: Mango.exe /remove', 'says: Uninstalled: Apple, Mango.',
                                        'restore point: uninstalling Zebra', 'uninstall: Zebra.exe /remove', 'says: Uninstalled: Zebra.')
             @((Read-UnusedAppsState $Run.LogRoot).Apps | ForEach-Object Name) | Should -Be @('Berry')
+        }
+        It "opens Windows' own list for an app installed for one user" {
+            $script:forUser = $true
+            Mock Open-AsUser { $script:did += "opens: $Path" }
+            Mock Show-UiWindow { Set-ShownTicks $Ui 0; Invoke-Click $Ui.UninstallButton; $Ui.Window.Close() }
+            Show-UnusedApps $RepoRoot | Should -BeNullOrEmpty
+            $script:did[0] | Should -Be 'opens: ms-settings:appsfeatures'
+            @($script:did | Where-Object { $_ -like 'uninstall:*' }) | Should -BeNullOrEmpty
         }
         It 'uninstalls nothing when the answer is <Answer>' -ForEach @(@{ Answer = 'No'; Questions = 2 }, @{ Answer = 'Cancel'; Questions = 1 }) {
             $script:answer = $Answer
@@ -1237,6 +1250,7 @@ Describe 'Acting on what is ticked' {
             [pscustomobject]@{ Bytes = 1GB; Count = 3; Wasted = 2GB; Paths = @('D:\c\x.mov', 'D:\a\x.mov', 'D:\b\x.mov') }
             [pscustomobject]@{ Bytes = 5GB; Count = 2; Wasted = 5GB; Paths = @('D:\z\y.iso', 'D:\d\y.iso') }) })
         Mock Remove-FileToRecycleBin { $script:did += "recycle: $Path" }
+        Mock Invoke-UiJob { }
         Mock Select-GroupsWithoutCopy { }     # these files aren't real; the tests below use real ones
         Mock Show-UiWindow {
             Set-UiSort $Ui 0                      # by path: a, b, c (x.mov), d, z (y.iso)
@@ -1265,6 +1279,14 @@ Describe 'Acting on what is ticked' {
             $script:copies = @('one.bin', 'two.bin' | ForEach-Object { $f = Join-Path $LogRoot $_; Set-Content $f 'x'; $f })
             Save-StepState 'duplicate-files' ([pscustomobject]@{ Run = '2026-12-04T12:45:00'; Groups = @([pscustomobject]@{ Bytes = 1GB; Count = 2; Wasted = 1GB; Paths = $script:copies }) })
             Mock Remove-FileToRecycleBin { $script:did += "recycle: $Path"; Remove-Item -LiteralPath $Path }
+        }
+        It "stays when the copy that's kept turns out to be another file" {
+            Set-Content $script:copies[1] 'y'
+            Mock Show-UiWindow { Set-ShownTicks $Ui 0; Invoke-Click $Ui.RemoveButton; $Ui.Window.Close() }
+            Show-DuplicateFiles | Should -BeNullOrEmpty
+            @($script:did | Where-Object { $_ -like 'recycle*' }) | Should -BeNullOrEmpty
+            $script:did[0] | Should -BeLike 'says: Sent 0 copies*not the same as the copy you keep*'
+            Test-Path $script:copies[0] | Should -BeTrue
         }
         It 'stays when the list could not be saved: the table drops the pair, and it says so' {
             Mock Save-StepState { throw 'the file is open elsewhere' }
@@ -1480,6 +1502,11 @@ Describe 'Dashboard' {
     It 'says when nothing needs a look, and when the last run was long ago' {
         Get-MenuHeadline @{ LastRun = (Get-Date).ToString('yyyy-MM-dd HH:mm'); Problems = @() } | Should -Be 'Everything is fine'
         Get-MenuHeadline @{ LastRun = '2020-01-01 03:00'; Problems = @() } | Should -Be 'No run in the last 30 days'
+        $new = @{ LastRun = (Get-Date).ToString('yyyy-MM-dd HH:mm'); Problems = @(); NotChecked = @('Security', 'Drives') }
+        Get-MenuHeadline $new | Should -Be 'Not everything has been checked yet'
+        (Get-MenuHeadlineTone $new).Tone | Should -Be 'Text2'
+        # Areas whose checks are all left out for good don't count.
+        Get-UncheckedAreas @{ 'Backups' = 'OK' } @{ DisabledSteps = @('Windows status') } | Should -Be @('Security', 'Drives')
         (Get-MenuHeadlineTone @{ LastRun = (Get-Date).ToString('yyyy-MM-dd HH:mm'); Problems = @() }).Tone | Should -Be 'Good'
         (Get-MenuHeadlineTone @{ LastRun = '2020-01-01 03:00'; Problems = @() }).Tone | Should -Be 'Warning'
         (Get-MenuHeadlineTone @{ LastRun = '2020-01-01 03:00'; Problems = @([pscustomobject]@{ Status = 'FAILED (x)' }) }).Tone | Should -Be 'Bad'
@@ -1559,6 +1586,19 @@ Describe 'Settings search, Gaming Services and safety restore points' {
         Should -Invoke New-SafetyRestorePoint -Times 1 -Exactly
         Should -Invoke Show-CommandWindow -Times 1 -Exactly
     }
+    It 'removes Gaming Services only after the Store answered, and installs it when it is gone' {
+        $lines = @((Get-GamingServicesRepairCommand) -split "`n")
+        [array]::IndexOf($lines, @($lines -like 'winget show*')[0]) | Should -BeLessThan ([array]::IndexOf($lines, @($lines -like '*Remove-AppxPackage*')[0]))
+        Get-GamingServicesRepairCommand -Install | Should -Not -BeLike '*Remove-AppxPackage*'
+        Mock New-SafetyRestorePoint { 'made' }
+        Mock Show-CommandWindow { $false }
+        $item = Get-MenuItems $false | Where-Object Action -eq 'RepairGaming'
+        Mock Get-AppxPackage { }
+        Invoke-MenuItem $item $RepoRoot @() { $true } | Should -BeNullOrEmpty
+        Should -Invoke Show-CommandWindow -Times 1 -Exactly -ParameterFilter { $Command -notlike '*Remove-AppxPackage*' }
+        Mock Get-AppxPackage { [pscustomobject]@{ Name = 'Microsoft.GamingServices' } }
+        Invoke-MenuItem $item $RepoRoot @() { $true } | Should -BeLike '*press Repair again to install it.'
+    }
     It 'makes a safety restore point only when RestorePointBeforeChanges is on' {
         Mock Enable-ComputerRestore { }
         Mock Checkpoint-Computer { }
@@ -1571,4 +1611,89 @@ Describe 'Settings search, Gaming Services and safety restore points' {
 
 Describe 'Dark theme' {
     It 'reads whether Windows uses the dark theme' { Test-DarkMode | Should -BeOfType [bool] }
+}
+
+Describe 'Saving settings without losing any' {
+    BeforeEach {
+        $root = Join-Path $TestTemp "save-$(Get-Random)"
+        New-Item -ItemType Directory -Force $root | Out-Null
+        Copy-Item (Join-Path $RepoRoot 'settings.psd1') $root
+        $local = Join-Path $root 'settings.local.psd1'
+        Mock Get-LocalSettingsPath { Join-Path $Root 'settings.local.psd1' }
+    }
+    It 'keeps a copy of a file with a typing mistake, and the menu does not write over it' {
+        Set-Content -LiteralPath $local -Value "@{ MinFreeSpaceGB = 33`n  PushNotifyUrl = 'https://x }"
+        { Add-LocalSettingItems $root 'KeepPackages' @('a.b') } | Should -Throw "*can't be read*"
+        @(Get-ChildItem $root -Filter '*.broken-*') | Should -HaveCount 0
+        $base = Read-Settings (Join-Path $root 'settings.psd1') $null
+        $values = Read-Settings (Join-Path $root 'settings.psd1') $null; $values.MinFreeSpaceGB = 44
+        [void](Save-LocalSettings $local $values $base)
+        $kept = @(Get-ChildItem $root -Filter 'settings.local.psd1.broken-*')
+        $kept | Should -HaveCount 1
+        Get-Content -LiteralPath $kept[0].FullName -Raw | Should -BeLike '*MinFreeSpaceGB = 33*'
+        (Read-Settings (Join-Path $root 'settings.psd1') $local).MinFreeSpaceGB | Should -Be 44
+    }
+    It 'keeps what the menu saved while the settings window was open' {
+        $main = Join-Path $root 'settings.psd1'
+        Set-Content -LiteralPath $local -Value "@{ KeepPackages = @('one') }"
+        $base = Read-Settings $main $null; $current = Read-Settings $main $local
+        $ui = New-SettingsForm (Get-SettingsHelp $main) $current $base @()
+        $ui.MainPath = $main; $ui.LocalPath = $local; $ui.FileValues = $current
+        [void](Add-LocalSettingItems $root 'KeepPackages' @('two'))
+        [void](Add-LocalSettingItems $root 'UnusedAppsIgnore' @('Game'))
+        Set-SettingEditor $ui.Editors['MinFreeSpaceGB'] 44
+        Set-SettingEditor $ui.Editors['KeepPackages'] @('one', 'three')
+        Update-SettingsView $ui
+        Save-SettingsForm $ui | Should -BeTrue
+        $s = Read-Settings $main $local
+        $s.MinFreeSpaceGB | Should -Be 44
+        $s.KeepPackages | Should -Be @('one', 'three', 'two')
+        $s.UnusedAppsIgnore | Should -Be @('Game')
+        $ui.Close = $true; $ui.Window.Close()
+    }
+    It 'refuses a line that would leave nothing out' {
+        $base = Read-Settings (Join-Path $root 'settings.psd1') $null
+        $ui = New-SettingsForm (Get-SettingsHelp (Join-Path $root 'settings.psd1')) $base $base @()
+        foreach ($s in @($ui.Sections.Keys)) { Show-SettingsSection $ui $s }
+        Set-SettingEditor $ui.Editors['WindowsUpdateSkipKBs'] @('KB5034441', 'the bad one')
+        $ui.Editors['WingetExclude'].Control.Text = 'Mozilla.Firefox, Git.Git'
+        $r = Get-SettingsFormValues $ui.Editors
+        @($r.Problems.Keys) | Should -Be @('WindowsUpdateSkipKBs')
+        $r.Values['WingetExclude'] | Should -Be @('Mozilla.Firefox', 'Git.Git')
+        $ui.Editors['WingetExclude'].Control.Text = 'Mozilla Firefox'
+        (Get-SettingsFormValues $ui.Editors).Problems['WingetExclude'] | Should -BeLike "needs the app's ID*"
+        $ui.Close = $true; $ui.Window.Close()
+    }
+    It 'uses the settings of now for the schedule, and the ones from before while the file is broken' {
+        $was = $Run.Settings
+        try {
+            Mock Register-UpdateTask { }
+            Mock Test-OtherAccount { $false }
+            $item = Get-MenuItems $false | Where-Object Action -eq 'Schedule'
+            Set-Content -LiteralPath $local -Value "@{ ScheduleTime = '05:15' }"
+            Invoke-MenuItem $item $root @() | Should -BeNullOrEmpty
+            Set-Content -LiteralPath $local -Value "@{ ScheduleTime = '06"
+            Invoke-MenuItem $item $root @() | Should -BeNullOrEmpty
+            Should -Invoke Register-UpdateTask -Times 2 -Exactly -ParameterFilter { $Settings.ScheduleTime -eq '05:15' }
+            Mock Test-OtherAccount { $true }
+            Invoke-MenuItem $item $root @() | Should -BeLike 'This window runs as another account*'
+            Should -Invoke Register-UpdateTask -Times 2 -Exactly
+        } finally { $Run.Settings = $was }
+    }
+}
+
+Describe 'Waiting for an uninstaller' {
+    It 'waits for the program and for the copy of itself it goes on in, with the window kept open' {
+        $script:installed = $true
+        $ui = @{ Window = @{ Content = @{ IsEnabled = $true }; IsActive = $false } }
+        Mock Set-UiBusy { }
+        Mock Update-UiNow { }
+        Mock Get-CurrentUninstall { if ($script:installed) { @{ Text = 'x' } } }
+        $script:asked = 0
+        Mock Get-CimInstance { $script:asked++; if ($script:asked -ge 2) { $script:installed = $false }; [pscustomobject]@{ ProcessId = 1 } }
+        Start-Uninstall @{ File = 'cmd.exe'; Arguments = '/c exit' } $ui @{ Name = 'x' }
+        $script:asked | Should -Be 2
+        $ui.Stays | Should -BeFalse
+        Should -Invoke Set-UiBusy -Times 2 -Exactly
+    }
 }

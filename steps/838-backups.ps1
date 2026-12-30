@@ -12,7 +12,7 @@
         if ($f.Warning) { Write-Warning $f.Warning }
         $parts = @()
         if (@($state.OneDriveFolders).Count) { $parts += "OneDrive: $(@($state.OneDriveFolders) -join ', ')" }
-        if ($state.FileHistory) { $parts += 'File History on' }
+        if ($state.FileHistory) { $parts += if ($state.FileHistoryLast) { "File History, last on $($state.FileHistoryLast.ToString('yyyy-MM-dd'))" } else { 'File History on' } }
         if ($state.SystemImage) { $parts += "system image from $($state.SystemImage.ToString('yyyy-MM-dd'))" }
         Set-StepNote $(if ($parts.Count) { $parts -join ', ' } else { 'no backups found' })
     }

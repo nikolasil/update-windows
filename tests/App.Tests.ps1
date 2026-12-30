@@ -170,9 +170,28 @@ Describe 'The first page' {
         Mock Set-Shortcut { }
         Mock Get-ScriptProcesses { }
         Mock Stop-Process { }
+        Mock Test-OtherAccount { $false }
+    }
+    It 'keeps what this copy already has, and offers no schedule under another account' {
+        $root = New-TestCopy 'again'
+        Set-Content (Join-Path $root 'settings.local.psd1') '@{ UpgradeAllPipPackages = $true; RecycleBinAgeDays = 14 }'
+        Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = 'x' } }
+        $c = Get-FirstStartChoices $root $null
+        $c.Schedule | Should -BeTrue; $c.Pip | Should -BeTrue; $c.Bin | Should -BeTrue
+        Mock Test-OtherAccount { $true }
+        $ui = New-FirstStartForm (Get-FirstStartChoices $root $null) (Get-DefaultSettings) $null
+        $ui.Schedule.IsChecked | Should -BeFalse; $ui.Schedule.IsEnabled | Should -BeFalse
+    }
+    It "schedules the other copy's time without bringing it over, and points the desktop shortcut here" {
+        $old = New-TestCopy 'old2'; $root = New-TestCopy 'moved2' -Installed
+        Set-Content (Join-Path $old 'settings.local.psd1') "@{ ScheduleDays = @('Monday'); ScheduleTime = '05:15'; MinFreeSpaceGB = 77 }"
+        Mock Test-Shortcut { $true }
+        Set-FirstStart $root @{ Bring = $false; Schedule = $true; Desktop = $true } $old
+        Should -Invoke Register-UpdateTask -Times 1 -Exactly -ParameterFilter { "$($Settings.ScheduleDays) $($Settings.ScheduleTime)" -eq 'Monday 05:15' -and $Settings.MinFreeSpaceGB -ne 77 }
+        Should -Invoke Set-Shortcut -Times 1 -Exactly -ParameterFilter { $Which -eq 'Desktop' -and -not $Remove }
     }
     It 'turns nothing risky on by itself' {
-        $c = Get-FirstStartChoices $RepoRoot $null
+        $c = Get-FirstStartChoices (New-TestCopy 'fresh') $null
         $ui = New-FirstStartForm $c (Get-DefaultSettings) $null
         $ui.Bring | Should -BeNullOrEmpty
         foreach ($k in 'Schedule', 'Desktop', 'Pip', 'Bin') { $ui[$k].IsChecked | Should -BeFalse -Because $k }

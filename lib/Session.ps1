@@ -47,6 +47,15 @@ function Test-AppCommand([string]$Command, [string]$Root) {
     $false
 }
 
+# Whether a shortcut is there and opens the copy in $Root. One that can't be read: no.
+function Test-OwnShortcut([string]$Path, [string]$Root) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $false }
+    try {
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
+        (Test-AppCommand "$($lnk.TargetPath) $($lnk.Arguments)" $Root) -or $lnk.TargetPath -eq (Join-Path $Root 'menu.cmd')
+    } catch { $false }
+}
+
 # Starts it now: a process of its own, with its own window.
 function Start-App([string]$Root, [string[]]$Options) {
     $c = Get-AppCommand $Root (ConvertTo-OptionText $Options)
@@ -84,9 +93,7 @@ function Update-OwnSetup([string]$Root) {
     }
     foreach ($which in 'Desktop', 'Tray') {
         $path = (Get-ShortcutPaths)[$which]
-        if (-not (Test-Path -LiteralPath $path)) { continue }
-        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
-        if ((Test-AppCommand "$($lnk.TargetPath) $($lnk.Arguments)" $Root) -or $lnk.TargetPath -eq (Join-Path $Root 'menu.cmd')) { Set-Shortcut $which $Root -NoStart }
+        if (Test-OwnShortcut $path $Root) { Set-Shortcut $which $Root -NoStart }
     }
 }
 
@@ -205,6 +212,7 @@ function Get-DefaultSettings {
 function Read-Settings([string]$Path, [string]$LocalPath) {
     $settings = Get-DefaultSettings
     $script:SettingProblems = @()
+    $script:SettingsUnreadable = $null   # why a file couldn't be read at all: a run doesn't start then
     foreach ($p in @($Path, $LocalPath)) {
         if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }
         $file = Split-Path $p -Leaf
@@ -216,6 +224,7 @@ function Read-Settings([string]$Path, [string]$LocalPath) {
             try { [void][Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$mistakes) } catch { }
             $where = if ($mistakes) { "there is a mistake in line $($mistakes[0].Extent.StartLineNumber), maybe a missing quote" } else { 'something in it is not a plain value, maybe text without quotes' }
             $script:SettingProblems += "Couldn't read $file ($where) - its settings are ignored."
+            $script:SettingsUnreadable = "Your settings can't be read: ${file}, $where."
             continue
         }
         foreach ($k in $fromFile.Keys) {
@@ -229,12 +238,27 @@ function Read-Settings([string]$Path, [string]$LocalPath) {
             }
         }
     }
+    # "Keep for ever" as 99999 would be a date before there were any: 100 years does it too.
+    foreach ($k in 'LogRetentionMonths', 'CompressLogsAfterMonths') { if ($settings[$k] -gt 1200) { $settings[$k] = 1200 } }
+    foreach ($k in @($settings.Keys)) { if ($k -match 'Days$' -and $settings[$k] -is [int] -and $settings[$k] -gt 36500) { $settings[$k] = 36500 } }
     $settings
 }
 
 # ----- Scheduled runs (update.cmd -Schedule / -Unschedule) -----
 
 $TaskName = 'Update Windows (update-windows)'
+
+# Whether these windows run as another account than the one signed in (a standard user who gave an
+# administrator's password). Not known (no desktop, an error) counts as the same one.
+function Test-OtherAccount {
+    try {
+        $desktop = Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$((Get-Process -Id $PID).SessionId)" -ErrorAction Stop | Select-Object -First 1
+        if (-not $desktop) { return $false }
+        $sid = (Invoke-CimMethod -InputObject $desktop -MethodName GetOwnerSid -ErrorAction Stop).Sid
+        [bool]($sid -and $sid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    } catch { $false }
+}
+function Get-OtherAccountText { "This window runs as another account ($env:USERNAME) than yours, and scheduled runs would only start while that one is signed in. Make your own account an administrator first, in Windows Settings > Accounts > Other users." }
 
 # Registers a weekly Task Scheduler task that runs update.ps1 -Unattended as administrator while
 # you're signed in (so you see its notification; the run itself is hidden), on ScheduleDays at ScheduleTime.
@@ -303,8 +327,12 @@ function Invoke-RestartIfNeeded([bool]$Needed, [hashtable]$Settings, [bool]$Unat
 # Only one run at a time: two runs would block each other's installers.
 function Enter-SingleRun {
     $script:runMutex = New-Object System.Threading.Mutex($false, 'Global\UpdateWindowsScript')
-    try { return $script:runMutex.WaitOne(0) }
-    catch {
+    try {
+        if ($script:runMutex.WaitOne(0)) { return $true }
+        # Held open it would look like a run going on for as long as this window is there.
+        $script:runMutex.Dispose(); $script:runMutex = $null
+        return $false
+    } catch {
         # The previous run crashed without releasing the lock; it's ours now.
         if ($_.Exception.InnerException -is [System.Threading.AbandonedMutexException]) { return $true }
         throw
@@ -534,7 +562,9 @@ function Get-ScriptProcesses([string]$ScriptPath, [switch]$Windows) {
 # there. Kinds: Task, Process, Shortcut, Link, EventSource.
 function Get-UninstallItems([string]$Root) {
     $script = Join-Path $Root 'update.ps1'
-    if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+    # Only what belongs to this copy: another one may have its own schedule and shortcuts.
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($task -and (Test-AppCommand "$(@($task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' ')" $Root)) {
         [pscustomobject]@{ Kind = 'Task'; Label = "The scheduled runs (Task Scheduler: $TaskName)"; Target = $TaskName }
     }
     foreach ($p in Get-ScriptProcesses $script) {
@@ -542,8 +572,8 @@ function Get-UninstallItems([string]$Root) {
         [pscustomobject]@{ Kind = 'Process'; Label = "$what (running now)"; Target = $p.ProcessId }
     }
     $shortcuts = Get-ShortcutPaths
-    if (Test-Path -LiteralPath $shortcuts.Desktop) { [pscustomobject]@{ Kind = 'Shortcut'; Label = "The 'Update Windows' shortcut on the desktop"; Target = $shortcuts.Desktop } }
-    if (Test-Path -LiteralPath $shortcuts.Tray) { [pscustomobject]@{ Kind = 'Shortcut'; Label = 'The tray icon at sign-in (a shortcut in the Startup folder)'; Target = $shortcuts.Tray } }
+    if (Test-OwnShortcut $shortcuts.Desktop $Root) { [pscustomobject]@{ Kind = 'Shortcut'; Label = "The 'Update Windows' shortcut on the desktop"; Target = $shortcuts.Desktop } }
+    if (Test-OwnShortcut $shortcuts.Tray $Root) { [pscustomobject]@{ Kind = 'Shortcut'; Label = 'The tray icon at sign-in (a shortcut in the Startup folder)'; Target = $shortcuts.Tray } }
     # Only when it opens this copy, not another one somewhere else.
     $command = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\update-windows\shell\open\command' -ErrorAction SilentlyContinue).'(default)'
     if (Test-AppCommand "$command" $Root) {

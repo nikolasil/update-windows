@@ -91,7 +91,7 @@ function Send-HealthDropAlert($Drop) {
 
 # Event log entry + push notification for a finished run.
 function Send-RunAlerts([hashtable]$Info) {
-    $failed = @($Run.Results.Keys | Where-Object { $Run.Results[$_] -notlike 'OK*' })
+    $failed = @(Get-FailedSteps)
     $warned = @($Run.Results.Keys | Where-Object { $Run.Results[$_] -eq 'OK (warnings)' })
     $text = Get-RunSummaryText
     if ($Info.Restart) { $text += "`nRestart required." }
@@ -100,8 +100,8 @@ function Send-RunAlerts([hashtable]$Info) {
     Write-RunEvent $id $text
 
     if (Test-PushWanted ([bool]$failed.Count)) {
-        $title = "$env:COMPUTERNAME updates: $(if ($failed.Count) { "$($failed.Count) failed" } else { 'done' })"
-        $body = if ($failed.Count) { ($failed | ForEach-Object { "${_}: $($Run.Results[$_])" }) -join "`n" } else { "$($Run.Results.Count) steps OK." }
+        $title = "$env:COMPUTERNAME updates: $(if ($failed.Count) { "$($failed.Count) failed" } elseif ($Run.Stopped) { 'stopped' } else { 'done' })"
+        $body = if ($failed.Count) { ($failed | ForEach-Object { "${_}: $($Run.Results[$_])" }) -join "`n" } elseif ($Run.Stopped) { Get-StoppedText } else { "$($Run.Results.Count) steps OK." }
         if ($warned.Count) { $body += "`nWarnings: $($warned -join ', ')" }
         if ($Info.Restart) { $body += "`nRestart required." }
         Send-PushNotification $title $body
@@ -163,7 +163,8 @@ function New-WeeklyDigest([datetime]$Now = (Get-Date)) {
 }
 
 # Sends the weekly digest when it's due: a Windows notification (Notifications; click it for
-# History.html) and a push notification (when PushNotifyUrl is set).
+# History.html) and a push notification (when PushNotifyUrl is set). Returns the digest when the quiet hours
+# held the notification back, for the morning summary.
 function Send-WeeklyDigest([datetime]$Now = (Get-Date)) {
     $day = "$($Run.Settings.WeeklyDigest)"
     if ($day -eq 'never') { return }
@@ -178,7 +179,8 @@ function Send-WeeklyDigest([datetime]$Now = (Get-Date)) {
         Write-Host $digest.Title -ForegroundColor Cyan
         $digest.Lines | ForEach-Object { Write-Host "  $_" }
         if ($Run.Settings.Notifications) { Show-Toast $digest.Title ($digest.Lines -join "`n") (Join-Path $Run.LogRoot 'History.html') }
-        if ($Run.Settings.PushNotifyUrl) { Send-PushNotification $digest.Title ($digest.Lines -join "`n") }
+        if ($Run.Settings.PushNotifyUrl) { [void](Send-PushNotification $digest.Title ($digest.Lines -join "`n")) }
     }
     & $save
+    if ($digest -and $Run.Settings.Notifications -and (Test-NotificationsQuiet)) { $digest }
 }

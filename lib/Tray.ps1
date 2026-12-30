@@ -321,7 +321,8 @@ function Set-TrayPanel($Ui, [hashtable]$Data) {
     $problems = @($d.Problems | Where-Object { $_ })
     $icon, $tone = if ($running) { 0xE895, 'Accent' } elseif (-not $d.LastRun) { 0xE946, 'Text2' }
                    elseif (@($problems | Where-Object { "$($_.Status)" -like 'FAILED*' }).Count) { 0xEA39, 'Bad' }
-                   elseif ($problems.Count -or [datetime]$d.LastRun -lt (Get-Date).AddDays(-30)) { 0xE7BA, 'Warning' } else { 0xEC61, 'Good' }
+                   elseif ($problems.Count -or [datetime]$d.LastRun -lt (Get-Date).AddDays(-30)) { 0xE7BA, 'Warning' }
+                   elseif (@($d.NotChecked) -contains 'Security') { 0xE946, 'Text2' } else { 0xEC61, 'Good' }
     $Ui.Mark.Text = [string][char]$icon
     Set-UiColor $Ui.Mark 'Foreground' $tone
 

@@ -2,33 +2,125 @@
 
 # ----- Duplicate files (steps\848-duplicate-files.ps1) -----
 
-# Every file of $MinBytes or more under $Root: Path, Bytes. Skips Windows' own folders, the Recycle
-# Bin, app packages and folders it can't read, and doesn't follow links. -SkipApps also skips where
-# programs and games are installed (Program Files, ProgramData, Steam, Xbox, Epic, ...): they ship
-# identical files on purpose, and those can't be deleted.
-function Get-LargeFiles([string]$Root, [double]$MinBytes, [string[]]$Skip = @(), [switch]$SkipApps) {
-    $skipNames = '^(Windows|\$Recycle\.Bin|System Volume Information|\$WinREAgent|\$SysReset|\$Windows\.~BT|\$Windows\.~WS|Recovery|WindowsApps|WinSxS|Config\.Msi)$'
-    if ($SkipApps) { $skipNames = $skipNames.TrimEnd(')$'.ToCharArray()) + '|Program Files|Program Files \(x86\)|ProgramData|steamapps|SteamLibrary|XboxGames|Epic Games|Riot Games|GOG Games|GOG Galaxy|EA Games|Ubisoft Game Launcher|Battle\.net|ModifiableWindowsApps)$' }
-    $stack = New-Object System.Collections.Generic.Stack[IO.DirectoryInfo]
-    $stack.Push((New-Object IO.DirectoryInfo $Root))
-    while ($stack.Count) {
-        $dir = $stack.Pop()
-        try { $items = $dir.GetFileSystemInfos() } catch { continue }
-        foreach ($i in $items) {
-            if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-            if ($i -is [IO.DirectoryInfo]) {
-                if ($i.Name -match $skipNames) { continue }
-                if (@($Skip | Where-Object { $i.FullName -like "$_*" }).Count) { continue }
-                $stack.Push($i)
-            } elseif ($i.Length -ge $MinBytes) {
-                [pscustomobject]@{ Path = $i.FullName; Bytes = [double]$i.Length }
-            }
-        }
+# Every file of $MinBytes or more under $Root: Path, Bytes. Skips Windows' own folders, the Recycle Bin, app packages,
+# folders it can't read, links, and OneDrive files that are only online (looking into one would download it). $Skip:
+# folders to leave out. -SkipApps also skips where programs and games are installed (Program Files, ProgramData, Steam,
+# Xbox, Epic, ...): they ship identical files on purpose, and those can't be deleted. $Stop: ends it early.
+function Get-LargeFiles([string]$Root, [double]$MinBytes, [string[]]$Skip = @(), [switch]$SkipApps, [Threading.CancellationToken]$Stop = [Threading.CancellationToken]::None) {
+    Add-LargeFilesType
+    # Your own folder can be called Windows or Recovery too: those only count at the top of the drive.
+    $top = '^(Windows|\$WinREAgent|\$SysReset|\$Windows\.~BT|\$Windows\.~WS|Recovery|Config\.Msi)$'
+    $names = '\$Recycle\.Bin|System Volume Information|WindowsApps|WinSxS'
+    if ($SkipApps) { $names += '|Program Files|Program Files \(x86\)|ProgramData|steamapps|SteamLibrary|XboxGames|Epic Games|Riot Games|GOG Games|GOG Galaxy|EA Games|Ubisoft Game Launcher|Battle\.net|ModifiableWindowsApps' }
+    foreach ($f in [UpdateWindows.LargeFiles]::Find($Root, [long]$MinBytes, $top, "^($names)$", [string[]]@($Skip | Where-Object { $_ }), $Stop)) {
+        [pscustomobject]@{ Path = $f.FullName; Bytes = [double]$f.Length }
     }
 }
 
+# Compiled, with a few threads: a whole drive takes PowerShell a minute or more.
+function Add-LargeFilesType {
+    if ('UpdateWindows.LargeFiles' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System; using System.Collections.Concurrent; using System.Collections.Generic; using System.IO; using System.Runtime.InteropServices; using System.Text.RegularExpressions; using System.Threading; using System.Threading.Tasks;
+namespace UpdateWindows {
+    public static class LargeFiles {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+        struct FindData {
+            public uint Attributes; public long Created, Accessed, Written; public uint SizeHigh, SizeLow, Tag, Reserved;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string Short;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr FindFirstFile(string name, out FindData data);
+        [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr find);
+
+        // Links, but not OneDrive's folders, which have the same mark.
+        static bool IsLink(FileSystemInfo f) {
+            if ((f.Attributes & FileAttributes.ReparsePoint) == 0) return false;
+            FindData data;
+            IntPtr find = FindFirstFile(f.FullName, out data);
+            if (find == new IntPtr(-1)) return true;
+            FindClose(find);
+            return (data.Tag & 0x20000000) != 0;
+        }
+        static void List(DirectoryInfo dir, long min, Regex skip, string[] skipPaths, Action<DirectoryInfo> into, ConcurrentQueue<FileInfo> found, CancellationToken stop) {
+            try {
+                foreach (var e in dir.EnumerateFileSystemInfos()) {
+                    if (stop.IsCancellationRequested) return;
+                    var sub = e as DirectoryInfo;
+                    if (sub == null) {
+                        var f = (FileInfo)e;
+                        try { if (f.Length >= min && ((int)f.Attributes & 0x441000) == 0 && !IsLink(f)) found.Enqueue(f); } catch (IOException) { }
+                        continue;
+                    }
+                    if (((int)sub.Attributes & 0x40000) != 0 || skip.IsMatch(sub.Name) || IsLink(sub)) continue;
+                    string full = sub.FullName.TrimEnd('\\') + "\\";
+                    if (Array.Exists(skipPaths, p => full.StartsWith(p.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))) continue;
+                    into(sub);
+                }
+            } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (System.Security.SecurityException) { }
+        }
+        public static FileInfo[] Find(string root, long min, string topNames, string names, string[] skipPaths, CancellationToken stop) {
+            var how = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            var top = new Regex(topNames + "|" + names, how); var below = new Regex(names, how);
+            var found = new ConcurrentQueue<FileInfo>();
+            var level = new List<DirectoryInfo> { new DirectoryInfo(root) };
+            for (bool first = true; level.Count > 0 && !stop.IsCancellationRequested; first = false) {
+                var next = new ConcurrentQueue<DirectoryInfo>();
+                var skip = first ? top : below;
+                Parallel.ForEach(level, new ParallelOptions { MaxDegreeOfParallelism = 4 }, d => List(d, min, skip, skipPaths, next.Enqueue, found, stop));
+                level = new List<DirectoryInfo>(next);
+            }
+            var all = found.ToArray();
+            Array.Sort(all, (a, b) => string.Compare(a.FullName, b.FullName, StringComparison.OrdinalIgnoreCase));
+            return all;
+        }
+
+        static int Fill(Stream s, byte[] buffer) {
+            int n = 0, got;
+            while (n < buffer.Length && (got = s.Read(buffer, n, buffer.Length - n)) > 0) n += got;
+            return n;
+        }
+        // Whether two files hold the same, byte for byte.
+        public static bool Same(string a, string b, CancellationToken stop) {
+            using (var x = new FileStream(a, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan))
+            using (var y = new FileStream(b, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan)) {
+                if (x.Length != y.Length) return false;
+                byte[] p = new byte[1 << 20], q = new byte[1 << 20];
+                while (true) {
+                    stop.ThrowIfCancellationRequested();
+                    int n = Fill(x, p);
+                    if (n != Fill(y, q)) return false;
+                    if (n == 0) return true;
+                    int i = 0;
+                    for (; i + 8 <= n; i += 8) if (BitConverter.ToInt64(p, i) != BitConverter.ToInt64(q, i)) return false;
+                    for (; i < n; i++) if (p[i] != q[i]) return false;
+                }
+            }
+        }
+    }
+    public static class RecycleBin {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct Op { public IntPtr Window; public uint Func; public string From, To; public ushort Flags; public int Aborted; public IntPtr Map; public string Title; }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]   // 32-bit Windows packs it
+        struct Op32 { public IntPtr Window; public uint Func; public string From, To; public ushort Flags; public int Aborted; public IntPtr Map; public string Title; }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")] static extern int Run(ref Op op);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")] static extern int Run32(ref Op32 op);
+        [DllImport("user32.dll")] static extern IntPtr GetActiveWindow();
+        // To the bin; Windows asks before it deletes for good what the bin can't hold (0x4000).
+        public static int Send(string path, out bool stopped) {
+            const ushort flags = 0x40 | 0x10 | 0x4 | 0x4000;
+            string from = path + "\0\0"; int code;
+            if (IntPtr.Size == 8) { var op = new Op { Window = GetActiveWindow(), Func = 3, From = from, Flags = flags }; code = Run(ref op); stopped = op.Aborted != 0; }
+            else { var op = new Op32 { Window = GetActiveWindow(), Func = 3, From = from, Flags = flags }; code = Run32(ref op); stopped = op.Aborted != 0; }
+            return code;
+        }
+    }
+}
+'@
+}
+
 # A fingerprint of a file from its size and 1 MB from its start, middle and end: files with the same
-# one are, in practice, the same (comparing every byte of big files would take too long).
+# one look the same (comparing every byte of big files would take too long; that's done before one is removed).
 function Get-FileFingerprint([string]$Path) {
     $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
     try {
@@ -159,8 +251,8 @@ function Select-DownloadsToReview($Files, [string[]]$Installed, [int]$Days, [dou
 # ----- Biggest files (the menu) -----
 
 # The $Top biggest files under $Root (Get-LargeFiles, from $MinBytes): Path, Bytes, Modified.
-function Get-BiggestFiles([string]$Root, [int]$Top = 200, [double]$MinBytes = 50MB, [switch]$SkipApps) {
-    @(Get-LargeFiles $Root $MinBytes -SkipApps:$SkipApps | Sort-Object Bytes -Descending | Select-Object -First $Top | ForEach-Object {
+function Get-BiggestFiles([string]$Root, [int]$Top = 200, [double]$MinBytes = 50MB, [switch]$SkipApps, [Threading.CancellationToken]$Stop = [Threading.CancellationToken]::None) {
+    @(Get-LargeFiles $Root $MinBytes -SkipApps:$SkipApps -Stop $Stop | Sort-Object Bytes -Descending | Select-Object -First $Top | ForEach-Object {
         [pscustomobject]@{ Path = $_.Path; Bytes = $_.Bytes; Modified = (Get-Item -LiteralPath $_.Path -Force -ErrorAction SilentlyContinue).LastWriteTime }
     })
 }
@@ -181,8 +273,30 @@ function Remove-PathsFromGroups($Groups, [string[]]$Removed) {
     })
 }
 
-# Moves a file to the Recycle Bin.
+# Why each copy in $Ticked can't go, for those that can't: Path, Why. Compares all of it with a copy that stays
+# ($Groups: Paths). ($Stop: ends it early; then nothing may go.)
+function Compare-WithKeptCopy($Groups, [string[]]$Ticked, [Threading.CancellationToken]$Stop = [Threading.CancellationToken]::None) {
+    Add-LargeFilesType
+    foreach ($g in @($Groups)) {
+        $going = @($g.Paths | Where-Object { $Ticked -contains $_ })
+        if (-not $going.Count) { continue }
+        $kept = @($g.Paths | Where-Object { $Ticked -notcontains $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) })
+        foreach ($p in $going) {
+            $why = 'it is not the same as the copy you keep'
+            foreach ($k in $kept) {
+                try { if ([UpdateWindows.LargeFiles]::Same($p, $k, $Stop)) { $why = $null; break } }
+                catch { $why = "it couldn't be compared with the copy you keep ($($_.Exception.GetBaseException().Message))" }
+            }
+            if ($why) { [pscustomobject]@{ Path = $p; Why = $why } }
+        }
+    }
+}
+
+# Moves a file or folder to the Recycle Bin. When it doesn't fit there, Windows asks before it deletes it for good.
 function Remove-FileToRecycleBin([string]$Path) {
-    Add-Type -AssemblyName Microsoft.VisualBasic
-    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($Path, 'OnlyErrorDialogs', 'SendToRecycleBin')
+    Add-LargeFilesType
+    $stopped = $false
+    $code = [UpdateWindows.RecycleBin]::Send([IO.Path]::GetFullPath($Path), [ref]$stopped)
+    if ($stopped) { throw 'you kept it' }
+    if ($code -ne 0 -or (Test-Path -LiteralPath $Path)) { throw "Windows couldn't move it: is it open in a program? (code $code)" }
 }

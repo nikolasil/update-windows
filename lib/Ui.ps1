@@ -367,8 +367,9 @@ $script:UiStylesXaml = @'
         <ContentPresenter Margin="15,0,12,0" VerticalAlignment="Center"/>
       </Grid>
       <ControlTemplate.Triggers>
-        <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
+        <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Accent}"/><Setter Property="Foreground" Value="{DynamicResource OnAccent}"/></Trigger>
         <Trigger Property="IsSelected" Value="True"><Setter TargetName="Mark" Property="Visibility" Value="Visible"/></Trigger>
+        <MultiTrigger><MultiTrigger.Conditions><Condition Property="IsHighlighted" Value="True"/><Condition Property="IsSelected" Value="True"/></MultiTrigger.Conditions><Setter TargetName="Mark" Property="Background" Value="{DynamicResource OnAccent}"/></MultiTrigger>
       </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
@@ -508,7 +509,7 @@ $script:UiStylesXaml = @'
   </Style>
   <Style TargetType="ListViewItem" x:Key="{x:Type ListViewItem}">
     <Setter Property="FocusVisualStyle" Value="{StaticResource FocusInside}"/><Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="Background" Value="Transparent"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-    <Setter Property="ToolTip" Value="{Binding Tip}"/>
+    <Setter Property="ToolTip" Value="{Binding Tip}"/><Setter Property="AutomationProperties.Name" Value="{Binding Said}"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListViewItem">
       <Border x:Name="Back" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1" MinHeight="40">
         <Grid><Border x:Name="Mark" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left" Background="{DynamicResource Accent}" Visibility="Hidden"/>
@@ -591,6 +592,19 @@ function New-UiWindow([string]$Title = 'Update Windows', [double]$Width = 860, [
         [Windows.NameScope]::SetNameScope($window, [Windows.NameScope]::GetNameScope($root))
     }
     $window.add_SourceInitialized({ param($w) try { Set-UiTitleBar $w $w.Tag.Dark } catch { } })
+    # The wheel over a closed list scrolls the page, instead of picking another entry.
+    $window.add_PreviewMouseWheel({
+        try {
+            $e = $args[1]
+            $box = $e.OriginalSource
+            while ($box -and $box -isnot [Windows.Controls.ComboBox]) { $box = [Windows.Media.VisualTreeHelper]::GetParent($box) }
+            if (-not $box -or $box.IsDropDownOpen) { return }
+            $e.Handled = $true
+            $again = New-Object Windows.Input.MouseWheelEventArgs $e.MouseDevice, $e.Timestamp, $e.Delta
+            $again.RoutedEvent = [Windows.UIElement]::MouseWheelEvent
+            [Windows.Media.VisualTreeHelper]::GetParent($box).RaiseEvent($again)
+        } catch { }
+    })
     # Windows' theme may have changed while another window was in front.
     $window.add_Activated({ param($w) try { Update-UiTheme $w.Tag } catch { } })
     $ui
@@ -654,7 +668,7 @@ function Show-UiWindow($Ui, $Owner) {
     $later = [Action]{ & $show $window }.GetNewClosure()
     $window.add_Loaded({ param($w) [void]$w.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background, $later) }.GetNewClosure())
     # Last, after the window's own: those may ask something and keep it open.
-    if (-not $Ui.IsMessage) { Add-UiHandler $window 'Closing' { param($Source, $E) if (-not $E.Cancel) { $E.Cancel = -not (Show-UiFarewell $Source.Tag) } } 'Window (closing)' }
+    if (-not $Ui.IsMessage) { Add-UiHandler $window 'Closing' { param($Source, $E) if (-not $E.Cancel) { $E.Cancel = [bool]$Source.Tag.Stays -or -not (Show-UiFarewell $Source.Tag) } } 'Window (closing)' }
     $script:UiOpen.Add($window)
     try { $window.ShowDialog() } finally { [void]$script:UiOpen.Remove($window) }
 }
@@ -730,11 +744,16 @@ function Invoke-UiHandler($UiSource, $UiEvent, [scriptblock]$UiDo, [string]$UiWh
 # Redraws the window during work on its own thread.
 function Update-UiNow { [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{ }, [Windows.Threading.DispatcherPriority]::Background) }
 
-# The wait cursor, and the window off meanwhile.
+# The wait cursor, and the window off meanwhile. Afterwards the keyboard is back where it was.
 function Set-UiBusy($Ui, [bool]$Busy) {
+    if ($Busy -and -not $Ui.BusyFocus) { $Ui.BusyFocus = [Windows.Input.Keyboard]::FocusedElement }
     [Windows.Input.Mouse]::OverrideCursor = if ($Busy) { [Windows.Input.Cursors]::Wait } else { $null }
     $Ui.Window.Content.IsEnabled = -not $Busy
     Update-UiNow
+    if ($Busy -or -not $Ui.BusyFocus) { return }
+    $was = $Ui.BusyFocus; $Ui.BusyFocus = $null
+    if (-not $Ui.Window.IsActive) { return }
+    if ($was -is [Windows.UIElement] -and $was.IsEnabled -and $was.IsVisible) { [void]$was.Focus() } elseif ($Ui.List -is [Windows.UIElement]) { [void]$Ui.List.Focus() }
 }
 
 # ----- Pieces -----
@@ -748,6 +767,16 @@ function New-UiText([string]$Text, [string]$Style, [string]$Color) {
     if ($Style -in 'Title', 'Heading') { try { [Windows.Automation.AutomationProperties]::SetHeadingLevel($t, $(if ($Style -eq 'Title') { 'Level1' } else { 'Level2' })) } catch { } }
     $t.Text = $Text
     $t
+}
+
+# A text that a screen reader says when it changes (its AutomationProperties.LiveSetting).
+function Set-UiLiveText($Text, [string]$Words) {
+    if ($Text.Text -eq $Words) { return }
+    $Text.Text = $Words
+    try {
+        $peer = [Windows.Automation.Peers.UIElementAutomationPeer]::FromElement($Text)
+        if ($peer) { $peer.RaiseAutomationEvent('LiveRegionChanged') }
+    } catch { }   # not there on an older Windows 10
 }
 
 # A ring that turns while something goes on.
@@ -964,7 +993,7 @@ namespace UpdateWindows {
     public class UiRow : INotifyPropertyChanged {
         bool ticked;
         public event PropertyChangedEventHandler PropertyChanged;
-        public bool Ticked { get { return ticked; } set { ticked = value; if (PropertyChanged != null) PropertyChanged(this, new PropertyChangedEventArgs("Ticked")); } }
+        public bool Ticked { get { return ticked; } set { ticked = value; if (PropertyChanged != null) { PropertyChanged(this, new PropertyChangedEventArgs("Ticked")); PropertyChanged(this, new PropertyChangedEventArgs("Said")); } } }
         public bool CanTick { get; set; }
         public string[] Cells { get; set; }
         public object[] Sort { get; set; }
@@ -972,6 +1001,9 @@ namespace UpdateWindows {
         public string Tone { get; set; }
         public string Group { get; set; }
         public string Tip { get; set; }
+        // For screen readers: whether it's ticked (Words: how that is said), and what it is.
+        public string[] Words { get; set; }
+        public string Said { get { return (Words == null || !CanTick ? "" : Words[ticked ? 0 : 1] + ", ") + ToString(); } }
         public override string ToString() { return Cells == null ? "" : string.Join(", ", Cells); }
     }
 }
@@ -1013,6 +1045,7 @@ function New-UiListWindow([string]$Title, [string]$Summary, [object[]]$Columns, 
     $ui.Title.Text = $Title; $ui.Summary.Text = $Summary; $ui.Empty.Text = $Empty
     $ui.Rows = @(); $ui.Noun = $Noun; $ui.CountText = $null; $ui.TickButtons = @(); $ui.Columns = @($Columns); $ui.Sorted = @{ Column = -1; Down = $false }
     $ui.Ticks = [bool]($TickBoxes -or $Switches); $ui.AllBox = $null
+    $ui.TickWords = if ($Switches) { 'On', 'Off' } elseif ($TickBoxes) { 'Ticked', 'Not ticked' }
     [Windows.Automation.AutomationProperties]::SetName($ui.List, $Title)
 
     $view = $ui.List.View
@@ -1059,6 +1092,23 @@ function New-UiListWindow([string]$Title, [string]$Summary, [object[]]$Columns, 
         } elseif ($from -is [Windows.Controls.Primitives.ToggleButton]) { Update-UiCount $ui }
     }
     $ui.List.AddHandler([Windows.Controls.Primitives.ButtonBase]::ClickEvent, [Windows.RoutedEventHandler]{ param($a, $b) & $click $a $b $do 'List' }.GetNewClosure())
+    # Screen readers and voice control tick without a click. Rows that scroll into view say so too, so it counts
+    # once for all of them, a moment later.
+    $tick = {
+        param($Source, $E)
+        $ui = Get-UiRoot $Source
+        if ($ui.Counting) { return }
+        if ($ui.AllBox -and $E.OriginalSource -eq $ui.AllBox) {
+            foreach ($r in $ui.Rows) { if ($r.CanTick) { $r.Ticked = [bool]$ui.AllBox.IsChecked } }
+        }
+        if ($ui.CountSoon) { return }
+        $ui.CountSoon = $true
+        $count = ${function:Update-UiCount}
+        [void]$Source.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background, [Action]{ $ui.CountSoon = $false; try { & $count $ui } catch { } }.GetNewClosure())
+    }
+    foreach ($on in [Windows.Controls.Primitives.ToggleButton]::CheckedEvent, [Windows.Controls.Primitives.ToggleButton]::UncheckedEvent) {
+        $ui.List.AddHandler($on, [Windows.RoutedEventHandler]{ param($a, $b) & $click $a $b $tick 'List' }.GetNewClosure())
+    }
     Add-UiHandler $ui.List 'PreviewKeyDown' {
         param($Source, $E)
         $ui = Get-UiRoot $Source
@@ -1088,6 +1138,7 @@ function Add-UiBarButton($Ui, [string]$Text, [switch]$Accent, [switch]$NeedsTick
 # Fills the table, in the order given (or as it was sorted by a click before).
 function Set-UiRows($Ui, [object[]]$Rows) {
     $Ui.Rows = @($Rows | Where-Object { $_ })
+    if ($Ui.TickWords) { foreach ($r in $Ui.Rows) { $r.Words = $Ui.TickWords } }
     $Ui.Empty.Visibility = if ($Ui.Rows.Count) { 'Collapsed' } else { 'Visible' }
     # As tall as its rows, with the note right under it; the whole height when there are none.
     $Ui.Table.VerticalAlignment = if ($Ui.Rows.Count) { 'Top' } else { 'Stretch' }
@@ -1146,14 +1197,15 @@ function Get-UiTicked($Ui) { @($Ui.Rows | Where-Object { $_.Ticked }) }
 function Update-UiCount($Ui) {
     if (-not $Ui.Ticks) { return }
     $ticked = @(Get-UiTicked $Ui)
-    $Ui.Count.Text = if ($Ui.CountText) { "$(& $Ui.CountText $ticked)" }
-                     elseif (-not $Ui.AllBox -or -not $Ui.Rows.Count) { '' }
-                     else { "$($ticked.Count) $($Ui.Noun)$(if ($ticked.Count -ne 1) { 's' }) ticked" }
+    Set-UiLiveText $Ui.Count $(if ($Ui.CountText) { "$(& $Ui.CountText $ticked)" }
+                               elseif (-not $Ui.AllBox -or -not $Ui.Rows.Count) { '' }
+                               else { "$($ticked.Count) $($Ui.Noun)$(if ($ticked.Count -ne 1) { 's' }) ticked" })
     foreach ($b in $Ui.TickButtons) { $b.IsEnabled = $ticked.Count -gt 0 }
     if ($Ui.AllBox) {
         $can = @($Ui.Rows | Where-Object { $_.CanTick }).Count
         $Ui.AllBox.IsEnabled = $can -gt 0
-        $Ui.AllBox.IsChecked = if (-not $ticked.Count) { $false } elseif ($ticked.Count -ge $can) { $true } else { $null }
+        $Ui.Counting = $true
+        try { $Ui.AllBox.IsChecked = if (-not $ticked.Count) { $false } elseif ($ticked.Count -ge $can) { $true } else { $null } } finally { $Ui.Counting = $false }
     }
 }
 
@@ -1178,12 +1230,12 @@ function New-MessageWindow([string]$Text, [string]$Title = 'Update Windows', [st
   <Border Background="{DynamicResource Card}"><DockPanel Margin="24,20,24,24">
     <TextBlock x:Name="Mark" DockPanel.Dock="Left" Style="{StaticResource Icon}" FontSize="20" VerticalAlignment="Top" Margin="0,1,14,0"/>
     <TextBlock x:Name="Head" DockPanel.Dock="Top" FontSize="20" FontWeight="SemiBold" LineHeight="26" TextWrapping="Wrap" Margin="0,-3,0,10"/>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="420" Focusable="False"><TextBlock x:Name="Text" TextWrapping="Wrap" LineHeight="20"/></ScrollViewer>
+    <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" MaxHeight="420" Focusable="False"><TextBlock x:Name="Text" TextWrapping="Wrap" LineHeight="20"/></ScrollViewer>
   </DockPanel></Border>
   <Border Grid.Row="1" Style="{StaticResource BarBorder}"><StackPanel x:Name="Bar" Orientation="Horizontal" HorizontalAlignment="Right" Margin="24,16"/></Border>
 </Grid>
 '@
-    foreach ($n in 'Mark', 'Head', 'Text', 'Bar') { $ui[$n] = $ui.Window.FindName($n) }
+    foreach ($n in 'Mark', 'Head', 'Text', 'Scroll', 'Bar') { $ui[$n] = $ui.Window.FindName($n) }
     $head, $rest = $Text -split '\r?\n\r?\n', 2
     if ($rest -and $head.Length -le 90 -and $head -notmatch '\n') { $ui.Head.Text = $head; $ui.Text.Text = $rest }
     else { $ui.Head.Visibility = 'Collapsed'; $ui.Text.Text = $Text }
@@ -1217,6 +1269,20 @@ function New-MessageWindow([string]$Text, [string]$Title = 'Update Windows', [st
     $ui.Default.IsDefault = $true
     [Windows.Input.FocusManager]::SetFocusedElement($ui.Window, $ui.Default)
     $ui.CopyText = $Text
+    # A screen reader starts at the button: that says the question too.
+    [Windows.Automation.AutomationProperties]::SetHelpText($ui.Default, $Text)
+    try { [Windows.Automation.AutomationProperties]::SetIsDialog($ui.Window, $true) } catch { }
+    Add-UiHandler $ui.Window 'PreviewKeyDown' {
+        param($Source, $E)
+        $s = $Source.Tag.Scroll
+        if ($s.ScrollableHeight -le 0) { return }
+        switch ("$($E.Key)") {
+            'Next' { $s.PageDown(); $E.Handled = $true }   # Page Down
+            'PageUp' { $s.PageUp(); $E.Handled = $true }
+            'Down' { $s.LineDown(); $E.Handled = $true }
+            'Up' { $s.LineUp(); $E.Handled = $true }
+        }
+    } 'Message'
     Add-UiCopyKey $ui
     $ui
 }

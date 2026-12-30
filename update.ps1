@@ -42,10 +42,20 @@ param(
     [string]$Splash           # from Update Windows.exe: what tells it a window is on the screen
 )
 
-# PowerShell looks for modules in your Documents first, where any program of yours can put one: last instead, as runs
-# are administrator. (Not left out: PowerShell would put them back in front.)
-$folders, $own = @($env:PSModulePath -split ';' | Where-Object { $_ }).Where({ -not $_.StartsWith("$env:USERPROFILE\", [StringComparison]::OrdinalIgnoreCase) }, 'Split')
+# PowerShell looks for modules in your Documents first, where any program of yours can put one: those of Windows and
+# Program Files first instead, as runs are administrator. (Not left out: PowerShell would put them back in front.)
+$folders, $own = @($env:PSModulePath -split ';' | Where-Object { $_ }).Where({ $p = $_; @($env:ProgramFiles, $env:SystemRoot | Where-Object { $p.StartsWith("$_\", [StringComparison]::OrdinalIgnoreCase) }).Count }, 'Split')
 $env:PSModulePath = (@($folders) + @($own)) -join ';'
+# Thailand, Saudi Arabia and Iran count years differently: files, logs and the history all use this one.
+$culture = [Globalization.CultureInfo]::CurrentCulture
+if ($culture.DateTimeFormat.Calendar -isnot [Globalization.GregorianCalendar]) {
+    try {
+        $culture = $culture.Clone()
+        $culture.DateTimeFormat.Calendar = New-Object Globalization.GregorianCalendar
+        [Threading.Thread]::CurrentThread.CurrentCulture = $culture
+        [Globalization.CultureInfo]::DefaultThreadCurrentCulture = $culture
+    } catch { }
+}
 . (Join-Path $PSScriptRoot 'lib\StepHelpers.ps1')
 . (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Session.ps1'))
 . (Get-ScriptFile (Join-Path $PSScriptRoot 'lib\Theme.ps1'))
@@ -101,6 +111,8 @@ $Run = @{
     Output     = @{}            # step name -> its last output lines, for the report
     Skipped    = [ordered]@{}   # step name -> why it didn't run
     Repeated   = @{}            # step name -> how it failed in each of its last runs (Get-RepeatedFailures)
+    Stopped    = $false         # "Stop the run" ended it
+    LeftBehind = $false         # a step that wouldn't stop is still there
     Stuck      = [ordered]@{}   # step name -> @{ Status; Count; Cause }: failed that same way again
 }
 $Settings = $Run.Settings   # for the steps' When conditions
@@ -163,6 +175,10 @@ if ($Window) {
 }
 
 if ($Schedule) {
+    if (Test-OtherAccount) {
+        if ($Windowed) { [void](Show-Message @((Get-OtherAccountText), 'Update Windows', 'OK', 'Warning')) } else { Write-Host (Get-OtherAccountText) -ForegroundColor Yellow; Wait-ForUser 'Press Enter to close' }
+        exit 1
+    }
     Register-UpdateTask $PSCommandPath $Settings
     $days = if (@($Settings.ScheduleDays | Select-Object -Unique).Count -ge 7) { 'day' } else { $Settings.ScheduleDays -join ', ' }
     Write-Host "Updates will run every $days at $($Settings.ScheduleTime) (while you're signed in)." -ForegroundColor Green
@@ -227,18 +243,28 @@ try {
         Import-WarningMemory   # so a warning that comes back run after run says so
     } else { Clear-StopRequest }
 
-    Remove-OldLogs $Settings.LogRetentionMonths
-    $zipped = @(Compress-OldLogs $Run.LogRoot $Settings.CompressLogsAfterMonths)
+    $zipped = @()
+    try {
+        Remove-OldLogs $Settings.LogRetentionMonths
+        $zipped = @(Compress-OldLogs $Run.LogRoot $Settings.CompressLogsAfterMonths)
+    } catch { Write-Host "Couldn't tidy up the old logs: $_" -ForegroundColor Yellow }
     if ($zipped.Count) { Write-Host "Zipped $($zipped.Count) month(s) of logs (e.g. $($zipped[0]).zip)." }
     Remove-RetiredPage
     foreach ($gone in @(Remove-RetiredLogs)) { Write-Host "Removed the logs of the old '$gone' step (it's one step per Python now)." }
 
     # Scheduled runs don't start while someone is using the PC (up to WaitWhileInUseMinutes).
     if ($Run.Unattended -and $Settings.WaitWhileInUse -and -not $Check) { Set-RunView @{ Phase = "Waiting until you're not using the PC..." }; [void](Wait-WhilePCInUse $Settings) }
+    if (-not $Check -and (Test-StopRequested)) {
+        Write-Host 'Stopped by you before it started: nothing was updated.' -ForegroundColor Yellow
+        Set-RunView @{ Outcome = 'stopped'; Done = $true }
+        exit
+    }
 
     Set-RunView @{ Phase = 'Looking at the internet connection, power and free space...' }
     $cleanupOnly = -not $Check -and "$(@($steps | Where-Object { -not (Get-StepSkipReason $_) } | ForEach-Object { $_.Name }) -join '|')" -eq 'Disk cleanup'
     $preflight = Test-Preflight $Settings (Get-PreflightState $(if ($Run.Unattended) { 5 } else { 1 })) -CheckOnly:$Check -CleanupOnly:$cleanupOnly
+    # Without your settings a run would do what you switched off.
+    if ($SettingsUnreadable -and -not $Check) { $preflight.Problems = @($preflight.Problems) + "$SettingsUnreadable Nothing was updated: correct the file, or open the settings and save them again." }
     if ($preflight.Problems.Count) {
         Set-RunView @{ Outcome = 'cancelled'; Messages = @($preflight.Problems) }
         Write-CancelledRun $preflight.Problems $Settings.Notifications
@@ -306,7 +332,7 @@ try {
     }
     . $runGroup
     try { Save-WarningMemory } catch { Write-Host "Couldn't remember this run's warnings: $_" -ForegroundColor Yellow }
-    if (Test-StopRequested) { Write-Host ''; Write-Host 'Stopped by you: the steps after that were not run.' -ForegroundColor Yellow; Set-RunView @{ Outcome = 'stopped' } }
+    if (Test-StopRequested) { $Run.Stopped = $true; Write-Host ''; Write-Host 'Stopped by you: the steps after that were not run.' -ForegroundColor Yellow; Set-RunView @{ Outcome = 'stopped' } }
     Set-RunView @{ Phase = 'Almost done: seeing what changed, and writing the report...' }
     Clear-RunProgress
 
@@ -384,7 +410,7 @@ try {
     } catch { Write-Host "Couldn't record the trends: $_" -ForegroundColor Yellow }
     # The report is a bonus: a problem writing it mustn't hide the summary.
     try {
-        Add-RunHistory
+        try { Add-RunHistory } catch { $info.Warnings += "This run couldn't be added to history.csv: is it open in another program? ($($_.Exception.Message))" }
         $info.Usual = Get-UsualMinutes (Get-RunHistory)
         $info.Slow = @(Get-SlowSteps $info.Usual)
         # The report's Go back links open the undo window (update-windows: links, this user only).
@@ -398,15 +424,19 @@ try {
 
     Write-RunSummary $Settings.Notifications $info
     Send-RunAlerts $info
-    Request-MorningSummary (New-MorningSummary $info) $info.ReportPath $PSCommandPath
-    try { Send-WeeklyDigest } catch { Write-Host "Couldn't send the weekly digest: $_" -ForegroundColor Yellow }
+    $summary = New-MorningSummary $info
+    try {
+        $held = Send-WeeklyDigest
+        if ($held) { $summary.Lines = @($summary.Lines) + '' + $held.Title + @($held.Lines); $summary.News = $true }
+    } catch { Write-Host "Couldn't send the weekly digest: $_" -ForegroundColor Yellow }
+    Request-MorningSummary $summary $info.ReportPath $PSCommandPath
     Write-Host ""
     Write-Host "Reports saved in $($Run.LogRoot)"
     if ($info.ReportPath) { Write-Host "This run's report: $($info.ReportPath)" }
     Set-RunView @{
         Report = "$($info.ReportPath)"; Restart = [bool]$info.Restart; Health = $(if ($info.Health) { $info.Health.Score })
         Messages = @($(if ($Settings.SelfUpdate -eq 'pull' -and (Get-WaitingUpdate $PSScriptRoot)) { 'A new version of Update Windows is being installed.' })
-                     $(if ($info.Restart -and $Settings.RestartWhenNeeded -eq 'auto') { "Windows restarts by itself in $($Settings.RestartDelayMinutes) minutes." }) | Where-Object { $_ })
+                     $(if ($info.Restart -and $Settings.RestartWhenNeeded -eq 'auto' -and -not $Run.Stopped) { "Windows restarts by itself in $($Settings.RestartDelayMinutes) minutes." }) | Where-Object { $_ })
         Done = $true
     }
 } finally {
@@ -419,5 +449,7 @@ try {
     Exit-SingleRun
 }
 try { if ($Settings.SelfUpdate -eq 'pull') { Install-WaitingUpdate $PSScriptRoot } } catch { Write-Host "Couldn't install the new version of Update Windows: $_" -ForegroundColor Yellow }
-if ($info) { Invoke-RestartIfNeeded $info.Restart $Settings $Run.Unattended }
+if ($info -and $info.Restart -and $Run.Stopped) { Write-Host 'Restart when convenient to finish installing updates.' -ForegroundColor Yellow }
+elseif ($info) { Invoke-RestartIfNeeded $info.Restart $Settings $Run.Unattended }
 Wait-ForUser 'Done. Press Enter to close'
+if ($Run.LeftBehind) { [Environment]::Exit(0) }   # a step stuck inside Windows would keep this process for ever

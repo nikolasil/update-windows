@@ -68,16 +68,17 @@ function Wait-WhilePCInUse([hashtable]$Settings) {
     $start = Get-Date
     $said = $null
     while ($reason = Get-PCInUseReason) {
+        if (Test-StopRequested) { break }
         $waited = ((Get-Date) - $start).TotalMinutes
         if ($waited -ge $max) {
             Write-Host "Still in use after $max min ($reason) - starting anyway." -ForegroundColor Yellow
             break
         }
         if ($reason -ne $said) { Write-Host "Waiting - the PC is in use: $reason." ; $said = $reason }
-        Start-Sleep -Seconds 60
+        [void](Wait-UnlessStopped 60)
     }
     $mins = [math]::Round(((Get-Date) - $start).TotalMinutes)
-    if ($said -and $mins -lt $max) { Write-Host "The PC is free - starting after $mins min." }
+    if ($said -and $mins -lt $max -and -not (Test-StopRequested)) { Write-Host "The PC is free - starting after $mins min." }
     $mins
 }
 
@@ -92,10 +93,10 @@ function New-MorningSummary([hashtable]$Info, [string[]]$Problems) {
     if ($Problems) {
         return @{ Title = "Updates didn't run ($when)"; Lines = @($Problems) + 'Nothing was updated. The next scheduled run tries again, or press Update everything in the menu.'; News = $true }
     }
-    $failed = @($Run.Results.Keys | Where-Object { $Run.Results[$_] -notlike 'OK*' })
+    $failed = @(Get-FailedSteps)
     $warned = @($Run.Results.Keys | Where-Object { $Run.Results[$_] -eq 'OK (warnings)' })
     $changes = @($Info.Changes)
-    $lines = @()
+    $lines = @(if ($Run.Stopped) { Get-StoppedText })
     foreach ($s in $failed) { $lines += "FAILED  ${s}: $($Run.Results[$s])" }
     foreach ($s in $warned) { $lines += "Warning  ${s}$(if ($Run.Notes[$s]) { ": $($Run.Notes[$s])" })" }
     foreach ($w in @($Info.Warnings)) { $lines += "Warning  $w" }
@@ -108,7 +109,8 @@ function New-MorningSummary([hashtable]$Info, [string[]]$Problems) {
         }
         if ($changes.Count -gt 15) { $lines += "  ... and $($changes.Count - 15) more (see the report)." }
     }
-    $title = if ($failed.Count) { "Updates ($when): $(Format-Count $failed.Count 'step') failed" }
+    $title = if ($Run.Stopped) { "Updates stopped ($when)" }
+             elseif ($failed.Count) { "Updates ($when): $(Format-Count $failed.Count 'step') failed" }
              elseif ($changes.Count) { "Updates ($when): $(Format-Count $changes.Count 'app') updated" }
              else { "Updates ($when): everything was already up to date" }
     if (-not $lines.Count) { $lines = @("All $($Run.Results.Count) steps OK.") }
@@ -135,20 +137,24 @@ function Request-MorningSummary([hashtable]$Summary, [string]$ReportPath, [strin
     Write-Host 'The results will be shown again when someone is back at the PC.'
 }
 
-# update.ps1 -MorningSummary: waits (up to a day) until the keyboard or mouse is used, then shows
+# update.ps1 -MorningSummary: waits (up to 8 days: longer than from one weekly run to the next) until the keyboard or mouse is used, then shows
 # the saved summary - unless a newer run replaced it meanwhile (its own waiter shows that one).
 function Show-MorningSummaryWhenBack([int]$CheckSeconds = 20) {
     $path = Get-MorningSummaryPath
     if (-not (Test-Path -LiteralPath $path)) { return }
     $id = (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).Run
-    $until = (Get-Date).AddHours(24)
+    $began = Get-Date
+    $until = $began.AddDays(8)
     while ((Get-Date) -lt $until) {
         $idle = Get-IdleMinutes
         # A newer run has its own waiter: no need for two.
         $now = try { (Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json).Run } catch { $null }
         if ($now -ne $id) { return }
         # Not in the quiet hours, even if the PC is used then.
-        if ($null -ne $idle -and $idle -lt 1 -and -not (Test-QuietHours "$($Run.Settings.QuietHours)")) { break }
+        # Nor on top of a game, a presentation or a call. (A microphone can stay marked as used for good after a crash:
+        # that counts for two hours.)
+        if ($null -ne $idle -and $idle -lt 1 -and -not (Test-QuietHours "$($Run.Settings.QuietHours)") -and (Get-UserNotificationState) -notin 2, 3, 4 -and
+            -not (((Get-Date) - $began).TotalHours -lt 2 -and (Get-AppUsingMicOrCamera))) { break }
         Start-Sleep -Seconds $CheckSeconds
     }
     if (-not (Test-Path -LiteralPath $path)) { return }

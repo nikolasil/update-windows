@@ -114,3 +114,15 @@ function Get-VersionNotice([string]$Root) {
     foreach ($f in (Get-SeenVersionPath $Root), (Get-FirstStartMark $Root)) { if (Test-Path -LiteralPath $f) { $seen = "$(Get-Content -LiteralPath $f -TotalCount 1)".Trim(); break } }
     if ($seen -ne $now) { @{ Kind = 'updated'; Title = "This is version $now of Update Windows"; Help = 'It changed since you last looked.' } }
 }
+
+# Whether a command starts this copy of the app and nothing else: its schedule or its tray icon. By the full path, as
+# another program could use the same names.
+function Test-OwnCommand([string]$Command) {
+    if ($Command -match '; ') { return $false }
+    $exe = Join-Path $AppRoot 'Update Windows.exe'
+    # (A shortcut's or task's program has no quotes, also with spaces in its path.)
+    if ($Command.Trim('"') -eq $exe -or $Command.StartsWith("$exe ", [StringComparison]::OrdinalIgnoreCase) -or $Command.StartsWith("`"$exe`"", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    $file = Get-CommandFile $Command
+    if ($file -ne (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')) { return $false }
+    $Command -match ' -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "([^"]+)"( -(Unattended|Tray))?$' -and $Matches[1] -eq (Join-Path $AppRoot 'update.ps1')
+}

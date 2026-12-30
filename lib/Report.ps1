@@ -17,14 +17,22 @@ function ConvertTo-RunTime([string]$Text) {
 }
 
 # Rows of a csv in the logs; times and minutes that an earlier version wrote the region's way
-# ('17.27', '1,5') are put right.
+# ('17.27', '1,5') are put right, and so are dates that Excel rewrote ('27/12/2026 03:00'). A row without a time is left out.
 function Repair-RunRows($Rows) {
     # (Looked at quickly first: thousands of rows, nearly all of them fine.)
     foreach ($r in $Rows) {
         $when = [string]$r.Run
         if (($when.Length -ne 16 -or $when[13] -ne ':') -and $when -match '^(\d{4}-\d\d-\d\d \d\d)[^\d:](\d\d)$') { $r.Run = "$($Matches[1]):$($Matches[2])" }
+        $when = [string]$r.Run
+        if ($when.Length -ne 16 -or $when[4] -ne '-' -or $when[13] -ne ':') {
+            $time = [datetime]::MinValue
+            if (-not [datetime]::TryParse($when, [Globalization.CultureInfo]::CurrentCulture, 'None', [ref]$time) -and
+                -not [datetime]::TryParse($when, [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$time)) { continue }
+            $r.Run = Format-RunTime $time
+        }
         $minutes = [string]$r.Minutes
-        if ($minutes -and $minutes.Contains(',')) { $r.Minutes = $minutes.Replace(',', '.') }
+        if ($minutes -and $minutes.Contains(',')) { $minutes = $r.Minutes = $minutes.Replace(',', '.') }
+        if ($minutes -and $minutes -notmatch '^\d+(\.\d+)?$') { $r.Minutes = '0' }
         $r
     }
 }
@@ -32,6 +40,16 @@ function Repair-RunRows($Rows) {
 function Get-RunHistory {
     $path = Get-HistoryPath
     if (Test-Path -LiteralPath $path) { @(Repair-RunRows @(Import-Csv -LiteralPath $path)) } else { @() }
+}
+
+# The rows of a csv in the logs since $KeepFrom, for writing it again; when some can't be read, a copy of the file is
+# kept first (once).
+function Read-RunRowsToKeep([string]$Path, [string]$KeepFrom) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $all = @(Import-Csv -LiteralPath $Path)
+    $good = @(Repair-RunRows $all)
+    if ($good.Count -lt $all.Count -and -not (Test-Path -LiteralPath "$Path.bad")) { Copy-Item -LiteralPath $Path -Destination "$Path.bad" -ErrorAction SilentlyContinue }
+    $good | Where-Object { $_.Run -ge $KeepFrom }
 }
 
 # The rows of the newest run in $History.
@@ -46,7 +64,7 @@ function Add-RunHistory {
     $path = Get-HistoryPath
     $runId = Format-RunTime $Run.Started
     $keepFrom = Format-RunTime (Get-Date).AddMonths(-$Run.Settings.LogRetentionMonths) 'yyyy-MM-dd'
-    $rows = @(Get-RunHistory | Where-Object { $_.Run -ge $keepFrom })
+    $rows = @(Read-RunRowsToKeep $path $keepFrom)
     $rows += foreach ($name in $Run.Results.Keys) {
         [pscustomobject]@{ Run = $runId; Step = $name; Status = $Run.Results[$name]; Minutes = [Convert]::ToString($Run.Minutes[$name], [Globalization.CultureInfo]::InvariantCulture); Note = $Run.Notes[$name] }
     }
@@ -281,7 +299,7 @@ function Get-MeasurementChanges($Measured, $Before) {
 # ($Before: disk-space.csv rows from before this run).
 function Get-DriveChanges($Drives, $Before) {
     foreach ($d in @($Drives)) {
-        $last = @($Before | Where-Object { $_.Drive -eq $d.Drive } | Sort-Object Run | Select-Object -Last 1)
+        $last = @(Select-DriveRows $Before $d | Sort-Object Run | Select-Object -Last 1)
         $free = [double]$d.FreeGB; $size = [double]$d.SizeGB
         [pscustomobject]@{
             Title   = Get-DriveTitle $d

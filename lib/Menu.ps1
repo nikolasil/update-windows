@@ -156,11 +156,19 @@ function Get-CleanupQuestion([hashtable]$Settings) {
     "Clean up now?`n`nThis deletes for good:`n$(($what | ForEach-Object { "- $_" }) -join "`n")`n`nYour documents, pictures and apps are not touched. The settings, under Cleanup, say what to delete."
 }
 
+# The settings as they are saved now: the settings window is a program of its own. While the file can't be
+# read, the ones from before stay.
+function Update-RunSettings([string]$Root) {
+    $now = Read-Settings (Join-Path $Root 'settings.psd1') (Get-LocalSettingsPath $Root)
+    if (-not $SettingsUnreadable) { $Run.Settings = $now }
+}
+
 # Does what a menu entry says. $Steps: the steps ticked for "Update only the ticked steps".
 # $AskYesNo: asks a yes/no question (the window shows a message box), true for yes; without it,
 # nothing that asks first is done. Returns a message to show, or $null.
 function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scriptblock]$AskYesNo = { $false }) {
     $script = Join-Path $Root 'update.ps1'
+    Update-RunSettings $Root
     $command = { param([string]$Option) "& '$($script -replace "'", "''")' $Option" }
     # Installed: Windows' own way, which also removes the program.
     if ($Item.Key -eq 'uninstall' -and (Test-Installed $Root)) { Start-Process (Join-Path $Root 'unins000.exe'); return $null }
@@ -172,12 +180,12 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
         'Only' {
             $picked = @($Steps | Where-Object { "$_".Trim() })
             if (-not $picked.Count) { return 'Tick the steps to run first. They are on the Update page, under Choose steps.' }
-            Start-App $Root @('-Window', 'Run', '-Only', ($picked -join ','))
+            Start-App $Root @('-Window', 'Run', '-Only', (($picked -replace ',', '?') -join ','))   # a comma in a name isn't one between names
         }
         'Skip' {
             $picked = @($Steps | Where-Object { "$_".Trim() })
             if (-not $picked.Count) { return 'Tick the steps to leave out first. They are on the Update page, under Choose steps.' }
-            Start-App $Root @('-Window', 'Run', '-Skip', ($picked -join ','))
+            Start-App $Root @('-Window', 'Run', '-Skip', (($picked -replace ',', '?') -join ','))
         }
         'Progress' {
             if (-not (Test-RunInProgress)) { return 'No run is going on.' }
@@ -204,7 +212,7 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
             $script:MenuCloses = $true
         }
         'WhatsNew' { Open-AsUser $ReleasePage; Set-VersionSeen $Root }
-        'Schedule' { Register-UpdateTask $script $Run.Settings }
+        'Schedule' { if (Test-OtherAccount) { return Get-OtherAccountText }; Register-UpdateTask $script $Run.Settings }
         'Unschedule' { [void](Unregister-UpdateTask) }
         'Uninstall' {
             if (Test-RunInProgress) { return 'A run is going on. Remove it once the run has finished.' }
@@ -246,10 +254,15 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
         'Biggest' { return Show-BiggestFiles }
         'Duplicates' { return Show-DuplicateFiles }
         'RepairGaming' {
-            if (-not @(Get-AppxPackage -AllUsers Microsoft.GamingServices -ErrorAction SilentlyContinue).Count) { return "Gaming Services isn't installed." }
+            if (-not @(Get-AppxPackage -AllUsers Microsoft.GamingServices -ErrorAction SilentlyContinue).Count) {
+                if (-not (& $AskYesNo "Install Gaming Services?`n`nIt isn't installed. The Xbox app's games need it; it comes from the Microsoft Store.")) { return $null }
+                [void](Show-CommandWindow 'Installing Gaming Services' (Get-GamingServicesRepairCommand -Install) 'Installing it from the Microsoft Store.' 'Gaming Services is installed. Restart the PC now.')
+                return $null
+            }
             if (-not (& $AskYesNo "Reinstall Gaming Services?`n`nIt's removed and installed again from the Microsoft Store. Xbox app games stay installed; close them first.")) { return $null }
             [void](New-SafetyRestorePoint 'repairing Gaming Services')
-            [void](Show-CommandWindow 'Repairing Gaming Services' (Get-GamingServicesRepairCommand) 'Removing it and installing it again from the Microsoft Store.' 'Gaming Services is installed again. Restart the PC now.')
+            $well = Show-CommandWindow 'Repairing Gaming Services' (Get-GamingServicesRepairCommand) 'Removing it and installing it again from the Microsoft Store.' 'Gaming Services is installed again. Restart the PC now.'
+            if (-not $well) { return "That didn't finish. If Gaming Services is gone now, press Repair again to install it." }
         }
         'Logs' { return Show-LogWindow }
         'Dashboard' { return Show-Dashboard $Root }
@@ -273,6 +286,7 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
                         'You can restore them from there until it is emptied. The driver backups are kept, and so is what the checks compare with next time.'
             if (-not (& $AskYesNo $question)) { return $null }
             $failed = Clear-RunData $items
+            Save-FirstStartMark $Root   # not as on a new PC
             if ($failed) { return "Moved to the Recycle Bin, except $failed item(s) in use." }
             return 'All runs and the history are in the Recycle Bin; restore them from there if you need them.'
         }
@@ -431,6 +445,8 @@ function New-MenuForm([string]$Root, [switch]$Dark = (Test-DarkMode)) {
         $b.GroupName = 'Pages'; $b.Tag = $p.Name
         Set-MenuNavContent $ui $b $p.Icon $p.Name
         Add-UiHandler $b 'Click' { param($Source) $ui = Get-UiRoot $Source; $ui.Search.Text = ''; Set-MenuPage $ui $Source.Tag } 'Menu'
+        # Screen readers and voice control pick it without a click.
+        Add-UiHandler $b 'Checked' { param($Source) $ui = Get-UiRoot $Source; if ($ui.Page -ne $Source.Tag) { $ui.Search.Text = ''; Set-MenuPage $ui $Source.Tag } } 'Menu'
         $ui.Nav[$p.Name] = $b
         [void]$(if ($p.Name -eq 'This tool') { $ui.NavBottom } else { $ui.NavTop }).Children.Add($b)
         $page = New-Object Windows.Controls.StackPanel
@@ -528,7 +544,10 @@ function Set-MenuNavContent($Ui, $Button, [int]$Icon, [string]$Text) {
 # Makes a control do what the menu entry $Key does when it's clicked. The first one is Buttons[$Key].
 function Connect-MenuEntry($Ui, $Button, [string]$Key) {
     $Button.Tag = $Key
-    Add-UiHandler $Button 'Click' { param($Source) Invoke-MenuKey (Get-UiRoot $Source) $Source.Tag } 'Menu'
+    if ($Button -is [Windows.Controls.Primitives.ToggleButton]) {
+        # Not its click: screen readers and voice control switch it without one. Set-MenuView only shows how it is.
+        foreach ($on in 'Checked', 'Unchecked') { Add-UiHandler $Button $on { param($Source) $ui = Get-UiRoot $Source; if (-not $ui.Showing) { Invoke-MenuKey $ui $Source.Tag } } 'Menu' }
+    } else { Add-UiHandler $Button 'Click' { param($Source) Invoke-MenuKey (Get-UiRoot $Source) $Source.Tag } 'Menu' }
     if (-not $Ui.Buttons[$Key]) { $Ui.Buttons[$Key] = $Button }
     if ($Key -in 'update', 'check', 'cleanup', 'only', 'skip') { $Ui.Runners += $Button }
 }
@@ -625,7 +644,7 @@ function Add-MenuSteps($Ui) {
             # When it last ran, how it went and how long it usually takes (Set-MenuView).
             $box.ToolTip = 'Not run yet.'
             [Windows.Controls.ToolTipService]::SetInitialShowDelay($box, 300); [Windows.Controls.ToolTipService]::SetShowDuration($box, 20000)
-            Add-UiHandler $box 'Click' { param($Source) Update-MenuTicks (Get-UiRoot $Source) } 'Menu'
+            foreach ($on in 'Checked', 'Unchecked') { Add-UiHandler $box $on { param($Source) Update-MenuTicks (Get-UiRoot $Source) } 'Menu' }
             $Ui.Steps[$s] = $box
             [void]$grid.Children.Add($box)
         }
@@ -640,8 +659,8 @@ function Get-MenuTicks($Ui) { [string[]]@($Ui.Steps.Keys | Where-Object { $Ui.St
 # The bar at the bottom: there on the Update page while steps are ticked.
 function Update-MenuTicks($Ui) {
     $n = @(Get-MenuTicks $Ui).Count
-    $Ui.Ticked.Text = "$n step$(if ($n -ne 1) { 's' }) ticked"
     $Ui.Bar.Visibility = if ($n -and $Ui.Page -eq 'Update' -and -not $Ui.Search.Text.Trim()) { 'Visible' } else { 'Collapsed' }
+    Set-UiLiveText $Ui.Ticked "$n step$(if ($n -ne 1) { 's' }) ticked"
 }
 
 # Shows a page.
@@ -800,7 +819,12 @@ function Get-ScheduleText([bool]$Scheduled, $NextRun, [string]$Status) {
     if (-not $Scheduled) { return 'Off: updates run only when you start them. On: they also run by themselves, on the days and time in the settings.' }
     $text = if ($NextRun) { "Runs by itself. Next: $((Format-When $NextRun) -replace '^on ', '')." } elseif ($Status -match 'Disabled') { 'Switched off in Windows'' Task Scheduler, so nothing runs by itself now.' } else { 'Runs by itself.' }
     # 0: fine; 267009 and 267011: running now, not run yet.
-    if ($Status -match 'result (\d+)\)' -and $Matches[1] -notin '0', '267009', '267011') { $text += " The last one ended with an error (code $($Matches[1])); see its report." }
+    if ($Status -match 'result (-?\d+)\)' -and $Matches[1] -notin '0', '267009', '267011') {
+        $code = $Matches[1]
+        $text += if ($code -eq '-2147020576') { " Windows didn't start the last one, for example because the PC was on battery." }
+                 elseif ($code -like '-*') { " Windows couldn't start or finish the last one (code 0x$('{0:X8}' -f [int]$code)). Check this setup, below, may say why." }
+                 else { " The last one ended with an error (code $code); see its report." }
+    }
     "$text The days and time are in the settings, under Schedule."
 }
 
@@ -864,6 +888,7 @@ function Get-MenuHeadlineTone($Dashboard) {
     if (-not $Dashboard.LastRun) { return $null }
     if (@($Dashboard.Problems | Where-Object { "$($_.Status)" -like 'FAILED*' }).Count) { @{ Tone = 'Bad'; Icon = 0xEA39 } }
     elseif (@($Dashboard.Problems | Where-Object { $_ }).Count -or (Test-LongSinceRun $Dashboard.LastRun)) { @{ Tone = 'Warning'; Icon = 0xE7BA } }
+    elseif (@($Dashboard.NotChecked) -contains 'Security') { @{ Tone = 'Text2'; Icon = 0xE946 } }
     else { @{ Tone = 'Good'; Icon = 0xEC61 } }
 }
 
@@ -875,6 +900,7 @@ function Get-MenuHeadline($Dashboard) {
     if ($failed) { "$failed step$(if ($failed -ne 1) { 's' }) failed$(if ($problems.Count -gt $failed) { ", $(Get-LookText ($problems.Count - $failed))" })" }
     elseif ($problems.Count) { "Nothing failed, $(Get-LookText $problems.Count)" }
     elseif (Test-LongSinceRun $Dashboard.LastRun) { 'No run in the last 30 days' }
+    elseif (@($Dashboard.NotChecked) -contains 'Security') { 'Not everything has been checked yet' }
     else { 'Everything is fine' }
 }
 
@@ -886,7 +912,8 @@ function Set-MenuView($Ui, [hashtable]$Data) {
         $on = switch ($i.Key) { 'schedule' { $Data.Scheduled } 'desktop' { $Data.Desktop } 'tray' { $Data.Tray } }
         $wait = $Ui.Pending[$i.Key]
         if ($wait -and ($wait.On -eq $on -or (Get-Date) -ge $wait.Until)) { $Ui.Pending.Remove($i.Key); $wait = $null }
-        $Ui.Buttons[$i.Key].IsChecked = if ($wait) { $wait.On } else { [bool]$on }
+        $Ui.Showing = $true
+        try { $Ui.Buttons[$i.Key].IsChecked = if ($wait) { $wait.On } else { [bool]$on } } finally { $Ui.Showing = $false }
         $Ui.Buttons[$i.Key].ToolTip = "$($i.Label). $($i.Help)"
     }
     $Ui.Status.Text = Get-ScheduleText $Data.Scheduled $Data.NextRun $Data.Status
@@ -926,7 +953,7 @@ function Set-MenuView($Ui, [hashtable]$Data) {
     Set-MenuNotice $Ui $Data.Notice
     # The rest of Home is made again only when it changed, so the keyboard's place in it isn't lost.
     $Ui.HomeData = $Data
-    $shown = "$(ConvertTo-Json @($d.Health, $d.Fresh, $d.LastRun, $d.Problems, $d.Drives, $Data.Advice) -Depth 5 -Compress) $($Data.NextRun) $($Data.Scheduled) $($Ui.AllProblems) $((Get-Date).Date.Ticks)"
+    $shown = "$(ConvertTo-Json @($d.Health, $d.Fresh, $d.LastRun, $d.Problems, $d.Drives, $Data.Advice) -Depth 5 -Compress) $($Data.NextRun) $($Data.Scheduled) $("$($Data.Status)" -match 'Disabled') $($d.NotChecked) $($Ui.AllProblems) $((Get-Date).Date.Ticks)"
     if ($shown -ne $Ui.HomeShown) { $Ui.HomeShown = $shown; Set-MenuHome $Ui $Data }
 }
 
@@ -996,13 +1023,15 @@ function Set-MenuHome($Ui, [hashtable]$Data) {
     $grid = New-Object Windows.Controls.Primitives.UniformGrid
     $grid.Columns = 2; $grid.Margin = '-4,8,-4,0'
     foreach ($drive in @($d.Drives | Where-Object { $_ })) { [void]$grid.Children.Add((New-MenuDriveCard $drive)) }
-    $next = if ($Data.NextRun) {
+    $off = $Data.Scheduled -and "$($Data.Status)" -match 'Disabled'
+    $next = if ($Data.NextRun -and -not $off) {
         $when = Format-When $Data.NextRun
         New-UiCard -Icon 0xE787 -Title "Next run $($when -replace '^on ', '')" -Help 'Change when in the settings' -Chevron
+    } elseif ($off) { New-UiCard -Icon 0xE7BA -Title 'Scheduled runs are switched off' -Help "In Windows' Task Scheduler. Switch them off and on again under This tool" -Chevron
     } elseif ($Data.Scheduled) { New-UiCard -Icon 0xE787 -Title 'Runs are scheduled' -Help 'Change when in the settings' -Chevron }
     else { New-UiCard -Icon 0xE787 -Title 'No scheduled runs' -Help 'Switch them on to update by itself' -Chevron }
     $next.Root.Margin = '4'
-    $next.Root.Tag = if ($Data.Scheduled -or $Data.NextRun) { 'settings' } else { 'This tool' }
+    $next.Root.Tag = if (-not $off -and ($Data.Scheduled -or $Data.NextRun)) { 'settings' } else { 'This tool' }
     Add-UiHandler $next.Root 'Click' { param($Source) $ui = Get-UiRoot $Source; if ($Source.Tag -eq 'settings') { Invoke-MenuKey $ui 'settings' } else { Set-MenuPage $ui $Source.Tag } } 'Menu'
     [void]$grid.Children.Add($next.Root)
     [void]$body.Children.Add($grid)
@@ -1053,6 +1082,7 @@ function New-MenuHealthCard($Ui, $Dashboard) {
     $reasons = @($parts | Where-Object { $_.Why } | ForEach-Object { $_.Why }) -join '; '
     $why.Text = $(if ($lost -and $reasons) { "$lost point$(if ($lost -ne 1) { 's' }) lost: $reasons." } elseif ($lost) { "$lost points lost." } else { 'No points lost.' }) +
                 $(if (-not $Dashboard.LastRun) { ' The other areas come with the first run.' } elseif ($Dashboard.Health -and $h.When) { " Worked out $(Format-RunWhen $h.When)." })
+    if ($Dashboard.LastRun -and @($Dashboard.NotChecked).Count -and $Dashboard.NotChecked) { $how.Text = "Not checked yet: $(@($Dashboard.NotChecked) -join ', '). Update everything checks them. $($how.Text)" }
     $looksAt = @{ Security = 'Virus protection and updates'; Drives = 'Drives, system files'; Crashes = 'How stable it runs'; Backups = 'Copies of your files'; Space = "Free space on $env:SystemDrive" }
     foreach ($a in $parts) {
         $tone = Get-MenuTone $a.Points $a.Of
@@ -1250,9 +1280,16 @@ function New-SafetyRestorePoint([string]$What) {
 
 # The command that reinstalls Microsoft Gaming Services (Xbox app games, Game Pass): removing the
 # package and installing it again from the Store is the usual fix when it keeps crashing.
-function Get-GamingServicesRepairCommand {
-    "Get-AppxPackage -AllUsers Microsoft.GamingServices | Remove-AppxPackage -AllUsers`n" +
-    'winget install --id 9MWPM2CQNLHN --source msstore --accept-package-agreements --accept-source-agreements'
+# Nothing is removed before the Store has answered. -Install: only the installing.
+function Get-GamingServicesRepairCommand([switch]$Install) {
+    $lines = @("if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw 'winget is missing, so nothing was changed. Update App Installer in the Microsoft Store first.' }")
+    if (-not $Install) {
+        $lines += 'winget show --id 9MWPM2CQNLHN --source msstore --accept-source-agreements | Out-Null'
+        $lines += "if (`$LASTEXITCODE) { throw 'The Microsoft Store does not answer now, so nothing was removed. Try again later.' }"
+        $lines += 'Get-AppxPackage -AllUsers Microsoft.GamingServices | Remove-AppxPackage -AllUsers'
+    }
+    $lines += 'winget install --id 9MWPM2CQNLHN --source msstore --accept-package-agreements --accept-source-agreements'
+    $lines -join "`n"
 }
 
 function Show-RestorePoints {

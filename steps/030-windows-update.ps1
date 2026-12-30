@@ -15,7 +15,7 @@
         Import-Module PSWindowsUpdate -ErrorAction Stop
 
         $filter = Get-WindowsUpdateFilter
-        if ($filter.NotCategory) { Write-Host 'Leaving out driver updates (WindowsUpdateSkipDrivers).' }
+        if ($filter.UpdateType) { Write-Host 'Leaving out driver updates (WindowsUpdateSkipDrivers).' }
         if ($filter.NotKBArticleID) { Write-Host "Leaving out KB$($filter.NotKBArticleID -join ', KB') (WindowsUpdateSkipKBs)." }
 
         $updates = @(Install-WindowsUpdate -AcceptAll -IgnoreReboot @filter -ErrorAction Stop)

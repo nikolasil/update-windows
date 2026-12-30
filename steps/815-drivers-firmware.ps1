@@ -7,9 +7,13 @@
     When = { $Settings.GraphicsDriverMaxAgeDays -gt 0 -or $Settings.BiosMaxAgeDays -gt 0 -or $Settings.BoardDriverMaxAgeDays -gt 0 }
     Run  = {
         $notes = @()
+        # In a virtual machine nobody can update the BIOS from inside.
+        $pc = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
+        $vm = "$($pc.Manufacturer) $($pc.Model)" -match 'Virtual Machine|VMware|VirtualBox|innotek|QEMU|\bKVM\b|\bXen\b|Parallels|HVM domU'
+        if ($vm) { $notes += 'a virtual machine: its BIOS comes from the program that runs it' }
         if ($Settings.GraphicsDriverMaxAgeDays -gt 0) {
             $adapters = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
-                Where-Object { $_.DriverDate -and $_.Name -notmatch 'Basic Display|Basic Render|Remote|Virtual|Parsec|Hyper-V|Mirage' })
+                Where-Object { $_.DriverDate -and $_.Name -notmatch 'Basic Display|Basic Render|Remote|Virtual|Parsec|Hyper-V|Mirage|VMware|QXL|Parallels|VirtualBox' })
             foreach ($a in $adapters) {
                 $days = [int]((Get-Date) - $a.DriverDate).TotalDays
                 Write-Host ("  {0,-40} driver {1} from {2:yyyy-MM-dd} ({3} old)" -f $a.Name, $a.DriverVersion, $a.DriverDate, (Format-Age $days))
@@ -20,10 +24,9 @@
                 } else { $notes += "graphics driver from $($a.DriverDate.ToString('yyyy-MM-dd'))" }
             }
         }
-        if ($Settings.BiosMaxAgeDays -gt 0) {
+        if ($Settings.BiosMaxAgeDays -gt 0 -and -not $vm) {
             $bios = Get-CimInstance Win32_BIOS -ErrorAction SilentlyContinue
             if ($bios.ReleaseDate) {
-                $pc = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
                 $board = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue
                 $days = [int]((Get-Date) - $bios.ReleaseDate).TotalDays
                 Write-Host ("  BIOS {0} ({1}) from {2:yyyy-MM-dd} ({3} old), {4} {5}" -f $bios.SMBIOSBIOSVersion, $bios.Manufacturer, $bios.ReleaseDate, (Format-Age $days), $pc.Manufacturer, $pc.Model)
@@ -37,7 +40,7 @@
                 } else { $notes += "BIOS from $($bios.ReleaseDate.ToString('yyyy-MM-dd'))" }
             }
         }
-        if ($Settings.BoardDriverMaxAgeDays -gt 0) {
+        if ($Settings.BoardDriverMaxAgeDays -gt 0 -and -not $vm) {
             $board = @(Select-BoardDrivers @(Get-CimInstance Win32_PnPSignedDriver -ErrorAction SilentlyContinue))
             if ($board.Count) { Write-Host '  Motherboard drivers:' }
             $old = @()
@@ -47,7 +50,6 @@
                 if ($days -gt $Settings.BoardDriverMaxAgeDays) { $old += $d }
             }
             if ($old.Count) {
-                $pc = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
                 $boardInfo = Get-CimInstance Win32_BaseBoard -ErrorAction SilentlyContinue
                 $page = Get-BiosSupportPage $pc.Manufacturer $boardInfo.Manufacturer
                 $model = "$($boardInfo.Manufacturer) $($boardInfo.Product)".Trim()

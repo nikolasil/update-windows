@@ -11,10 +11,16 @@
     Run     = {
         $last = Get-StepLastDone 'system-file-check'
         $every = $Settings.SystemFileCheckEveryDays
+        # Damage that couldn't be repaired: again within a week, and not forgotten until then.
+        $broken = [bool](Get-StepState 'system-file-check').Broken
+        if ($broken) { $every = [math]::Min(7, $every) }
+        $advice = "Windows has damaged files that couldn't be repaired. Check the internet connection first: the repair downloads good copies. " +
+                  "If it stays, on Windows 11: Settings > System > Recovery > 'Fix problems using Windows Update' (keeps your files and apps). Otherwise run the setup from Microsoft's Windows download page and choose to keep everything. (Details: C:\Windows\Logs\CBS\CBS.log)"
         if ($last -and ((Get-Date) - $last).TotalDays -lt $every) {
             $next = $last.AddDays($every).ToString('yyyy-MM-dd')
             Write-Host "Last check was on $($last.ToString('yyyy-MM-dd')); next one is due on $next."
-            Set-StepNote "not due until $next"
+            if ($broken) { Write-Warning $advice }
+            Set-StepNote "$(if ($broken) { 'damaged files left unrepaired, ' })not due until $next"
             return
         }
         # Both tools refuse or give misleading results while a restart is pending.
@@ -59,11 +65,12 @@
         }
         $note = if ($result -eq 'fine') { 'no problems found' }
                 elseif ($result -eq 'repaired') { 'repaired damaged files' }
-                elseif ($result -eq 'broken') { Write-Warning 'SFC found damaged files it could not repair - see C:\Windows\Logs\CBS\CBS.log.'; 'damaged files left unrepaired' }
+                elseif ($result -eq 'broken') { Write-Warning $advice; 'damaged files left unrepaired' }
                 else { Write-Host 'See C:\Windows\Logs\CBS\CBS.log for the result.'; 'finished - result in CBS.log' }
         $global:LASTEXITCODE = 0
 
         Save-StepDone 'system-file-check'
+        Save-StepState 'system-file-check' @{ Broken = ($result -eq 'broken') }
         Set-StepNote $note
     }
 }

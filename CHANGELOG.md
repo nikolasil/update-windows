@@ -3,6 +3,27 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.4.0
+
+- **Apps with é, ®, … or Chinese letters in their name are updated again.** In 1.3.0 winget's list was read wrongly
+  when it had one: that app, or all of them, could be skipped.
+- **An update that takes too long no longer spoils the run.** The winget step starts no new app when most of its time is
+  gone, and the next run does the rest. It can take 3 hours now. A stopped run is shown as stopped, not as failed.
+- **Safer deleting.** A duplicate only goes when it's the same as the copy you keep, compared from beginning to end.
+  Links to other folders are never followed, and the temporary files are only cleaned in a folder that's meant for them.
+- **Your settings can't get lost.** A settings file with a typing mistake is kept as a copy when you save, and a run
+  doesn't start while it can't be read. An open settings window no longer undoes what the menu saved meanwhile, and the
+  schedule uses the time you saved last.
+- **Home is honest about what it doesn't know.** It no longer says "Everything is fine" before the security checks have
+  run once, and it says so when the schedule is switched off in Windows. Protection that's off now halves the security
+  part of the health score, so your score can drop once.
+- **Restart now works when a restart was already planned**, and "Don't restart now" cancels a planned one.
+- **Repairing Gaming Services** first checks that the Store answers, and can install it when it's missing.
+- **Uninstalling an app no longer freezes the window.** Going back to an older PowerShell module now really does.
+- **Easier with the keyboard and a screen reader**: switches and ticks work and are said aloud, and long messages scroll.
+  The mouse wheel no longer changes a setting while you scroll past it.
+- The support bundle also hides your name in links and the name of your Wi-Fi, and can be made during a run.
+
 ## 1.3.0
 
 - **Clean up now works when the disk is full**, when it's needed most. Before, it was cancelled for lack of space. It also

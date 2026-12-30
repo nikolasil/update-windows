@@ -79,14 +79,18 @@ function Get-UndoCommand($Change) {
     $n = "$($Change.Name)"; $v = "$($Change.Before)"
     if (-not $v -or $v -eq 'Unknown') { return $null }
     # They go into a command: only what names and versions are made of.
-    if ($n -notmatch '^[@\w][\w./+-]*$' -or $v -notmatch '^\w[\w.+~!-]*$') { return $null }
+    if (-not (Test-PackageText $n $v)) { return $null }
     switch -Regex ("$($Change.List)") {
         '^winget$'                { "winget install --id $n --version $v --exact --force" }
         '^npm$'                   { "npm install -g $n@$v" }
-        '^pip \(Python (.+)\)$'   { "py -$($Matches[1]) -m pip install `"$n==$v`"" }
+        '^pip \(Python (\d+\.\d+t?(-\w+)?)\)\z' { "py -$($Matches[1]) -m pip install `"$n==$v`"" }
         '^VS Code extensions$'    { "code --install-extension $n@$v --force" }
         '^Chocolatey$'            { "choco install $n --version $v --allow-downgrade -y" }
-        '^PowerShell modules$'    { "Install-Module $n -RequiredVersion $v -Force" }
+        # The newest one installed is the one used: it has to go.
+        '^PowerShell modules$'    {
+            $a = "$($Change.After)"
+            "Install-Module $n -RequiredVersion $v -Force -ErrorAction Stop$(if ($a -and (Test-PackageText $n $a)) { "; Uninstall-Module $n -RequiredVersion $a -Force -ErrorAction Stop" })"
+        }
         default                   { $null }
     }
 }

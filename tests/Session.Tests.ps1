@@ -357,7 +357,8 @@ Describe 'Removing it from this PC' {
         $startup = Join-Path $TestTemp 'Update Windows tray.lnk'
     }
     BeforeEach {
-        Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = $TaskName } }
+        function Set-TestShortcut([string]$Path, [string]$Options) { $l = (New-Object -ComObject WScript.Shell).CreateShortcut($Path); $l.TargetPath = 'powershell.exe'; $l.Arguments = $Options; $l.Save() }
+        Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = $TaskName; Actions = @([pscustomobject]@{ Execute = 'powershell.exe'; Arguments = "-File `"$script`" -Unattended" }) } }
         Mock Get-CimInstance {
             [pscustomobject]@{ ProcessId = 11; CommandLine = "powershell.exe -File `"$script`" -Tray" }
             [pscustomobject]@{ ProcessId = 12; CommandLine = "powershell.exe -File `"$script`" -Menu" }
@@ -367,7 +368,7 @@ Describe 'Removing it from this PC' {
         Mock Get-ShortcutPaths { @{ Desktop = $desktop; Tray = $startup } }
         Mock Get-ItemProperty { [pscustomobject]@{ '(default)' = "powershell.exe -File `"$script`" -Link `"%1`"" } }
         Mock Test-EventSource { $true }
-        Set-Content -LiteralPath $desktop -Value 'x'
+        Set-TestShortcut $desktop "-File `"$script`" -Window Dashboard"
         Remove-Item -LiteralPath $startup -ErrorAction SilentlyContinue
     }
 
@@ -383,6 +384,13 @@ Describe 'Removing it from this PC' {
         Mock Test-EventSource { $false }
         Mock Get-CimInstance { }
         @(Get-UninstallItems $root | ForEach-Object Kind) | Should -Be @('Shortcut')
+    }
+    It "leaves another copy's schedule and shortcuts alone" {
+        Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = $TaskName; Actions = @([pscustomobject]@{ Execute = 'powershell.exe'; Arguments = '-File "C:\other\update.ps1" -Unattended' }) } }
+        Set-TestShortcut $desktop '-File "C:\other\update.ps1" -Window Dashboard'
+        Set-TestShortcut $startup '-File "C:\other\update.ps1" -Tray'
+        @(Get-UninstallItems $root | ForEach-Object Kind) | Should -Be @('Process', 'Link', 'EventSource')
+        Remove-Item -LiteralPath $startup
     }
     It 'removes each kind, and says why when it could not' {
         Mock Unregister-UpdateTask { $true }

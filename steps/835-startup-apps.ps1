@@ -26,12 +26,14 @@
             $added = @(); $changed = @()
             $diff = Compare-StartupApps $old $apps
             foreach ($a in @($diff.Added)) {
+                if (Test-OwnCommand $a.Command) { Write-Host "New at startup: this app's own ($(& $show $a), $($a.Where))"; continue }
                 $sig = Get-CommandSigner $a.Command
                 $line = "New at startup: $(& $show $a) ($($a.Where)): $($a.Command) - $(Format-CommandSigner $sig)"
                 if ($sig.Status -eq 'Valid') { Write-Host $line } else { Write-Warning $line }
                 $added += "$(& $show $a)$(if ($sig.Status -eq 'Valid') { " ($($sig.Signer))" })"
             }
             foreach ($a in @($diff.Changed)) {
+                if (Test-OwnCommand $a.Command) { Write-Host "Changed at startup: this app's own ($(& $show $a), $($a.Where))"; continue }
                 $sig = Get-CommandSigner $a.Command
                 if ($sig.Status -eq 'Valid' -and (Test-VersionOnlyChange $was[$a.Key] $a.Command)) {
                     Write-Host "Updated itself: $(& $show $a) now runs $($a.Command) - $(Format-CommandSigner $sig)"

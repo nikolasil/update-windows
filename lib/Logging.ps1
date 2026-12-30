@@ -17,13 +17,15 @@ function Write-Log([string]$Path, [string]$Text) {
 # Deletes month folders older than LogRetentionMonths.
 function Remove-OldLogs([int]$KeepMonths) {
     $keepFrom = (Get-Date).AddMonths(-$KeepMonths).ToString('yyyy-MM')
-    $old = @(Get-ChildItem -LiteralPath $Run.LogRoot -Directory -ErrorAction SilentlyContinue |
-        Get-ChildItem -Directory |
-        Where-Object { $_.Name -match '^\d{4}-\d{2}$' -and $_.Name -lt $keepFrom })
+    # Not through links (this runs as administrator), and not what another calendar named (the year 2569).
+    $real = { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
+    $near = { param($name) [math]::Abs([int]$name.Substring(0, 4) - (Get-Date).Year) -le 50 }
+    $folders = @(Get-ChildItem -LiteralPath $Run.LogRoot -Directory -ErrorAction SilentlyContinue | Where-Object $real)
+    $old = @($folders | Get-ChildItem -Directory | Where-Object $real |
+        Where-Object { $_.Name -match '^\d{4}-\d{2}$' -and $_.Name -lt $keepFrom -and (& $near $_.Name) })
     # Months zipped by Compress-OldLogs.
-    $old += @(Get-ChildItem -LiteralPath $Run.LogRoot -Directory -ErrorAction SilentlyContinue |
-        Get-ChildItem -File -Filter '*.zip' |
-        Where-Object { $_.BaseName -match '^\d{4}-\d{2}$' -and $_.BaseName -lt $keepFrom })
+    $old += @($folders | Get-ChildItem -File -Filter '*.zip' |
+        Where-Object { $_.BaseName -match '^\d{4}-\d{2}$' -and $_.BaseName -lt $keepFrom -and (& $near $_.BaseName) })
     if ($old.Count) {
         $old | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
         Write-Host "Deleted $($old.Count) log folder(s) from before $keepFrom."
@@ -39,8 +41,8 @@ function Compress-OldLogs([string]$LogRoot, [int]$AfterMonths, [datetime]$Now = 
     $before = $Now.AddMonths(1 - $AfterMonths).ToString('yyyy-MM')
     $keep = 'Report', 'App lists', 'Driver backups', 'state', 'Monthly', 'Support', 'Cleanup records'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    foreach ($folder in @(Get-ChildItem -LiteralPath $LogRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $keep -notcontains $_.Name })) {
-        foreach ($month in @(Get-ChildItem -LiteralPath $folder.FullName -Directory | Where-Object { $_.Name -match '^\d{4}-\d{2}$' -and $_.Name -lt $before })) {
+    foreach ($folder in @(Get-ChildItem -LiteralPath $LogRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $keep -notcontains $_.Name -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
+        foreach ($month in @(Get-ChildItem -LiteralPath $folder.FullName -Directory | Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $_.Name -match '^\d{4}-\d{2}$' -and $_.Name -lt $before })) {
             $files = @(Get-ChildItem -LiteralPath $month.FullName -Recurse -File)
             if (-not $files.Count -or @($files | Where-Object { $_.Extension -notin '.log', '.txt' }).Count) { continue }
             $zip = Join-Path $folder.FullName "$($month.Name).zip"
@@ -178,6 +180,16 @@ function Request-RunStop([string]$LogRoot) {
 }
 function Test-StopRequested { Test-Path -LiteralPath (Get-StopRequestPath) }
 
+# Waits this long, but not after "Stop the run". Returns whether that was asked for.
+function Wait-UnlessStopped([int]$Seconds) {
+    $end = (Get-Date).AddSeconds($Seconds)
+    for ($i = 0; $i * 2 -lt $Seconds -and (Get-Date) -lt $end; $i++) {
+        if (Test-StopRequested) { return $true }
+        Start-Sleep -Seconds ([math]::Min(2, $Seconds - $i * 2))
+    }
+    Test-StopRequested
+}
+
 # ----- Clearing all runs (the menu's "Clear all runs and history") -----
 
 # Kept: the driver backups, what the checks compare with next time (state\: security, startup apps,
@@ -204,14 +216,8 @@ function Get-RunDataSize($Items) {
 # Moves the items to the Recycle Bin, so they can be restored from there. Returns how many it
 # couldn't move (a file in use).
 function Clear-RunData($Items) {
-    Add-Type -AssemblyName Microsoft.VisualBasic
     $failed = 0
-    foreach ($i in @($Items)) {
-        try {
-            if ($i.PSIsContainer) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($i.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin') }
-            else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($i.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin') }
-        } catch { $failed++ }
-    }
+    foreach ($i in @($Items)) { try { Remove-FileToRecycleBin $i.FullName } catch { $failed++ } }
     $failed
 }
 
@@ -266,6 +272,15 @@ function Write-CancelledRun([string[]]$Problems, [bool]$Notify) {
     foreach ($p in $Problems) { Write-Host $p -ForegroundColor Red; Write-Log $log $p }
     Write-Log $log ""
     if ($Notify) { Show-Toast 'Updates not started' ($Problems -join ' ') }
+}
+
+# The steps that failed by themselves: not the one that "Stop the run" cut off.
+function Get-FailedSteps { @($Run.Results.Keys | Where-Object { $Run.Results[$_] -notlike 'OK*' -and $Run.Results[$_] -notlike '*stopped by you*' }) }
+
+# What a stopped run says instead of how it went.
+function Get-StoppedText {
+    $n = @($Run.Skipped.Values | Where-Object { $_ -eq 'stopped by you' }).Count + @($Run.Results.Values | Where-Object { $_ -like '*stopped by you*' }).Count
+    "Stopped by you: $(Format-Count $n 'step') not finished. What was updated stays."
 }
 
 # Prints and logs the summary table, warnings, the restart check, slow steps and step suggestions,
@@ -337,14 +352,14 @@ function Write-RunSummary([bool]$Notify, [hashtable]$Info) {
     Write-Log $log ""
 
     if ($Notify) {
-        $failed = @($Run.Results.Keys | Where-Object { $Run.Results[$_] -notlike 'OK*' })
+        $failed = @(Get-FailedSteps)
         $warned = @($Run.Results.Keys | Where-Object { $Run.Results[$_] -eq 'OK (warnings)' })
-        $title = if ($failed.Count) { "Updates finished - $($failed.Count) failed" } else { 'Updates finished' }
-        $body  = if ($failed.Count) { "Failed: $($failed -join ', ')." } else { 'Everything is up to date.' }
+        $title = if ($Run.Stopped) { 'Updates stopped' } elseif ($failed.Count) { "Updates finished - $($failed.Count) failed" } else { 'Updates finished' }
+        $body  = (@($(if ($Run.Stopped) { Get-StoppedText }) + '', $(if ($failed.Count) { "Failed: $($failed -join ', ')." } elseif (-not $Run.Stopped) { 'Everything is up to date.' })) | Where-Object { $_ }) -join ' '
         if ($warned.Count) { $body += " Warnings: $($warned -join ', ')." }
         if ($changes.Count) { $body += " $($changes.Count) app/package change(s)." }
         if ($Info.Restart) {
-            $body += if ("$($Run.Settings.RestartWhenNeeded)" -eq 'auto') { " Restarting in $($Run.Settings.RestartDelayMinutes) min (cancel: shutdown /a)." } else { ' Restart required.' }
+            $body += if ("$($Run.Settings.RestartWhenNeeded)" -eq 'auto' -and -not $Run.Stopped) { " Restarting in $($Run.Settings.RestartDelayMinutes) min (cancel: shutdown /a)." } else { ' Restart required.' }
         }
         if (@($Info.NewSuggestions).Count) {
             $body += " New: $(($Info.NewSuggestions | ForEach-Object { $_.Name }) -join ', ') can be added as a step (see suggested-steps folder)."

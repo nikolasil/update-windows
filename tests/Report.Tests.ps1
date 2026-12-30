@@ -224,7 +224,7 @@ Describe 'What changed (app lists)' {
         @{ Name = 'Mozilla.Firefox'; List = 'winget'; Command = 'winget install --id Mozilla.Firefox --version 133.0 --exact --force' }
         @{ Name = 'requests'; List = 'pip'; Command = 'py -3.12 -m pip install "requests==2.31.0"' }
         @{ Name = 'ms-python.python'; List = 'VS Code'; Command = 'code --install-extension ms-python.python@2024.1.0 --force' }
-        @{ Name = 'PSWindowsUpdate'; List = 'PowerShell'; Command = 'Install-Module PSWindowsUpdate -RequiredVersion 2.2.1.4 -Force' }
+        @{ Name = 'PSWindowsUpdate'; List = 'PowerShell'; Command = 'Install-Module PSWindowsUpdate -RequiredVersion 2.2.1.4 -Force -ErrorAction Stop; Uninstall-Module PSWindowsUpdate -RequiredVersion 2.2.1.5 -Force -ErrorAction Stop' }
         @{ Name = 'typescript'; List = 'npm'; Command = 'npm install -g typescript@5.3.0' }
         @{ Name = 'git'; List = 'Chocolatey'; Command = 'choco install git --version 2.43.0 --allow-downgrade -y' }
     ) {
@@ -442,6 +442,26 @@ Describe 'Support bundle' {
         $entries.Keys | Should -Not -Contain 'settings.local.psd1'
         foreach ($t in $entries.Values) { $t | Should -Not -BeLike '*very-private-topic*' }
         $entries['Full run - 2026-12-04_030000.log'] | Should -BeLike '*posting to (private - left out)*'
+    }
+    It "takes the last run's transcript and a newer one, also while a run writes to it, and hides names in every form" {
+        $dir = Join-Path $TestTemp 'support-more'
+        Copy-Item -LiteralPath $logs -Destination $dir -Recurse
+        $month = Join-Path $dir 'Full run\2026-12'
+        Set-Content -LiteralPath "$month\2026-12-04_090000.log" -Value 'only a check' -Encoding UTF8
+        "Run,Measure,Item,Value`n2026-12-04 03:00,Wi-Fi signal %,Fam Jansen,70" | Set-Content -LiteralPath (Join-Path $dir 'trends.csv') -Encoding UTF8
+        $busy = [IO.File]::Open("$month\2026-12-04_090000.log", 'Open', 'ReadWrite', 'Read')
+        try { $zip = Export-SupportBundle $dir $settings ([datetime]'2026-12-04 17:05') } finally { $busy.Dispose() }
+        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+        try { $names = @($archive.Entries | ForEach-Object FullName) } finally { $archive.Dispose() }
+        $names | Should -Contain 'Full run - 2026-12-04_030000.log'
+        $names | Should -Contain 'Full run - 2026-12-04_090000.log'
+        $names | Should -Not -Contain 'Full run - 2026-12-03_030000.log'
+        $was = $env:USERPROFILE, $env:USERNAME
+        try {
+            $env:USERPROFILE = "C:\Users\Jos$([char]0xE9) Vos"; $env:USERNAME = 'jvos'
+            Hide-PrivateText "file:///C:/Users/Jos%C3%A9%20Vos/x Jos&#233; Vos Jos$([char]0xE9) Vos Fam Jansen Fam%20Jansen" @() @('Fam Jansen') |
+                Should -Be 'file:///C:/Users/(user)/x (user) (user) (Wi-Fi) (Wi-Fi)'
+        } finally { $env:USERPROFILE, $env:USERNAME = $was }
     }
     It 'describes the PC and the settings changed, without the private ones' {
         $entries['system.txt'] | Should -BeLike '*Windows: *'

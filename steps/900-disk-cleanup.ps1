@@ -29,6 +29,7 @@
         # belong to running programs or pending updates.
         # (Get-CleanupPaths in lib\helpers\Cleanup.ps1: the menu measures the same folders.)
         $groups = Get-CleanupPaths
+        if ($env:TEMP -and -not (Test-SafeTempFolder $env:TEMP)) { Write-Warning "Left the temp folder alone: $env:TEMP is a whole drive, or doesn't look like a folder only for temporary files. (The TEMP setting of Windows names it.)" }
         foreach ($g in $groups.GetEnumerator()) {
             $freed = Remove-OldFiles $g.Value $g.Key
             Write-Host "Removed $(Format-Size $freed) of $($g.Key.ToLower()) older than $days days."
@@ -44,7 +45,8 @@
         if ($Settings.RecycleBinAgeDays -gt 0) {
             $binCutoff = (Get-Date).AddDays(-$Settings.RecycleBinAgeDays)
             $removed = 0; $bytes = 0
-            foreach ($item in @((New-Object -ComObject Shell.Application).Namespace(10).Items())) {
+            $items = try { @((New-Object -ComObject Shell.Application).Namespace(10).Items()) } catch { Write-Warning "Couldn't look into the Recycle Bin: $_" }
+            foreach ($item in @($items | Where-Object { $_ })) {
                 $deleted = $item.ExtendedProperty('System.Recycle.DateDeleted') -as [datetime]
                 if (-not $deleted -or $deleted -ge $binCutoff) { continue }
                 try {
@@ -79,6 +81,9 @@
             $global:LASTEXITCODE = 0
         }
 
+        # Saved before the slowest part too: what is gone is on the list, whatever happens next.
+        $saved = Save-CleanupRecord $record.ToArray() 'Not finished: old Windows components were still to be cleaned up.'
+
         # Windows refuses component cleanup while a restart is pending.
         if (Test-RestartPending) {
             Write-Host 'Skipped Windows component cleanup - a restart is pending. It will run next time.'
@@ -90,7 +95,7 @@
 
         $freedGB = [math]::Max(0, [math]::Round(((Get-PSDrive $driveName).Free - $freeBefore) / 1GB, 2))
         Write-Host "Freed about $freedGB GB on ${driveName}:."
-        $saved = Save-CleanupRecord $record.ToArray() "Freed about $freedGB GB on ${driveName}:."
+        $saved = Save-CleanupRecord $record.ToArray() "Freed about $freedGB GB on ${driveName}:." $saved
         if ($saved) { Write-Host "The list of what was removed: $saved" }
         Set-StepNote "freed about $freedGB GB"
     }

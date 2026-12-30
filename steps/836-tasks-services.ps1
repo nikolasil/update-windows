@@ -18,6 +18,7 @@
             $say = { param($Line, $Sig) if ($Sig.Status -eq 'Valid') { Write-Host $Line } else { Write-Warning $Line } }
             $taskNames = @(); $serviceNames = @()
             foreach ($t in $newTasks) {
+                if (Test-OwnCommand $t.Command) { Write-Host "New scheduled task: this app's own schedule ($($t.Name))"; continue }
                 $sig = Get-CommandSigner $t.Command
                 & $say "New scheduled task: $($t.Name)$(if (-not $t.Enabled) { ' (switched off)' }): $($t.Command) - $(Format-CommandSigner $sig)" $sig
                 $taskNames += "$(Split-Path $t.Name -Leaf)$(if ($sig.Status -eq 'Valid') { " ($($sig.Signer))" })"

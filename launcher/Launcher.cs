@@ -100,6 +100,9 @@ static class Launcher
                         {
                             AllowSetForegroundWindow(p.Id);   // so its window comes in front
                             for (int i = 0; i < 1200 && !p.HasExited; i++) if (ready.WaitOne(100)) break;
+                            // These always show a window.
+                            if (p.HasExited && !ready.WaitOne(0) && p.ExitCode != 0 && Has(args, new[] { "-Window", "-Menu", "-Settings", "-EditSettings" }))
+                                problem = "it stopped before its window opened. If it happens again, install it again; your settings and reports stay.";
                         }
                     }
                 }
