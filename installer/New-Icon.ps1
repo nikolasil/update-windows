@@ -6,12 +6,12 @@ Add-Type -AssemblyName System.Drawing
 $from = [Drawing.Color]::FromArgb(47, 143, 224); $to = [Drawing.Color]::FromArgb(0, 90, 180)
 
 # The two arrows, in a square of $Size at $X, $Y.
-function Add-Arrows($G, [double]$Size, [double]$X = 0, [double]$Y = 0) {
+function Add-Arrows($G, [double]$Size, [double]$X = 0, [double]$Y = 0, [double]$Arc = 115) {
     $s = $Size / 32.0
     $pen = New-Object Drawing.Pen ([Drawing.Color]::White), (3.2 * $s)
     $box = New-Object Drawing.RectangleF ($X + 8 * $s), ($Y + 8 * $s), (16 * $s), (16 * $s)
     foreach ($turn in 0, 180) {
-        $G.DrawArc($pen, $box, 200 + $turn, 115)
+        $G.DrawArc($pen, $box, 200 + $turn, $Arc)
         # The arrow's head, at the arc's end.
         $a = (315 + $turn) * [math]::PI / 180
         $hx = $X + (16 + 8 * [math]::Cos($a)) * $s; $hy = $Y + (16 + 8 * [math]::Sin($a)) * $s
@@ -44,8 +44,8 @@ function New-IconPng([int]$Size) {
 $bmp = New-Object Drawing.Bitmap 534, 1022
 $g = [Drawing.Graphics]::FromImage($bmp)
 $g.SmoothingMode = 'AntiAlias'
-$g.FillRectangle((New-Object Drawing.Drawing2D.LinearGradientBrush (New-Object Drawing.PointF 0, 0), (New-Object Drawing.PointF 0, 1022), $from, $to), 0, 0, 534, 1022)
-Add-Arrows $g 460 37 281
+$g.FillRectangle((New-Object Drawing.Drawing2D.LinearGradientBrush (New-Object Drawing.PointF 0, 0), (New-Object Drawing.PointF 0, 1022), $from, $to), -2, -2, 538, 1026)
+Add-Arrows $g 460 37 281 117
 $g.Dispose()
 $bmp.Save((Join-Path $PSScriptRoot 'wizard.png'), [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
 
