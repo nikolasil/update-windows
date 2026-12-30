@@ -3,7 +3,8 @@
 // main window. Built by installer\Build-Launcher.ps1 with the compiler that comes with Windows (C# 5).
 //
 // The spinner goes away when update.ps1's first window is on the screen (it sets the event it gets with
-// -Splash, see Close-Splash in lib\Ui.ps1), or when update.ps1 ends without one.
+// -Splash, see Close-Splash in lib\Ui.ps1), when a main window that was open already shows what was asked for, or
+// when update.ps1 ends without a window.
 
 using System;
 using System.Collections.Generic;
@@ -134,13 +135,13 @@ static class Launcher
     // As big as the window that comes, so that one takes its place.
     static Size SizeFor(string[] args)
     {
-        string what = args[0];
+        string what = Has(args, new[] { "-Menu", "-Link", "-Settings", "-EditSettings" }) ? "main" : "";
         for (int i = 0; i + 1 < args.Length; i++) if (string.Equals(args[i], "-Window", StringComparison.OrdinalIgnoreCase)) what = args[i + 1];
         switch (what.ToLowerInvariant())
         {
-            case "dashboard": case "-menu": case "-settings": case "-editsettings": return new Size(1116, 720);
             case "run": case "progress": return new Size(860, 680);
-            default: return new Size(860, 560);
+            case "": case "list": case "doctor": return new Size(860, 560);
+            default: return new Size(1116, 720);   // the main window, whatever it opens
         }
     }
 }

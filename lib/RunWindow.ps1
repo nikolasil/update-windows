@@ -40,7 +40,7 @@ function New-RunWindow([string]$Title = 'Update Windows - run', [switch]$Output,
     $ui.LogPath = ''; $ui.LogAt = 0; $ui.LogRest = ''; $ui.LogStars = 2; $ui.Decoder = [Text.Encoding]::UTF8.GetDecoder()
     $ui.CloseButton = Add-UiBarButton $ui 'Close'
     $ui.CloseButton.IsCancel = $true
-    if ($Output) { $ui.Progress.Visibility = 'Collapsed'; Set-RunDetails $ui $true }
+    if ($Output) { $ui.Progress.Visibility = 'Collapsed'; $ui.Head.FontSize = 28; $ui.MarkPlace.Margin = '0,4,16,0'; Set-RunDetails $ui $true }
     $ui
 }
 
@@ -281,7 +281,7 @@ function New-CommandScript([string]$Command, [string]$Log) {
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 `$log = New-Object IO.StreamWriter '$($Log -replace "'", "''")', `$false, (New-Object Text.UTF8Encoding `$false)
 `$log.AutoFlush = `$true
-`$bad = `$false; `$global:LASTEXITCODE = 0
+`$bad = `$false; `$part = ''; `$global:LASTEXITCODE = 0
 try {
     & {
 $Command
@@ -289,9 +289,14 @@ $Command
         if (`$_ -is [Management.Automation.ErrorRecord]) {
             if ("`$(`$_.FullyQualifiedErrorId)" -notlike 'NativeCommandError*') { `$bad = `$true }
             "`$(`$_.Exception.Message)"
+        } elseif (`$_ -is [Management.Automation.InformationRecord] -and `$_.MessageData -is [Management.Automation.HostInformationMessage]) {
+            # Write-Host -NoNewline: what comes next is on the same line.
+            `$part += "`$(`$_.MessageData.Message)"
+            if (-not `$_.MessageData.NoNewLine) { `$part; `$part = '' }
         } else { `$_ }
     } | Out-String -Stream -Width 220 | ForEach-Object { `$log.WriteLine("`$_".TrimEnd()) }
 } catch { `$bad = `$true; `$log.WriteLine("`$_") }
+if (`$part) { `$log.WriteLine(`$part) }
 if (`$LASTEXITCODE) { `$bad = `$true; `$log.WriteLine("(It ended with code `$LASTEXITCODE.)") }
 `$log.Dispose()
 exit [int]`$bad
@@ -300,15 +305,16 @@ exit [int]`$bad
 
 # Runs $Command without a terminal and shows what it prints. $Lead: a line about it. $Done: what to say when it went
 # well. Nobody can answer a question it asks, so it gets none: the command must not need any. True when it went well;
-# $CommandGoesOn says whether the window was closed before the end.
-function Show-CommandWindow([string]$Title, [string]$Command, [string]$Lead = '', [string]$Done = 'Done.') {
+# $CommandGoesOn says whether the window was closed before the end, and it goes on without it. -OnlyLooks: it changes
+# nothing, so closing the window ends it, without asking.
+function Show-CommandWindow([string]$Title, [string]$Command, [string]$Lead = '', [string]$Done = 'Done.', [switch]$OnlyLooks) {
     $log = Join-Path ([IO.Path]::GetTempPath()) "update-windows-$([guid]::NewGuid().ToString('N')).log"
     $none = "$log.in"
     [IO.File]::WriteAllText($log, ''); [IO.File]::WriteAllText($none, '')
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((New-CommandScript $Command $log)))
     $ui = New-RunWindow -Title "Update Windows - $($Title.Substring(0, 1).ToLower())$($Title.Substring(1))" -Output
     $ui.Head.Text = $Title; $ui.Lead.Text = $Lead; $ui.Note.Text = ''
-    $ui.Log = $log; $ui.DoneText = $Done; $ui.WentWell = $false; $ui.Ended = $false
+    $ui.Log = $log; $ui.DoneText = $Done; $ui.WentWell = $false; $ui.Ended = $false; $ui.OnlyLooks = [bool]$OnlyLooks
     $ui.Worker = Start-Process powershell.exe -WindowStyle Hidden -PassThru -RedirectStandardInput $none -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
     [void]$ui.Worker.Handle
     $timer = New-Object Windows.Threading.DispatcherTimer
@@ -316,14 +322,23 @@ function Show-CommandWindow([string]$Title, [string]$Command, [string]$Lead = ''
     Add-UiHandler $timer 'Tick' { param($Source) Update-CommandWindow $Source.Tag } 'Command window'
     Add-UiHandler $ui.Window 'Closing' {
         param($Source, $E)
-        if ($Source.Tag.Ended -or $Source.Tag.Leaving) { return }
-        $E.Cancel = (Show-MenuQuestion $Source.Tag "It isn't finished yet. Close this window anyway? It goes on without it." 'YesNo' 'Question' -Yes 'Close') -ne 'Yes'
+        $u = $Source.Tag
+        if ($u.Ended -or $u.Leaving) { return }
+        if ($u.OnlyLooks) { Stop-CommandWindow $u; return }
+        $page = [bool]$u.Host
+        $E.Cancel = (Show-MenuQuestion $u "$(if ($page) { 'Leave this page?' } else { 'Close this window?' })`n`nIt isn't finished yet. It goes on by itself, but you won't see how it ends." 'YesNo' 'Question' -Yes $(if ($page) { 'Leave' } else { 'Close' })) -ne 'Yes'
     } 'Command window'
     $timer.Start()
     try { [void](Show-UiWindow $ui) } finally { $timer.Stop() }
     foreach ($f in $log, $none) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
     $script:CommandGoesOn = -not $ui.Ended
     $ui.WentWell
+}
+# Ends the command, with what it started.
+function Stop-CommandWindow($Ui) {
+    $Ui.Ended = $true
+    Stop-ChildProcesses $Ui.Worker.Id
+    try { $Ui.Worker.Kill(); [void]$Ui.Worker.WaitForExit(2000) } catch { }   # it has just ended
 }
 function Update-CommandWindow($Ui) {
     if ($Ui.Ended) { return }
@@ -332,6 +347,7 @@ function Update-CommandWindow($Ui) {
     if (-not $gone) { return }
     $Ui.Ended = $true
     $Ui.WentWell = $Ui.Worker.ExitCode -eq 0
+    if ($Ui.OnlyLooks) { $Ui.Text.ScrollToHome() }   # to read from the top
     if ($Ui.WentWell) { Set-RunMark $Ui 0xEC61 'Good'; $Ui.Lead.Text = $Ui.DoneText }
     else { Set-RunMark $Ui 0xEA39 'Bad'; $Ui.Lead.Text = "That didn't go well. What it said is below." }
 }

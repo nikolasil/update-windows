@@ -96,11 +96,12 @@ function ConvertTo-CheckStep([hashtable]$Step) {
     $check
 }
 
-# Kills every process this script started (and their children), except console hosts.
-function Stop-ChildProcesses {
+# Kills every process this script started (and their children), except console hosts. $Of: those of another process.
+function Stop-ChildProcesses([int]$Of = $PID) {
     # Windows gives ids out again: a process older than its "parent" was started by one long gone, and isn't ours.
     $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, CreationDate)
-    $tree = @{ [int]$PID = ($all | Where-Object { $_.ProcessId -eq $PID }).CreationDate }; $kill = @()
+    $tree = @{ $Of = ($all | Where-Object { $_.ProcessId -eq $Of }).CreationDate }; $kill = @()
+    if ($Of -ne $PID -and -not $tree[$Of]) { return }   # it has ended
     do {
         $new = @($all | Where-Object { $tree.ContainsKey([int]$_.ParentProcessId) -and -not $tree.ContainsKey([int]$_.ProcessId) -and
                                        $_.CreationDate -and $_.CreationDate -ge $tree[[int]$_.ParentProcessId] })

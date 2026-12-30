@@ -9,7 +9,8 @@
 #
 # A list window (a title, a line of text, a table, buttons at the bottom):
 #   $ui = New-UiListWindow -Title 'Unused apps' -TickBoxes -Noun 'app' -Empty 'No unused apps.' -Columns @(
-#       @{ Title = 'App'; Width = '*' }                          # '*': the width that is left (one column)
+#       @{ Title = 'App'; Width = '*' }                          # '*': the width that is left (one column); Min: before the
+#                                                                # others get narrower (200)
 #       @{ Title = 'Size'; Width = 110; Align = 'Right' }
 #       @{ Title = 'Last used'; Width = 200 })
 #   $ui.Summary.Text = '7 apps not opened in 90 days or more.'   # under the title
@@ -33,7 +34,7 @@
 #   In XAML, colours are {DynamicResource Text}, and styles {StaticResource ...}:
 #     colours  Window Card CardHover Stroke Divider Control ControlStroke StrongStroke Selected Track
 #              Text Text2 Accent OnAccent Link Good Warning Bad WarningFill GoodFill BadFill
-#     TextBlock  Title Lead Heading Caption Icon Mono     Button  AccentButton LinkButton IconButton
+#     TextBlock  Title Lead Heading Caption Icon Mono     Button  AccentButton LinkButton IconButton BackButton
 #              CardButton RowButton (default: the standard button)
 #     Border  CardBorder BarBorder        ToggleButton  Switch DayButton        ScrollViewer  PageScroll
 #   CheckBox, ComboBox, TextBox (Tag: its placeholder), ListView, ListBox, ScrollBar, ProgressBar and
@@ -235,6 +236,9 @@ $script:UiStylesXaml = @'
         <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Body" Property="Opacity" Value="0.4"/></Trigger>
       </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="BackButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+    <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="Padding" Value="8,0,10,0"/><Setter Property="MinHeight" Value="30"/><Setter Property="Foreground" Value="{DynamicResource Text2}"/>
   </Style>
   <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
     <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="Padding" Value="0"/><Setter Property="Width" Value="32"/>
@@ -528,7 +532,8 @@ $script:UiStylesXaml = @'
           <GridViewRowPresenter Margin="10,0" VerticalAlignment="Center" Content="{TemplateBinding Content}" Columns="{TemplateBinding GridView.ColumnCollection}"/></Grid>
       </Border>
       <ControlTemplate.Triggers>
-        <DataTrigger Binding="{Binding Ticked}" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/></DataTrigger>
+        <MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding Ticked}" Value="True"/><Condition Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListView}}" Value="Marks"/></MultiDataTrigger.Conditions>
+          <Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/></MultiDataTrigger>
         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource CardHover}"/></Trigger>
         <Trigger Property="IsSelected" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Selected}"/><Setter TargetName="Mark" Property="Visibility" Value="Visible"/></Trigger>
       </ControlTemplate.Triggers>
@@ -579,7 +584,7 @@ function New-UiPart([string]$Name) { (Get-UiStyleSet)[$Name].LoadContent() }
 function New-UiWindow([string]$Title = 'Update Windows', [double]$Width = 860, [double]$Height = 560, [double]$MinWidth = 560, [double]$MinHeight = 360,
                       [string]$Xaml, [switch]$Fixed, [switch]$Dark = (Test-DarkMode)) {
     Initialize-Ui
-    $ui = @{ Dark = [bool]$Dark; Follow = -not $PSBoundParameters.ContainsKey('Dark') }
+    $ui = @{ Dark = [bool]$Dark; Follow = -not $PSBoundParameters.ContainsKey('Dark'); Fixed = [bool]$Fixed; On = @() }
     $window = New-Object Windows.Window
     $ui.Window = $window
     $window.Tag = $ui
@@ -625,8 +630,34 @@ function New-UiWindow([string]$Title = 'Update Windows', [double]$Width = 860, [
     $ui
 }
 
-# The window's $ui, from any control in it.
-function Get-UiRoot($Control) { [Windows.Window]::GetWindow($Control).Tag }
+# The window's $ui, from any control in it; for one shown as a page of the main window (Show-UiView), its own.
+function Get-UiRoot($Control) {
+    $ui = [Windows.Window]::GetWindow($Control).Tag
+    if ($ui -and -not $ui.View) { return $ui }
+    # (Also once its page is closed: what still goes on in there finds it, as in a closed window.)
+    for ($c = $Control; $c; $c = $up) {
+        if ($c -is [Windows.Controls.Border] -and $c.Tag -is [hashtable] -and $c.Tag.Place -eq $c) { return $c.Tag }
+        $up = [Windows.LogicalTreeHelper]::GetParent($c)
+        if (-not $up -and $c -is [Windows.Media.Visual]) { $up = [Windows.Media.VisualTreeHelper]::GetParent($c) }
+    }
+    $ui
+}
+
+# The $ui whose window is on the screen: the main window's, for one shown as a page of it.
+function Get-UiTop($Ui) { while ($Ui.Host) { $Ui = $Ui.Host }; $Ui }
+# Whether it's on the screen, as a window or as a page.
+function Test-UiShown($Ui) { if ($Ui.Host) { -not $Ui.Gone -and $Ui.Host.Window.IsVisible } else { $Ui.Window.IsVisible } }
+# How wide what it shows is.
+function Get-UiWidth($Ui) { if ($Ui.Host) { $Ui.Place.ActualWidth } else { $Ui.Window.ActualWidth } }
+# Whether a message, a small window or a file dialog is open over the window, which waits for the answer. It comes to the front.
+function Test-UiAsking($Ui) {
+    if (-not $Ui.Window.IsVisible) { return $false }
+    Add-ThemeType
+    if ([UpdateWindows.DarkTheme]::IsWindowEnabled((New-Object Windows.Interop.WindowInteropHelper $Ui.Window).Handle)) { return $false }
+    $last = @($script:UiOpen | Where-Object { $_.IsVisible }) | Select-Object -Last 1
+    if ($last -and $last -ne $Ui.Window) { [void]$last.Activate() }
+    $true
+}
 
 # The title bar in the window's colour, dark or light (Windows 10 2004 and later; the colour: Windows 11).
 function Set-UiTitleBar($Window, [bool]$Dark) {
@@ -672,13 +703,17 @@ function Set-UiTaskbarName {
 
 # Shows a window until it's closed. $Owner: the window it belongs to (a $ui, a WPF window or a Windows
 # Forms one); without it, the window shown last, or else it's in the middle of the screen.
+# Over the main window it's a page in there instead (Show-UiView), except messages and small windows (-Fixed).
 function Show-UiWindow($Ui, $Owner) {
     $window = $Ui.Window
     if (-not $Owner) { $Owner = @($script:UiOpen | Where-Object { $_.IsVisible }) | Select-Object -Last 1 }
     if ($Owner -is [hashtable]) { $Owner = $Owner.Window }
+    if ($Owner -is [Windows.Window] -and $Owner.Tag -is [hashtable]) { $Owner = (Get-UiTop $Owner.Tag).Window }
+    if ($Owner -is [Windows.Window] -and $Owner.IsVisible -and $Owner.Tag.ViewPlace -and -not $Ui.IsMessage -and -not $Ui.Fixed) { Show-UiView $Ui $Owner.Tag; return }
     if ($Owner -is [Windows.Window]) { if ($Owner.IsVisible) { $window.Owner = $Owner } else { $Owner = $null } }
     elseif ($Owner -is [Windows.Forms.IWin32Window]) { (New-Object Windows.Interop.WindowInteropHelper $window).Owner = $Owner.Handle }
     else { $Owner = $null }
+    if ($Owner -is [Windows.Window] -and $Owner.Tag.Waits) { Show-UiViewPlace $Owner.Tag }   # it opened: no "Opening..." behind it
     $window.WindowStartupLocation = if ($Owner) { 'CenterOwner' } else { 'CenterScreen' }
     $window.ShowInTaskbar = -not $Owner
     if (-not $Owner) { Set-UiTaskbarName }   # before its first window: later ones don't change
@@ -690,6 +725,94 @@ function Show-UiWindow($Ui, $Owner) {
     if (-not $Ui.IsMessage) { Add-UiHandler $window 'Closing' { param($Source, $E) if (-not $E.Cancel) { $E.Cancel = [bool]$Source.Tag.Stays -or -not (Show-UiFarewell $Source.Tag) } } 'Window (closing)' }
     $script:UiOpen.Add($window)
     try { $window.ShowDialog() } finally { [void]$script:UiOpen.Remove($window) }
+}
+
+# Shows a window's content as a page of the main window ($Main: its $ui, with ViewPlace, ViewArea and ViewBack) until it's
+# closed, like Show-UiWindow: the same $ui, handlers and $ui.Window.Close() work. $Main.View is the one shown now; one
+# opened from there comes on top of it.
+function Show-UiView($Ui, $Main) {
+    $window = $Ui.Window
+    if ($Main.Leaving) { $window.Close(); return }   # its last moment (Show-UiFarewell): nobody could close the page
+    $Ui.Place = New-Object Windows.Controls.Border
+    $Ui.Place.Tag = $Ui
+    $content = $window.Content; $window.Content = $null
+    $Ui.Place.Child = $content
+    $Ui.Host = $Main; $Ui.Under = $Main.View; $Ui.Gone = $false; $Ui.Key = if (-not $Main.View) { $Main.Opening }
+    # Esc and the button at the top go back.
+    if ($Ui.CloseButton) { $Ui.CloseButton.IsCancel = $false; if ($Ui.CloseButton.Content -eq 'Close') { $Ui.CloseButton.Visibility = 'Collapsed' } }
+    # The bar at the bottom had only Close: it goes too.
+    if ($Ui.Bar -is [Windows.Controls.Panel] -and -not @($Ui.Bar.Children | Where-Object { "$($_.Visibility)" -ne 'Collapsed' }).Count) {
+        for ($c = $Ui.Bar; $c -and $c -isnot [Windows.Controls.Border]; $c = $c.Parent) { }
+        if ($c) { $c.Visibility = 'Collapsed' }
+    }
+    $Ui.Focus = [Windows.Input.Keyboard]::FocusedElement
+    $Ui.Frame = New-Object Windows.Threading.DispatcherFrame
+    Add-UiHandler $window 'Closing' { param($Source, $E) if ($Source.Tag.Stays) { $E.Cancel = $true } } 'Page (closing)'
+    Add-UiHandler $window 'Closed' { param($Source) Hide-UiView $Source.Tag } 'Page (closing)'
+    Add-UiHandler $Ui.Place 'SizeChanged' { param($Source) Send-UiEvent $Source.Tag 'SizeChanged' $null } 'Page'
+    # The second click of a double click on what opened it isn't meant for what is there now: none counts for a moment.
+    $Ui.Place.IsHitTestVisible = $false
+    $soon = New-Object Windows.Threading.DispatcherTimer
+    $soon.Interval = [timespan]::FromMilliseconds(300); $soon.Tag = $Ui.Place
+    $soon.add_Tick({ param($Source) $Source.Stop(); $Source.Tag.IsHitTestVisible = $true })
+    $soon.Start()
+    # A click on a button with IsCancel closes the dialog it's in: here that would be the main window.
+    $invoke = ${function:Invoke-UiHandler}
+    $cancel = { param($Source, $E) if ("$($E.Command.Name)" -eq 'DialogCancel') { $E.Handled = $true; if (-not $Source.Tag.Gone) { $Source.Tag.Window.Close() } } }
+    [Windows.Input.CommandManager]::AddPreviewExecutedHandler($Ui.Place, [Windows.Input.ExecutedRoutedEventHandler]{ param($a, $b) & $invoke $a $b $cancel 'Page (cancel)' }.GetNewClosure())
+    if ($Ui.Under) { $Ui.Under.Place.Visibility = 'Collapsed' }
+    $Main.View = $Ui
+    [void]$Main.ViewArea.Children.Add($Ui.Place)
+    Show-UiViewPlace $Main
+    # Once it's drawn: what waits for that, and the keyboard into it.
+    $shown = ${function:Send-UiShown}
+    [void]$Ui.Place.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ContextIdle, [Action]{ & $shown $Ui }.GetNewClosure())
+    [Windows.Threading.Dispatcher]::PushFrame($Ui.Frame)
+}
+function Send-UiShown($Ui) {
+    if ($Ui.Gone) { return }
+    $first = [Windows.Input.FocusManager]::GetFocusedElement($Ui.Window)
+    Set-UiFocus $Ui.Host $first $Ui.Place
+    Send-UiEvent $Ui 'ContentRendered' $null
+    Invoke-UiFill $Ui
+}
+# The keyboard to $Control, or to the first thing in $Place when it can't be there. Also while another program is in
+# front: then it's there once the window is again.
+function Set-UiFocus($Main, $Control, $Place) {
+    $can = $Control -is [Windows.UIElement] -and $Control.IsEnabled -and $Control.IsVisible
+    [Windows.Input.FocusManager]::SetFocusedElement($Main.Window, $(if ($can) { $Control }))
+    if ($can) { [void]$Control.Focus() } else { [void]$Place.MoveFocus((New-Object Windows.Input.TraversalRequest ([Windows.Input.FocusNavigationDirection]::First))) }
+}
+# What Add-UiHandler was given for the window itself, for one shown as a page.
+function Send-UiEvent($Ui, [string]$On, $E) {
+    foreach ($h in @($Ui.On | Where-Object { $_.On -eq $On })) { if ($E.Handled) { return }; Invoke-UiHandler $Ui.Window $E $h.Do $h.Where }
+}
+function Hide-UiView($Ui) {
+    $main = $Ui.Host
+    $Ui.Gone = $true
+    $Ui.Frame.Continue = $false   # Show-UiView returns once what is going on now has ended
+    if ($main.View -eq $Ui) { $main.View = $Ui.Under } else { for ($v = $main.View; $v; $v = $v.Under) { if ($v.Under -eq $Ui) { $v.Under = $Ui.Under } } }
+    $main.ViewArea.Children.Remove($Ui.Place)
+    if ($main.View) { $main.View.Place.Visibility = 'Visible' }
+    Show-UiViewPlace $main
+    Set-UiBackFocus $Ui
+}
+# After a page: the keyboard back to what opened it, or if that isn't there any more, to the button that does the same.
+function Set-UiBackFocus($Ui) {
+    $main = $Ui.Host
+    $was = $Ui.Focus
+    $now = [Windows.Input.FocusManager]::GetFocusedElement($main.Window)
+    # Somewhere else by now (the search, or another page's name): it stays there.
+    if ($now -is [Windows.UIElement] -and $now -ne $was -and $now -isnot [Windows.Window] -and $now.IsVisible -and -not $main.ViewPlace.IsAncestorOf($now)) { return }
+    if (-not ($was -is [Windows.UIElement] -and $was.IsVisible -and $was.IsEnabled) -and $Ui.Key) { $was = $main.Buttons[$Ui.Key] }
+    Set-UiFocus $main $was $(if ($main.View) { $main.View.Place } else { $main.Scroll })
+}
+# Goes back from every page opened over the main window's own. False: one stays (its settings aren't saved, say).
+function Close-UiViews($Main) {
+    if ($Main.View -and (Test-UiAsking $Main)) { return $false }
+    # (Close throws in one that's closing already.)
+    while ($v = $Main.View) { try { $v.Window.Close() } catch { Write-WindowError 'Page (closing)' $_ }; if (-not $v.Gone) { return $false } }
+    $true
 }
 
 # A closing window says so at once, for a moment, with a spinner. True: it can go. (Closing it once more meanwhile
@@ -748,7 +871,7 @@ function Set-UiFill($Ui, [scriptblock]$Do, [string]$Where) {
     $fill = ${function:Invoke-UiFill}
     $window = $Ui.Window
     # (ContextIdle: after Show-HiddenUiWindow, which brings the first window of a hidden process on the screen.)
-    $later = [Action]{ if ($window.IsVisible -and -not $Ui.Leaving) { & $fill $Ui } }.GetNewClosure()
+    $later = [Action]{ if ($window.IsVisible -and -not $Ui.Leaving) { & $fill $Ui } }.GetNewClosure()   # (as a page: Send-UiShown)
     $window.add_ContentRendered({ [void]$window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ContextIdle, $later) }.GetNewClosure())
 }
 function Invoke-UiFill($Ui) {
@@ -764,11 +887,16 @@ function Invoke-UiFill($Ui) {
 function Add-UiHandler($Control, [string]$On, [scriptblock]$Do, [string]$Where = 'Window') {
     $invoke = ${function:Invoke-UiHandler}
     $handler = { param($UiSource, $UiEvent) & $invoke $UiSource $UiEvent $Do $Where }.GetNewClosure()
-    foreach ($c in $Control) { $c."add_$On"($handler) }
+    foreach ($c in $Control) {
+        $c."add_$On"($handler)
+        # Shown as a page, the window itself gets none of these: see Send-UiEvent.
+        if ($c -is [Windows.Window] -and $c.Tag -is [hashtable] -and $On -in 'ContentRendered', 'PreviewKeyDown', 'KeyDown', 'SizeChanged') { $c.Tag.On += @{ On = $On; Do = $Do; Where = $Where } }
+    }
 }
 function Invoke-UiHandler($UiSource, $UiEvent, [scriptblock]$UiDo, [string]$UiWhere) {
     try { [void](& $UiDo $UiSource $UiEvent) }
     catch {
+        if ($_.Exception -is [OperationCanceledException]) { return }   # left meanwhile (Invoke-UiJob)
         Write-WindowError $UiWhere $_
         if ("$($UiEvent.RoutedEvent.Name)" -ne 'Click') { return }
         try {
@@ -782,14 +910,34 @@ function Invoke-UiHandler($UiSource, $UiEvent, [scriptblock]$UiDo, [string]$UiWh
 function Update-UiNow { [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{ }, [Windows.Threading.DispatcherPriority]::Background) }
 
 # The wait cursor, and the window off meanwhile. Afterwards the keyboard is back where it was.
-function Set-UiBusy($Ui, [bool]$Busy) {
+# -PageOnly: one shown as a page is off by itself, and the rest of the main window can be used, to go elsewhere too.
+function Set-UiBusy($Ui, [bool]$Busy, [switch]$PageOnly) {
+    $top = Get-UiTop $Ui
+    if ($PageOnly -and $Ui.Host) { Set-UiPageBusy $Ui $Busy; return }
     if ($Busy -and -not $Ui.BusyFocus) { $Ui.BusyFocus = [Windows.Input.Keyboard]::FocusedElement }
     [Windows.Input.Mouse]::OverrideCursor = if ($Busy) { [Windows.Input.Cursors]::Wait } else { $null }
-    $Ui.Window.Content.IsEnabled = -not $Busy
+    $top.Window.Content.IsEnabled = -not $Busy
     Update-UiNow
     if ($Busy -or -not $Ui.BusyFocus) { return }
     $was = $Ui.BusyFocus; $Ui.BusyFocus = $null
-    if (-not $Ui.Window.IsActive) { return }
+    if ($Ui.Gone) { Set-UiBackFocus $Ui; return }   # closed meanwhile, when nothing could have the keyboard
+    if (-not $top.Window.IsActive) { return }
+    if ($was -is [Windows.UIElement] -and $was.IsEnabled -and $was.IsVisible) { [void]$was.Focus() } elseif ($Ui.List -is [Windows.UIElement]) { [void]$Ui.List.Focus() }
+}
+
+function Set-UiPageBusy($Ui, [bool]$Busy) {
+    $back = $Ui.Host.ViewBack
+    if ($Busy) {
+        # The keyboard waits at the way back.
+        if (-not $Ui.BusyFocus -and $Ui.Place.IsKeyboardFocusWithin) { $Ui.BusyFocus = [Windows.Input.Keyboard]::FocusedElement }
+        if ($Ui.BusyFocus) { [void]$back.Focus() }
+    }
+    $Ui.Place.Cursor = if ($Busy) { [Windows.Input.Cursors]::Wait } else { $null }
+    $Ui.Place.Child.IsEnabled = -not $Busy
+    if ($Busy) { return }
+    $was = $Ui.BusyFocus; $Ui.BusyFocus = $null
+    if (-not $was -or $Ui.Gone -or -not $back.IsKeyboardFocused) { return }   # it went elsewhere meanwhile
+    Update-UiNow
     if ($was -is [Windows.UIElement] -and $was.IsEnabled -and $was.IsVisible) { [void]$was.Focus() } elseif ($Ui.List -is [Windows.UIElement]) { [void]$Ui.List.Focus() }
 }
 
@@ -1046,6 +1194,7 @@ function New-UiListWindow([string]$Title, [string]$Summary, [object[]]$Columns, 
     $ui.Title.Text = $Title; $ui.Summary.Text = $Summary; $ui.Empty.Text = $Empty
     $ui.Rows = @(); $ui.Noun = $Noun; $ui.CountText = $null; $ui.TickButtons = @(); $ui.Columns = @($Columns); $ui.Sorted = @{ Column = -1; Down = $false }
     $ui.Ticks = [bool]($TickBoxes -or $Switches); $ui.AllBox = $null
+    if ($TickBoxes) { $ui.List.Tag = 'Marks' }   # ticked rows are shaded; switched on is just how most are
     $ui.TickWords = if ($Switches) { 'On', 'Off' } elseif ($TickBoxes) { 'Ticked', 'Not ticked' }
     [Windows.Automation.AutomationProperties]::SetName($ui.List, $Title)
 
@@ -1069,7 +1218,7 @@ function New-UiListWindow([string]$Title, [string]$Summary, [object[]]$Columns, 
         # Numbers at the right of their column: some room before the next one.
         $room = if ($right -and $i -lt $ui.Columns.Count - 1) { 24 } else { 0 }
         $column = New-Object Windows.Controls.GridViewColumn
-        if ("$($c.Width)" -ne '*') { $column.Width = [double]$c.Width + $room }
+        if ("$($c.Width)" -ne '*') { $column.Width = [double]$c.Width + $room; $c.Full = $column.Width; $c.Now = $column.Width }
         $align = if ($right) { "TextAlignment='Right' Margin='0,0,$room,0'" }
         $column.CellTemplate = ConvertFrom-UiXaml "<DataTemplate><TextBlock Text='{Binding Cells[$i]}' TextTrimming='CharacterEllipsis' VerticalAlignment='Center' $align/></DataTemplate>"
         $head = New-Object Windows.Controls.GridViewColumnHeader
@@ -1210,14 +1359,20 @@ function Update-UiCount($Ui) {
     }
 }
 
-# Gives the '*' column the width the others leave.
+# Gives the '*' column the width the others leave. Where that isn't enough, the others get narrower (not below 60%, nor
+# one whose width was changed with the mouse).
 function Update-UiColumns($Ui) {
     $star = @($Ui.Columns | Where-Object { "$($_.Width)" -eq '*' })[0]
     if (-not $star -or $Ui.List.ActualWidth -le 0) { return }
-    # Columns not drawn yet have no width: use the one they'll get.
-    $others = 0
-    foreach ($c in $Ui.List.View.Columns) { if ($c -ne $star.Column) { $others += $(if ($c.ActualWidth) { $c.ActualWidth } else { $c.Width }) } }
-    $star.Column.Width = [math]::Max(120, $Ui.List.ActualWidth - $others - 36)
+    $room = $Ui.List.ActualWidth - 36
+    $least = [double]$(if ($star.Min) { $star.Min } else { 200 })
+    $own = @($Ui.Columns | Where-Object { $_ -ne $star -and $_.Column.Width -eq $_.Now })
+    $fixed = 0
+    foreach ($c in $Ui.List.View.Columns) { if ($c -ne $star.Column -and @($own | ForEach-Object { $_.Column }) -notcontains $c) { $fixed += $c.Width } }
+    $wanted = [double]($own | ForEach-Object { $_.Full } | Measure-Object -Sum).Sum
+    $part = if ($wanted) { [math]::Max(0.6, [math]::Min(1.0, ($room - $fixed - $least) / $wanted)) }
+    foreach ($c in $own) { $c.Now = [math]::Floor($c.Full * $part); $c.Column.Width = $c.Now; $fixed += $c.Now }
+    $star.Column.Width = [math]::Max([math]::Min(120.0, $least), $room - $fixed)
 }
 
 # ----- Messages -----

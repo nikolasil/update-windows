@@ -3,6 +3,19 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.6.0
+
+- **One window**: the settings, step logs, unused apps, startup apps and all other tools open as pages of the main
+  window, with the menu always at the left and the way back at the top (or Esc, or Alt+Left). Only a run, the first
+  start and questions still have a window of their own.
+- **Only one is open at a time**: the tray icon, links in reports and starting the app again bring the open window to the
+  front, at the right page.
+- **Windows open faster**: the main window in about half the time, the settings and logs in about three quarters.
+- **Settings**: a list of sections in words; Save stays on the page and says so; leaving with changes asks once.
+- **Searches don't lock the window**: go anywhere meanwhile; leaving the page stops the search.
+- Leaving "What starts with Windows" or "Extra steps" with changes not applied yet asks first.
+- Unused apps without a known date no longer say "1 January 0001".
+
 ## 1.5.1
 
 - **Extra steps work better**: the ones for Linux (WSL), Google Cloud, Azure, Composer and Android didn't work or got
