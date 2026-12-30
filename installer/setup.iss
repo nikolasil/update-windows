@@ -41,6 +41,9 @@ UninstallDisplayName=Update Windows
 WizardStyle=modern dynamic
 WizardImageFile=wizard.png
 WizardSmallImageFile=wizard-small.png
+; The same in the dark: otherwise Inno Setup shows its own there.
+WizardImageFileDynamicDark=wizard.png
+WizardSmallImageFileDynamicDark=wizard-small.png
 Compression=lzma2
 SolidCompression=yes
 OutputDir=..\dist

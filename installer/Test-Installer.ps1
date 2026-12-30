@@ -92,7 +92,7 @@ function Set-Theme([int]$Light) {
 [void](Start-Process $Setup)
 $page = Wait-Page 'Cancel' '1-first-install'
 Assert-That 'the first page says what it is, and installs with one click' ($page -like '*Install Update Windows*' -and $page -like '*Nothing runs by itself*' -and [Test.Windows]::Click('TWizardForm', 'Install'))
-$page = Wait-Page 'Finish' '2-first-install-done' -Seconds 180
+$page = Wait-Page 'Click Finish' '2-first-install-done' -Seconds 180
 Assert-That 'the last page says what comes next' ($page -like '*Update Windows is installed*' -and $page -like '*asks a few questions*' -and $page -like '*Open Update Windows*')
 Close-Setup
 Assert-That 'is there after it' ((Get-Content "$app\VERSION" -TotalCount 1).Trim() -eq $version)
@@ -124,7 +124,7 @@ $run.ReleaseMutex(); $run.Dispose()
 [void](Start-Process $Setup)
 [void](Wait-Page 'Cancel')
 [void][Test.Windows]::Click('TWizardForm', 'Update')
-$page = Wait-Page 'Finish' '8-update-done-dark' -Seconds 180
+$page = Wait-Page 'Click Finish' '8-update-done-dark' -Seconds 180
 Assert-That 'the last page says it was updated' ($page -like "*Updated to version $version*" -and $page -like '*are as they were*')
 Close-Setup
 Set-Theme 1
@@ -194,7 +194,9 @@ Assert-That 'and shows no terminal' ($terminals -eq 0)
 Start-Sleep -Seconds 3
 Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*-Window*Run*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 
-# A real run, of one step that changes nothing, the way the schedule starts it.
+# A real run, of one step that changes nothing, the way the schedule starts it. (Not waiting until nobody has used
+# the PC for a while: the clicks above count as someone.)
+Set-Content "$data\settings.local.psd1" '@{ WaitWhileInUse = $false }'
 $p = Start-Process "$app\Update Windows.exe" -ArgumentList '-Only "Hosts file" -Unattended' -PassThru
 if (-not $p.WaitForExit(600000)) { $p.Kill() }
 Assert-That 'the program waits for a scheduled run and gives its result' ($p.ExitCode -eq 0)
