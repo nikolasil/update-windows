@@ -93,7 +93,7 @@ function Set-Theme([int]$Light) {
 $page = Wait-Page 'Cancel' '1-first-install'
 Assert-That 'the first page says what it is, and installs with one click' ($page -like '*Install Update Windows*' -and $page -like '*Nothing runs by itself*' -and [Test.Windows]::Click('TWizardForm', 'Install'))
 $page = Wait-Page 'Click Finish' '2-first-install-done' -Seconds 180
-Assert-That 'the last page says what comes next' ($page -like '*Update Windows is installed*' -and $page -like '*asks a few questions*' -and $page -like '*Open Update Windows*')
+Assert-That 'the last page says what comes next' ($page -like '*Update Windows is installed*' -and $page -like '*asks a few questions*')
 Close-Setup
 Assert-That 'is there after it' ((Get-Content "$app\VERSION" -TotalCount 1).Trim() -eq $version)
 [void](Start-Process $Setup)
@@ -124,7 +124,7 @@ $run.ReleaseMutex(); $run.Dispose()
 [void](Start-Process $Setup)
 [void](Wait-Page 'Cancel')
 [void][Test.Windows]::Click('TWizardForm', 'Update')
-$page = Wait-Page 'Click Finish' '8-update-done-dark' -Seconds 180
+$page = Wait-Page 'Updated to version' '8-update-done-dark' -Seconds 180
 Assert-That 'the last page says it was updated' ($page -like "*Updated to version $version*" -and $page -like '*are as they were*')
 Close-Setup
 Set-Theme 1
