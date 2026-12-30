@@ -98,6 +98,39 @@ Describe 'Newer releases' {
         $script:MenuCloses | Should -Be ([bool]$Installs)
         Should -Invoke Invoke-WebRequest -Times ([int]$answer) -Exactly
     }
+    It 'says what is new before it asks' {
+        $root = New-TestCopy 'news' -Installed
+        Mock Test-RunInProgress { $false }
+        Mock Invoke-RestMethod { $r = New-TestRelease; $r | Add-Member body "**To install or update:** x`r`n`r`n- **No more terminals.** A run has a window.`r`n- Small things`r`n- **Quick**: yes" -PassThru }
+        $script:question = ''
+        [void](Invoke-MenuItem (Get-MenuItems $false | Where-Object Key -eq 'newversion') $root @() { param($q) $script:question = $q; $false })
+        $script:question | Should -Be "Version 1.1.0 is out; you have 1.0.0.`n`nWhat's new:`n- No more terminals`n- Quick`n`nInstall it now? This window closes, and opens again by itself in about a minute. Your settings and reports stay."
+    }
+    It 'Home says that a version is new, until it was seen, or that one was not installed' {
+        $root = New-TestCopy 'notice' -Installed
+        Mock Test-RunInProgress { $false }
+        Mock Get-DataFolder { Join-Path $root 'data' }
+        Get-VersionNotice $root | Should -BeNullOrEmpty   # the first page is still to come
+        $mark = Get-FirstStartMark $root
+        New-Item -ItemType Directory -Force (Split-Path $mark) | Out-Null
+        Set-Content $mark '1.0.0'
+        Get-VersionNotice $root | Should -BeNullOrEmpty
+        Set-Content (Join-Path $root 'VERSION') '1.1.0'
+        (Get-VersionNotice $root).Kind | Should -Be 'updated'
+        Set-VersionSeen $root
+        Get-VersionNotice $root | Should -BeNullOrEmpty
+        New-Item -ItemType File -Force (Join-Path $root 'updates\UpdateWindows-Setup-1.2.0.exe') | Out-Null
+        $n = Get-VersionNotice $root
+        "$($n.Kind) $($n.Title)" | Should -Be 'waiting Version 1.2.0 of Update Windows was not installed'
+        Mock Test-RunInProgress { $true }
+        Get-VersionNotice $root | Should -BeNullOrEmpty
+    }
+    It 'a release shows each point of the changelog on one line' {
+        . (Join-Path $RepoRoot 'installer\Get-ReleaseNotes.ps1')
+        $file = Join-Path $TestTemp 'notes.md'
+        Set-Content $file "# Changes`n`n## 1.2.0`n`nFirst line`nsecond line.`n`n- **A.** One`n  two`n  three`n- B`n`n## 1.1.0`n`n- old"
+        Get-ReleaseNotes $file '1.2.0' | Should -Be "First line second line.`n`n- **A.** One two three`n- B"
+    }
     It 'keeps nothing when the download is another file' {
         $root = New-TestCopy 'bad' -Installed
         Mock Invoke-RestMethod { New-TestRelease }
@@ -136,7 +169,7 @@ Describe 'The first page' {
         $c = Get-FirstStartChoices $RepoRoot $null
         $ui = New-FirstStartForm $c (Get-DefaultSettings) $null
         $ui.Bring | Should -BeNullOrEmpty
-        foreach ($k in 'Schedule', 'Pip', 'Bin') { $ui[$k].IsChecked | Should -BeFalse -Because $k }
+        foreach ($k in 'Schedule', 'Desktop', 'Pip', 'Bin') { $ui[$k].IsChecked | Should -BeFalse -Because $k }
     }
     It 'saves the choices, and does not come again' {
         $root = New-TestCopy 'first'
@@ -148,6 +181,9 @@ Describe 'The first page' {
         $s.RecycleBinAgeDays | Should -Be 0
         Should -Invoke Register-UpdateTask -Times 0 -Exactly
         Should -Invoke Set-Shortcut -Times 1 -Exactly -ParameterFilter { $Which -eq 'Tray' -and -not $Remove }
+        Should -Invoke Set-Shortcut -Times 0 -Exactly -ParameterFilter { $Which -eq 'Desktop' }
+        Set-FirstStart $root @{ Tray = $true; Desktop = $true } $null
+        Should -Invoke Set-Shortcut -Times 1 -Exactly -ParameterFilter { $Which -eq 'Desktop' -and -not $Remove }
     }
     It 'does not come on a PC with runs' {
         $root = New-TestCopy 'used'

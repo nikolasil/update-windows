@@ -613,22 +613,28 @@ function Show-TrayIcon([string]$Root, [string]$LockName = 'Local\UpdateWindowsTr
         $again = $script:TrayState.Restart
         $script:TrayState = $null
         $single.ReleaseMutex(); $single.Dispose()
-        if ($again) { Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Root 'update.ps1')`" -Tray" }
+        if ($again -and (Test-IsAdmin) -and (Test-Shortcut 'Tray')) { Open-AsUser (Get-ShortcutPaths).Tray }
+        elseif ($again) { Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Root 'update.ps1')`" -Tray" }
     }
 }
 $script:TrayState = $null
 
 # ----- Shortcuts -----
 
+# Shared: on every user's desktop, where the installers before 1.2.0 put it.
 function Get-ShortcutPaths {
     @{
+        Shared  = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) $DesktopShortcutName
         Desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) $DesktopShortcutName
         Tray    = Join-Path ([Environment]::GetFolderPath('Startup')) $TrayShortcutName
     }
 }
 
 # Whether a shortcut is there: 'Desktop' (the menu, on the desktop) or 'Tray' (the tray icon at sign-in).
-function Test-Shortcut([ValidateSet('Desktop', 'Tray')][string]$Which) { Test-Path -LiteralPath (Get-ShortcutPaths)[$Which] }
+function Test-Shortcut([ValidateSet('Desktop', 'Tray')][string]$Which) {
+    $paths = Get-ShortcutPaths
+    (Test-Path -LiteralPath $paths[$Which]) -or ($Which -eq 'Desktop' -and $paths.Shared -and (Test-Path -LiteralPath $paths.Shared))
+}
 
 # Adds (or with -Remove, removes) one shortcut: 'Desktop' opens the menu; 'Tray' starts the tray icon
 # when you sign in, and adding it starts the tray icon now too (not with -NoStart).
@@ -637,6 +643,8 @@ function Set-Shortcut([ValidateSet('Desktop', 'Tray')][string]$Which, [string]$R
     $what = if ($Which -eq 'Desktop') { "the 'Update Windows' shortcut on the desktop" } else { 'the tray icon at sign-in' }
     if ($Remove) {
         Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        $shared = (Get-ShortcutPaths).Shared
+        if ($Which -eq 'Desktop' -and $shared) { Remove-Item -LiteralPath $shared -Force -ErrorAction SilentlyContinue }
         Write-Host "Removed $what.$(if ($Which -eq 'Tray') { ' To close the one running now, click it > Close the tray icon.' })" -ForegroundColor Green
         return
     }
@@ -654,6 +662,6 @@ function Set-Shortcut([ValidateSet('Desktop', 'Tray')][string]$Which, [string]$R
     $lnk.WindowStyle = if ($app.File -like '*powershell.exe') { 7 } else { 1 }   # minimized: the terminal of a copy without the launcher
     $lnk.Save()
     if ($NoStart) { return }
-    if ($Which -eq 'Tray') { Start-Process $path }   # only one tray icon runs, so this is safe if it's already there
+    if ($Which -eq 'Tray') { Open-AsUser $path }   # only one tray icon runs, so this is safe if it's already there
     Write-Host "Added $what.$(if ($Which -eq 'Tray') { " It's running now." })" -ForegroundColor Green
 }

@@ -16,19 +16,6 @@ function Invoke-Setup([string]$File, [string]$Log, [string[]]$More) {
 function Get-Entry { Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { "$($_.DisplayName)" -eq 'Update Windows' } }
 function Invoke-App([string[]]$Options) { (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$app\update.ps1" @Options *>&1 | Out-String) }
 
-Assert-That 'installs' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\install.log") -eq 0)
-Assert-That "is version $version" ((Get-Content "$app\VERSION" -TotalCount 1).Trim() -eq $version)
-Assert-That 'is listed in Windows'' apps with its version' ((Get-Entry).DisplayVersion -eq $version)
-Assert-That 'is in the Start menu' (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Update Windows.lnk")
-Assert-That 'leaves out what is only for development' (-not (Test-Path "$app\tests") -and -not (Test-Path "$app\installer") -and -not (Test-Path "$app\settings.local.psd1"))
-# Who may change the program: only the system and administrators.
-$others = @((Get-Acl "$app\update.ps1").Access | Where-Object {
-    $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band ([Security.AccessControl.FileSystemRights]'WriteData, AppendData, Delete, ChangePermissions, TakeOwnership')) -and
-    "$($_.IdentityReference)" -notmatch 'SYSTEM$|Administrators$|TrustedInstaller$|CREATOR OWNER$' })
-Assert-That 'only administrators can change the program' ($others.Count -eq 0)
-Assert-That 'sets up no scheduled run by itself' (-not (Get-ScheduledTask -TaskName 'Update Windows*' -ErrorAction SilentlyContinue))
-
-# The program itself: a window at once, and no terminal.
 Add-Type -Namespace Test -Name Windows -MemberDefinition @'
 [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr value);
 [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
@@ -44,6 +31,21 @@ public static string[] Visible() {
 }
 [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr value);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr size, System.Text.StringBuilder text);
+[DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr what, IntPtr from);
+[DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+[DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
+// Clicks the button with this text in a window of this class.
+public static bool Click(string windowClass, string button) {
+    bool done = false;
+    EnumWindows(delegate(IntPtr w, IntPtr v) {
+        var c = new System.Text.StringBuilder(200); GetClassName(w, c, 200);
+        if (!done && IsWindowVisible(w) && c.ToString() == windowClass) { SetForegroundWindow(w); EnumChildWindows(w, delegate(IntPtr child, IntPtr x) {
+            var t = new System.Text.StringBuilder(2000); SendMessage(child, 13, (IntPtr)2000, t);
+            if (!done && IsWindowVisible(child) && t.ToString().Replace("&", "") == button) done = PostMessage(GetParent(child), 0x111, IntPtr.Zero, child);
+            return true; }, IntPtr.Zero); }
+        return true; }, IntPtr.Zero);
+    return done;
+}
 // What a window of this class shows: the texts of the visible controls in it.
 public static string[] Texts(string windowClass) {
     var found = new System.Collections.Generic.List<string>();
@@ -56,31 +58,106 @@ public static string[] Texts(string windowClass) {
     return found.ToArray();
 }
 '@
-function Get-Terminals { @([Test.Windows]::Visible() | Where-Object { $_ -match '^(ConsoleWindowClass|CASCADIA)' }) }
-# The first page of the installer, opened as a person would: its texts. It is closed again without installing.
-function Get-FirstPage {
-    $old = @(Get-Process | ForEach-Object Id)
-    [void](Start-Process $Setup)
-    $text = ''
-    foreach ($i in 1..60) {
-        $text = [Test.Windows]::Texts('TWizardForm') -join "`n"
-        if ($text -match 'Next') { break }
-        Start-Sleep -Milliseconds 500
-    }
-    Get-Process 'UpdateWindows-Setup*' -ErrorAction SilentlyContinue | Where-Object { $_.Id -notin $old } | Stop-Process -Force
-    Start-Sleep -Seconds 1
-    $text
-}
-$page = Get-FirstPage
-Assert-That 'the installer says when this version is there already' ($page -like "*Version $version is already installed*" -and $page -like '*nothing to update*')
-Set-Content "$app\VERSION" '99.0.0'
-$page = Get-FirstPage
-Assert-That 'and when a newer one is' ($page -like '*You have a newer version*' -and $page -like '*You have version 99.0.0*')
-Set-Content "$app\VERSION" '0.0.1'
-$page = Get-FirstPage
-Assert-That 'and what it updates' ($page -like "*Update to version $version*" -and $page -like "*You have version 0.0.1. This replaces it with version $version*")
-Set-Content "$app\VERSION" $version
 
+# The installer opened as a person would: what its window shows, once $Until is there. Pictures of its pages are
+# kept for a look (checks.yml uploads them).
+$pictures = Join-Path $env:RUNNER_TEMP 'installer-pages'
+New-Item -ItemType Directory -Force $pictures | Out-Null
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+function Save-Picture([string]$Name) {
+    try {
+        $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+        $g = [Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $g.Dispose()
+        $bmp.Save((Join-Path $pictures "$Name.png")); $bmp.Dispose()
+    } catch { Write-Host "       (no picture of ${Name}: $_)" }
+}
+function Wait-Page([string]$Until, [string]$Name, [string]$Class = 'TWizardForm', [int]$Seconds = 60) {
+    $text = ''
+    foreach ($i in 1..($Seconds * 4)) {
+        $text = [Test.Windows]::Texts($Class) -join "`n"
+        if ($text -like "*$Until*") { break }
+        Start-Sleep -Milliseconds 250
+    }
+    if ($Name) { Start-Sleep -Milliseconds 500; Save-Picture $Name }
+    $text -replace '&'
+}
+function Close-Setup { Get-Process 'UpdateWindows-Setup*' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 1 }
+function Set-Theme([int]$Light) {
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+    if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null }
+    Set-ItemProperty $key AppsUseLightTheme $Light -Type DWord
+}
+
+[void](Start-Process $Setup)
+$page = Wait-Page 'Cancel' '1-first-install'
+Assert-That 'the first page says what it is, and installs with one click' ($page -like '*Install Update Windows*' -and $page -like '*Nothing runs by itself*' -and [Test.Windows]::Click('TWizardForm', 'Install'))
+$page = Wait-Page 'Click Finish' '2-first-install-done' -Seconds 180
+Assert-That 'the last page says what comes next' ($page -like '*Update Windows is installed*' -and $page -like '*asks a few questions*')
+Close-Setup
+Assert-That 'is there after it' ((Get-Content "$app\VERSION" -TotalCount 1).Trim() -eq $version)
+[void](Start-Process $Setup)
+$page = Wait-Page 'Cancel' '3-same-version'
+Assert-That 'the installer says when this version is there already' ($page -like "*Version $version is already installed*" -and $page -like '*nothing to update*' -and $page -like '*Reinstall*')
+Close-Setup
+Set-Content "$app\VERSION" '99.0.0'
+[void](Start-Process $Setup)
+$page = Wait-Page 'Cancel' '4-newer-version'
+Assert-That 'and when a newer one is' ($page -like '*You have a newer version*' -and $page -like '*You have version 99.0.0*')
+[void][Test.Windows]::Click('TWizardForm', 'Go back')
+$page = Wait-Page 'Yes' '5-newer-version-asks' -Class '#32770' -Seconds 15
+Assert-That 'and asks before going back' ($page -like '*Replace version 99.0.0 with the older version*' -and (Get-Content "$app\VERSION") -eq '99.0.0')
+Close-Setup
+Set-Content "$app\VERSION" '0.0.1'
+Set-Theme 0
+[void](Start-Process $Setup)
+$page = Wait-Page 'Cancel' '6-update-dark'
+Assert-That 'and what it updates' ($page -like "*Update to version $version*" -and $page -like "*You have version 0.0.1. This replaces it with version $version*")
+# A run that starts while the installer waits on its first page.
+$run = New-Object Threading.Mutex($true, 'Global\UpdateWindowsScript')
+[void][Test.Windows]::Click('TWizardForm', 'Update')
+$page = Wait-Page 'updating this PC right now' '7-run-going-on' -Seconds 15
+Assert-That 'it does not install during a run' ($page -like '*updating this PC right now*' -and (Test-Path "$app\lib\Session.ps1") -and (Get-Content "$app\VERSION") -eq '0.0.1')
+Close-Setup
+Assert-That 'nor silently' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\run.log") -ne 0 -and (Get-Content "$app\VERSION") -eq '0.0.1')
+$run.ReleaseMutex(); $run.Dispose()
+[void](Start-Process $Setup)
+[void](Wait-Page 'Cancel')
+[void][Test.Windows]::Click('TWizardForm', 'Update')
+$page = Wait-Page 'Updated to version' '8-update-done-dark' -Seconds 180
+Assert-That 'the last page says it was updated' ($page -like "*Updated to version $version*" -and $page -like '*are as they were*')
+Close-Setup
+Set-Theme 1
+
+# An update that can't be finished leaves the version before as it was.
+function Test-Whole { (Get-Content "$app\VERSION") -eq '0.0.1' -and (Test-Path "$app\Update Windows.exe") -and (Test-Path "$app\lib\Mark.ps1") -and (Test-Path "$app\steps\005-self-update.ps1") -and -not (Test-Path "$app\previous*") }
+Set-Content "$app\VERSION" '0.0.1'; Set-Content "$app\lib\Mark.ps1" '# of the version before'
+$held = [IO.File]::Open("$app\README.md", 'Open', 'Read', 'None')
+Assert-That 'stops when a file is in use' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\held.log") -ne 0)
+$held.Dispose()
+Assert-That 'and the version before is whole' (Test-Whole)
+# A folder where a file goes: that fails in the middle of copying.
+Remove-Item "$app\installed.txt"; New-Item -ItemType Directory "$app\installed.txt\x" -Force | Out-Null
+Assert-That 'stops when copying fails' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\broken.log") -ne 0)
+Assert-That 'and puts the version before back' (Test-Whole)
+Remove-Item "$app\installed.txt" -Recurse -Force
+New-Item -ItemType Directory "$app\updates" -Force | Out-Null; Set-Content "$app\updates\UpdateWindows-Setup-99.0.0.exe" 'x'
+
+Assert-That 'installs' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\install.log") -eq 0)
+Assert-That 'cleans up after itself' (-not (Test-Path "$app\previous*") -and -not (Test-Path "$app\updates") -and -not (Test-Path "$app\lib\Mark.ps1"))
+Assert-That "is version $version" ((Get-Content "$app\VERSION" -TotalCount 1).Trim() -eq $version)
+Assert-That 'is listed in Windows'' apps with its version' ((Get-Entry).DisplayVersion -eq $version)
+Assert-That 'is in the Start menu' (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Update Windows.lnk")
+Assert-That 'leaves out what is only for development' (-not (Test-Path "$app\tests") -and -not (Test-Path "$app\installer") -and -not (Test-Path "$app\settings.local.psd1"))
+# Who may change the program: only the system and administrators.
+$others = @((Get-Acl "$app\update.ps1").Access | Where-Object {
+    $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band ([Security.AccessControl.FileSystemRights]'WriteData, AppendData, Delete, ChangePermissions, TakeOwnership')) -and
+    "$($_.IdentityReference)" -notmatch 'SYSTEM$|Administrators$|TrustedInstaller$|CREATOR OWNER$' })
+Assert-That 'only administrators can change the program' ($others.Count -eq 0)
+Assert-That 'sets up no scheduled run by itself' (-not (Get-ScheduledTask -TaskName 'Update Windows*' -ErrorAction SilentlyContinue))
+
+# The program itself: a window at once, and no terminal.
+function Get-Terminals { @([Test.Windows]::Visible() | Where-Object { $_ -match '^(ConsoleWindowClass|CASCADIA)' }) }
 $before = @(Get-Terminals).Count
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $exe = Start-Process "$app\Update Windows.exe" -PassThru
@@ -117,7 +194,9 @@ Assert-That 'and shows no terminal' ($terminals -eq 0)
 Start-Sleep -Seconds 3
 Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*-Window*Run*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 
-# A real run, of one step that changes nothing, the way the schedule starts it.
+# A real run, of one step that changes nothing, the way the schedule starts it. (Not waiting until nobody has used
+# the PC for a while: the clicks above count as someone.)
+Set-Content "$data\settings.local.psd1" '@{ WaitWhileInUse = $false }'
 $p = Start-Process "$app\Update Windows.exe" -ArgumentList '-Only "Hosts file" -Unattended' -PassThru
 if (-not $p.WaitForExit(600000)) { $p.Kill() }
 Assert-That 'the program waits for a scheduled run and gives its result' ($p.ExitCode -eq 0)
@@ -133,7 +212,10 @@ Set-Content "$app\VERSION" '0.0.1'
 [void](Invoke-App '-Schedule', '-Unattended')
 $task = Get-ScheduledTask -TaskName 'Update Windows*'
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$app\update.ps1`" -Unattended"
-[void](Set-ScheduledTask -TaskName $task.TaskName -Action $action)
+$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Tuesday -At '04:44'
+[void](Set-ScheduledTask -TaskName $task.TaskName -Action $action -Trigger $trigger)
+[void](Disable-ScheduledTask -TaskName $task.TaskName)
+$account = (Get-ScheduledTask -TaskName $task.TaskName).Principal.UserId
 $running = Start-Process "$app\Update Windows.exe" -PassThru
 Assert-That 'installs over an older version' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\again.log" '/OPENAFTER=1') -eq 0)   # as Check for a new version does
 foreach ($i in 1..60) { $open = @([Test.Windows]::Visible() | Where-Object { $_ -match '^HwndWrapper.*\|Update Windows$' }).Count; if ($open -ge 2) { break }; Start-Sleep 1 }
@@ -146,9 +228,18 @@ Assert-That 'settings and reports stay' ((Get-Content "$data\settings.local.psd1
 
 Assert-That 'the schedule from before starts the program without a terminal now' ((Get-ScheduledTask -TaskName 'Update Windows*').Actions.Execute -eq "$app\Update Windows.exe")
 
+$task = Get-ScheduledTask -TaskName 'Update Windows*'
+Assert-That 'and keeps its day, time and account, and stays off' ("$($task.State)" -eq 'Disabled' -and $task.Principal.UserId -eq $account -and $task.Triggers[0].DaysOfWeek -eq 4 -and $task.Triggers[0].StartBoundary -like '*T04:44:00*')
+
+# With its window open.
+$known = @([Test.Windows]::Visible() | Where-Object { $_ -match '^HwndWrapper.*\|Update Windows$' }).Count
+[void](Start-Process "$app\Update Windows.exe")
+foreach ($i in 1..60) { if (@([Test.Windows]::Visible() | Where-Object { $_ -match '^HwndWrapper.*\|Update Windows$' }).Count -gt $known) { break }; Start-Sleep 1 }
+Save-Picture '9-main-window'
 $code = Invoke-Setup "$app\unins000.exe" "$env:RUNNER_TEMP\uninstall.log"
 foreach ($i in 1..60) { if (-not (Test-Path "$app\unins000.exe")) { break }; Start-Sleep 1 }   # it finishes in a copy of itself
 Assert-That 'uninstalls' ($code -eq 0)
+Assert-That 'and closes its windows' (-not @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like "*$app\update.ps1*" }).Count)
 Assert-That 'the program is gone' (-not (Test-Path $app))
 Assert-That 'and so are the schedule and the Start menu entry' (-not (Get-ScheduledTask -TaskName 'Update Windows*' -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Update Windows.lnk") -and -not (Get-Entry))
 Assert-That 'settings and reports are kept' (Test-Path "$data\update-logs\history.csv")

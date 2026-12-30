@@ -36,12 +36,12 @@ function Copy-OtherCopy([string]$From, [string]$Root) {
 
 # What the switches start as: off, or as the other copy has it.
 function Get-FirstStartChoices([string]$Root, [string]$Other) {
-    if (-not $Other) { return @{ Schedule = $false; Tray = $true; Pip = $false; Bin = $false } }
+    if (-not $Other) { return @{ Schedule = $false; Tray = $true; Desktop = Test-Shortcut 'Desktop'; Pip = $false; Bin = $false } }
     $had = Read-Settings (Join-Path $Root 'settings.psd1') (Join-Path $Other 'settings.local.psd1')
-    @{ Schedule = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue); Tray = Test-Shortcut 'Tray'; Pip = $had.UpgradeAllPipPackages; Bin = $had.RecycleBinAgeDays -gt 0 }
+    @{ Schedule = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue); Tray = Test-Shortcut 'Tray'; Desktop = Test-Shortcut 'Desktop'; Pip = $had.UpgradeAllPipPackages; Bin = $had.RecycleBinAgeDays -gt 0 }
 }
 
-# The window: @{ Window; Bring, Schedule, Tray, Pip, Bin (switches; Bring is $null without another copy); StartButton }.
+# The window: @{ Window; Bring, Schedule, Tray, Desktop, Pip, Bin (switches; Bring is $null without another copy); StartButton }.
 function New-FirstStartForm([hashtable]$Choices, [hashtable]$Settings, [string]$Other, [switch]$Dark = (Test-DarkMode)) {
     $ui = New-UiWindow -Title 'Update Windows' -Width 700 -Height 660 -Dark:$Dark -Xaml @'
 <Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -72,10 +72,11 @@ function New-FirstStartForm([hashtable]$Choices, [hashtable]$Settings, [string]$
     $days = if (@($Settings.ScheduleDays).Count -ge 7) { 'day' } else { $Settings.ScheduleDays -join ', ' }
     $ui.Schedule = & $add 0xE787 'Run by itself' "Every $days at $($Settings.ScheduleTime), while you're signed in. It waits while you use the PC. Off: it only runs when you say so." $Choices.Schedule
     $ui.Tray = & $add 0xEA8F 'Icon by the clock' 'Shows how the last run went, from now on and at every sign-in. Click it for a small panel.' $Choices.Tray
+    $ui.Desktop = & $add 0xE8FC 'Desktop shortcut' 'Opens this program from the desktop. It is always in the Start menu.' $Choices.Desktop
     [void]$body.Children.Add((New-UiHeading 'Only if you want'))
     $ui.Pip = & $add 0xE7B8 'Update all Python packages' "For programmers: newer packages can break a project that needs older ones. Off: only pip, Python's installer." $Choices.Pip
     $ui.Bin = & $add 0xE74D 'Empty old things from the Recycle Bin' 'Deletes what you threw away more than 30 days ago, for good. Off: the Recycle Bin is left alone.' $Choices.Bin
-    $end = New-UiText 'You can change all of this later: the schedule and the icon under This tool, the rest in Settings.' 'Caption'
+    $end = New-UiText 'You can change all of this later: the schedule, the icon and the shortcut under This tool, the rest in Settings. Each run also gets the newest version of Update Windows, unless you turn that off there.' 'Caption'
     $end.Margin = '0,8,0,0'
     [void]$body.Children.Add($end)
     $ui.StartButton = Add-UiBarButton $ui 'Continue' -Accent
@@ -85,7 +86,7 @@ function New-FirstStartForm([hashtable]$Choices, [hashtable]$Settings, [string]$
     $ui
 }
 
-# Does what was chosen ($Choices: Bring, Schedule, Tray, Pip, Bin); needs admin rights for the schedule.
+# Does what was chosen ($Choices: Bring, Schedule, Tray, Desktop, Pip, Bin); needs admin rights for the schedule.
 function Set-FirstStart([string]$Root, [hashtable]$Choices, [string]$Other) {
     if ($Other) {
         # The old tray icon makes way for this one (they show the same icon, and only one runs).
@@ -102,6 +103,7 @@ function Set-FirstStart([string]$Root, [hashtable]$Choices, [string]$Other) {
 
     if ($Choices.Schedule) { Register-UpdateTask (Join-Path $Root 'update.ps1') $values } else { [void](Unregister-UpdateTask) }
     if ($Choices.Tray) { Set-Shortcut 'Tray' $Root } else { Set-Shortcut 'Tray' $Root -Remove }
+    if ([bool]$Choices.Desktop -ne (Test-Shortcut 'Desktop')) { Set-Shortcut 'Desktop' $Root -Remove:(-not $Choices.Desktop) }
 
     $mark = Get-FirstStartMark $Root
     New-Item -ItemType Directory -Force -Path (Split-Path $mark) | Out-Null
@@ -119,7 +121,7 @@ function Show-FirstStart([string]$Root) {
         $ui.StartButton.Content = 'One moment...'
         Set-UiBusy $ui $true
         try {
-            Set-FirstStart $Root @{ Bring = [bool]($ui.Bring -and $ui.Bring.IsChecked); Schedule = [bool]$ui.Schedule.IsChecked; Tray = [bool]$ui.Tray.IsChecked; Pip = [bool]$ui.Pip.IsChecked; Bin = [bool]$ui.Bin.IsChecked } $other
+            Set-FirstStart $Root @{ Bring = [bool]($ui.Bring -and $ui.Bring.IsChecked); Schedule = [bool]$ui.Schedule.IsChecked; Tray = [bool]$ui.Tray.IsChecked; Desktop = [bool]$ui.Desktop.IsChecked; Pip = [bool]$ui.Pip.IsChecked; Bin = [bool]$ui.Bin.IsChecked } $other
             $ui.Answered = $true
         } finally { Set-UiBusy $ui $false; $ui.StartButton.Content = 'Continue' }
         $ui.Window.Close()
