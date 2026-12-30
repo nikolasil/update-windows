@@ -1457,9 +1457,13 @@ function ConvertFrom-MenuRequest([string]$Text) {
     @{ Key = $link.Action }
 }
 
+# (And per version: a window from before an update still runs the old one, and must not stand in for the new one. The
+# version is kept from the first look, as an update changes the file under an open window.)
+$script:MainWindowVersion = $null
 function Get-MainWindowName([string]$What) {
+    if (-not $script:MainWindowVersion) { $script:MainWindowVersion = Get-AppVersion }
     $sha = [Security.Cryptography.SHA256]::Create()
-    try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Run.LogRoot).TrimEnd('\').ToLowerInvariant())) } finally { $sha.Dispose() }
+    try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("$([IO.Path]::GetFullPath($Run.LogRoot).TrimEnd('\').ToLowerInvariant())|$script:MainWindowVersion")) } finally { $sha.Dispose() }
     "Local\UpdateWindows-$What-$([BitConverter]::ToString($hash, 0, 8) -replace '-')"
 }
 

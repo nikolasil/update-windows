@@ -50,6 +50,18 @@ Describe 'What another start may ask for' {
         Get-MainWindowName 'Main' | Should -Not -Be $one
         Get-MainWindowName 'Open' | Should -Match '^Local\\UpdateWindows-Open-[0-9A-F]{16}$'
     }
+    It 'is not the same one after an update, and stays the same for a window that is open' {
+        Mock Get-AppVersion { $script:version }
+        $was = $script:MainWindowVersion
+        try {
+            $script:MainWindowVersion = $null; $script:version = '1.0.0'
+            $old = Get-MainWindowName 'Main'
+            $script:version = '1.0.1'
+            Get-MainWindowName 'Main' | Should -Be $old
+            $script:MainWindowVersion = $null   # as in a new process
+            Get-MainWindowName 'Main' | Should -Not -Be $old
+        } finally { $script:MainWindowVersion = $was }
+    }
 }
 
 Describe 'Opening from outside' {
