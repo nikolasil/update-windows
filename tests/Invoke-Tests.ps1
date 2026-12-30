@@ -66,10 +66,13 @@ $(if ($xml) { "`$c.TestResult.Enabled = `$true; `$c.TestResult.OutputPath = '$xm
 `$loadFailures = @(`$r.Containers | Where-Object { `$_.Result -eq 'Failed' -and -not `$_.FailedCount } | ForEach-Object {
     `$why = @(`$_.ErrorRecord)[0]
     "'" + `$_.Name + "' did not load: " + `$(if (`$why) { `$why.ToString() } else { 'unknown error' }) })
+# A setup (BeforeAll) that failed: its tests only say that they did not run.
+`$roots = @(`$r.Containers | ForEach-Object { `$_.Blocks[0].Root } | Where-Object { `$_ })   # the file's own setup
+`$setups = @(`$roots + @(`$r.FailedBlocks) | Where-Object { `$_.ErrorRecord } | ForEach-Object { 'setup of ' + `$_.ExpandedPath + ': ' + ((`$_.ErrorRecord | ForEach-Object { "`$_ `$(`$_.InvocationInfo.PositionMessage)" }) -join ' | ') })
 `$noTests = (`$r.PassedCount + `$r.FailedCount + `$r.SkippedCount) -eq 0 -and -not `$loadFailures -and $(if ($Filter) { '$false' } else { '$true' })
 if (`$noTests) { `$loadFailures = @('no test ran in this file') }
 @{ Passed = `$r.PassedCount; Failed = `$r.FailedCount + `$loadFailures.Count; Skipped = `$r.SkippedCount
-   Failures = @(@(`$r.Failed | ForEach-Object { `$_.ExpandedPath + ': ' + `$_.ErrorRecord[0].Exception.Message }) + `$loadFailures) } |
+   Failures = @(`$setups + @(`$r.Failed | ForEach-Object { `$_.ExpandedPath + ': ' + `$_.ErrorRecord[0].Exception.Message }) + `$loadFailures) } |
     ConvertTo-Json -Depth 3 | Set-Content -LiteralPath '$counts' -Encoding UTF8
 "@
             $scriptPath = Join-Path $work "$name.ps1"

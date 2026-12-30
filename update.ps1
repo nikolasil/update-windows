@@ -389,7 +389,7 @@ try {
             }
         } catch { Write-Host "Couldn't compare the app lists: $_" -ForegroundColor Yellow }
     }
-    if ($measuring.Handle.AsyncWaitHandle.WaitOne(120000)) { $info.CleanupSizes = @(Receive-CleanupSizes $measuring) } else { $Run.LeftBehind = $true }
+    if ($measuring.Handle.AsyncWaitHandle.WaitOne(120000)) { $info.CleanupSizes = Receive-CleanupSizes $measuring } else { $Run.LeftBehind = $true }
     # Measurements for History.html's charts (trends.csv): what the steps recorded, and how many
     # apps this run updated.
     try {
