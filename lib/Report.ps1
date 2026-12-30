@@ -54,9 +54,25 @@ function Read-RunRowsToKeep([string]$Path, [string]$KeepFrom) {
 
 # The rows of the newest run in $History.
 function Get-LastRunRows($History) {
-    $last = ''
-    foreach ($r in $History) { if ([string]::CompareOrdinal($r.Run, $last) -gt 0) { $last = $r.Run } }
-    foreach ($r in $History) { if ($r.Run -eq $last) { $r } }
+    $last = ''; $rows = New-Object 'Collections.Generic.List[object]'
+    foreach ($r in $History) {
+        if (-not $r) { continue }
+        $order = [string]::CompareOrdinal($r.Run, $last)
+        if ($order -gt 0) { $last = $r.Run; $rows.Clear() }
+        if ($order -ge 0) { $rows.Add($r) }
+    }
+    $rows
+}
+
+# The newest row of each step in $History: step -> row (of two with the same time, the later one).
+function Get-NewestStepRows($History) {
+    $newest = @{}
+    foreach ($r in $History) {
+        if (-not $r) { continue }
+        $name = [string]$r.Step; $was = $newest[$name]
+        if (-not $was -or [string]::CompareOrdinal($r.Run, $was.Run) -ge 0) { $newest[$name] = $r }
+    }
+    $newest
 }
 
 # Appends this run's steps to history.csv and drops rows older than LogRetentionMonths.
@@ -74,7 +90,7 @@ function Add-RunHistory {
 
 function Get-Median([double[]]$Values) {
     if (-not $Values.Count) { return $null }
-    $s = @($Values | Sort-Object); $m = [math]::Floor($s.Count / 2)
+    $s = [double[]]$Values.Clone(); [array]::Sort($s); $m = [math]::Floor($s.Count / 2)
     if ($s.Count % 2) { $s[$m] } else { ($s[$m - 1] + $s[$m]) / 2 }
 }
 

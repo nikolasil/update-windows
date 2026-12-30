@@ -205,6 +205,31 @@ Describe 'Closing a window' {
     }
 }
 
+Describe 'A window that is filled once it is drawn' {
+    BeforeEach { Mock Write-WindowError { }; $script:fills = 0 }
+    It 'shows first, and is filled once' {
+        $ui = New-UiListWindow -Title 'Things' -Columns @(@{ Title = 'Thing'; Width = '*' }) -Empty 'Looking...'
+        $ui.Window.ShowActivated = $false; $ui.Window.WindowStartupLocation = 'Manual'; $ui.Window.Left = -4000; $ui.Window.ShowInTaskbar = $false
+        Set-UiFill $ui { $script:fills++; $script:wasVisible = $ui.Window.IsVisible; Set-UiRows $ui @(New-UiRow @('one')) } 'Test'
+        $ui.Rows.Count | Should -Be 0
+        $ui.Window.Show()
+        for ($i = 0; $i -lt 100 -and -not $ui.Rows.Count; $i++) { Start-Sleep -Milliseconds 20; [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{ }, [Windows.Threading.DispatcherPriority]::ApplicationIdle) }
+        Invoke-UiFill $ui
+        $ui.Window.Close()
+        $script:fills | Should -Be 1
+        $script:wasVisible | Should -BeTrue
+        $ui.Rows[0].Cells | Should -Be @('one')
+        Should -Invoke Write-WindowError -Times 0 -Exactly
+    }
+    It 'writes down what goes wrong, instead of ending the program' {
+        $ui = New-UiWindow -Title 'x'
+        Set-UiFill $ui { throw 'no' } 'Test'
+        Invoke-UiFill $ui
+        Should -Invoke Write-WindowError -Times 1 -Exactly -ParameterFilter { $Where -eq 'Test' }
+        $ui.Window.Close()
+    }
+}
+
 Describe 'Morning summary window' {
     It 'shows each line, and a button for the report when there is one' {
         $report = Join-Path $TestTemp 'r.html'

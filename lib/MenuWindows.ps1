@@ -448,7 +448,8 @@ function Get-ReportPages([string]$LogRoot, $History) {
     foreach ($g in $order) { $pages | Where-Object { $_.Group -eq $g } | Sort-Object Sort -Descending }
 }
 
-# The window with $Pages (Get-ReportPages): a New-UiListWindow with OpenButton; each row's Data is the page.
+# The window with $Pages (Get-ReportPages): a New-UiListWindow with OpenButton; each row's Data is the page. Without
+# $Pages, Set-AllReportsView fills it later.
 function New-AllReportsForm($Pages) {
     $ui = New-UiListWindow -Title 'All reports' -Width 820 -Height 640 -Columns @(
         @{ Title = 'Report'; Width = '*' }
@@ -460,17 +461,23 @@ function New-AllReportsForm($Pages) {
     Set-FirstFocus $ui $ui.List
     Add-UiHandler $ui.List 'SelectionChanged' { param($Source) (Get-UiRoot $Source).OpenButton.IsEnabled = $null -ne $Source.SelectedItem } 'All reports'
     $ui.Summary.Text = 'Every run writes a report of what it did and found. Pick one and press Open, or double-click it: it opens in your browser.'
-    $ui.Empty.Text = 'No reports yet. The next run writes the first one.'
-    Set-UiRows $ui @(foreach ($p in @($Pages | Where-Object { $_ })) {
+    $ui.Empty.Text = 'Looking for the reports...'
+    if ($PSBoundParameters.ContainsKey('Pages')) { Set-AllReportsView $ui $Pages }
+    $ui
+}
+
+function Set-AllReportsView($Ui, $Pages) {
+    $Ui.Empty.Text = 'No reports yet. The next run writes the first one.'
+    Set-UiRows $Ui @(foreach ($p in @($Pages | Where-Object { $_ })) {
         $tone = @{}
         if ($p.Result -match 'failed') { $tone.Tone = 'Bad' }
         New-UiRow @($p.Title, $p.Result) -Data $p -Group $p.Group -Sort @($p.Sort, $null) @tone
     })
-    $ui
 }
 
 function Show-AllReports {
-    $ui = New-AllReportsForm @(Get-ReportPages $Run.LogRoot (Get-RunHistory))
+    $ui = New-AllReportsForm
+    Set-UiFill $ui { Set-AllReportsView $ui @(Get-ReportPages $Run.LogRoot (Get-RunHistory)) } 'All reports'
     $open = { param($Page) if (Test-Path -LiteralPath $Page.Path) { Open-Report $Page.Path } else { Show-MenuMessage $ui "It's no longer there: $($Page.Path)" } }
     Add-UiHandler $ui.OpenButton 'Click' { if ($ui.List.SelectedItem) { & $open $ui.List.SelectedItem.Data } } 'All reports'
     # A double-click on a row, not on a header or the scroll bar.
@@ -492,13 +499,14 @@ function Format-StartupWhere([string]$Where) {
 }
 
 # The startup apps window: a New-UiListWindow with ApplyButton (on once a switch was changed) - each
-# row's switch on when the app is; its Data is the app (from Get-StartupApps).
+# row's switch on when the app is; its Data is the app (from Get-StartupApps). Without $Apps, Set-StartupAppsView
+# fills it later.
 function New-StartupAppsForm($Apps) {
     $ui = New-UiListWindow -Title 'What starts with Windows' -Switches -Width 1000 -Height 640 -Columns @(
         @{ Title = 'Name'; Width = 240 }
         @{ Title = 'Starts for'; Width = 190 }
         @{ Title = 'What it runs'; Width = '*' })
-    $ui.Empty.Text = 'Nothing starts with Windows.'
+    $ui.Empty.Text = 'Looking at what starts with Windows...'
     $ui.Note.Text = "Apps from the Microsoft Store aren't in this list: Store apps opens their switches in Windows Settings. You can switch anything back on here. A scheduled task that's off doesn't run at its other times either."
     $ui.StoreButton = Add-UiBarButton $ui 'Store apps...'
     Add-UiHandler $ui.StoreButton 'Click' { Open-AsUser 'ms-settings:startupapps' } 'What starts with Windows'
@@ -511,13 +519,14 @@ function New-StartupAppsForm($Apps) {
     }
     Set-ButtonTip $ui.ApplyButton 'Switches what you changed, from the next sign-in'
     Set-FirstFocus $ui $ui.List
-    Set-StartupAppsView $ui $Apps
+    if ($PSBoundParameters.ContainsKey('Apps')) { Set-StartupAppsView $ui $Apps }
     $ui
 }
 
 function Set-StartupAppsView($Ui, $Apps) {
     $apps = @($Apps | Sort-Object { -not $_.Enabled }, { $_.Where }, { $_.Name })
     $on = @($apps | Where-Object Enabled).Count
+    $Ui.Empty.Text = 'Nothing starts with Windows.'
     $Ui.Summary.Text = if ($apps.Count) { "$on of the $($apps.Count) listed here start with Windows. Switch off what you don't need: it stays installed and works when you open it. Not sure? Leave it on." }
     Set-UiRows $Ui @(foreach ($a in $apps) { New-UiRow @("$($a.Name)", (Format-StartupWhere $a.Where), "$($a.Command)") -Data $a -Ticked:([bool]$a.Enabled) -Tip "$($a.Command)" })
 }
@@ -528,7 +537,8 @@ function Get-StartupChanges($Rows) {
 }
 
 function Show-StartupApps {
-    $ui = New-StartupAppsForm @(Get-StartupApps)
+    $ui = New-StartupAppsForm
+    Set-UiFill $ui { Set-StartupAppsView $ui @(Get-StartupApps) } 'What starts with Windows'
     Add-UiHandler $ui.ApplyButton 'Click' {
         $changes = @(Get-StartupChanges $ui.Rows)
         if (-not $changes.Count) { Show-MenuMessage $ui 'Nothing changed.'; return }
@@ -584,15 +594,13 @@ function Get-ExtraStepChanges($Rows) { @(@($Rows) | Where-Object { $_ -and [bool
 
 function Show-ExtraSteps([string]$Root) {
     $ui = New-ExtraStepsForm
-    # What a step file does already isn't offered.
-    $have = @(Get-AllSteps $Root | Where-Object { -not $_.Extra } | ForEach-Object { $_.Name })
-    $tools = @(& $KnownToolsPath | Where-Object { $have -notcontains $_.Name })
-    $box = @{ Found = @() }
-    Add-UiHandler $ui.Window 'ContentRendered' {
-        if ($ui.Looked) { return }   # it comes again for "Closing..."
-        $ui.Looked = $true
+    $box = @{ Tools = @(); Found = @() }
+    Set-UiFill $ui {
+        # What a step file does already isn't offered.
+        $have = @(Get-AllSteps $Root | Where-Object { -not $_.Extra } | ForEach-Object { $_.Name })
+        $box.Tools = @(& $KnownToolsPath | Where-Object { $have -notcontains $_.Name })
         $box.Found = @(Invoke-UiJob $ui 'Find-KnownTools' @{ Path = $KnownToolsPath })
-        Set-ExtraStepsView $ui $tools $box.Found @($Run.Settings.ExtraSteps)
+        Set-ExtraStepsView $ui $box.Tools $box.Found @($Run.Settings.ExtraSteps)
     } 'Extra steps'
     Add-UiHandler $ui.ApplyButton 'Click' {
         $n = @(Get-ExtraStepChanges $ui.Rows).Count
@@ -601,7 +609,7 @@ function Show-ExtraSteps([string]$Root) {
         $on = @($Run.Settings.ExtraSteps | Where-Object { $_ -and $listed -notcontains $_ }) + @($ui.Rows | Where-Object { $_.Ticked } | ForEach-Object { $_.Data.Name })
         try { $Run.Settings.ExtraSteps = @(Add-LocalSettingItems $Root 'ExtraSteps' $on -Replace) }
         catch { Show-MenuMessage $ui "Couldn't save the settings: $_" 'Error'; return }
-        Set-ExtraStepsView $ui $tools $box.Found $on
+        Set-ExtraStepsView $ui $box.Tools $box.Found $on
         Show-MenuMessage $ui "Saved $(Format-Count $n 'change'). It counts from the next run."
     } 'Extra steps'
     [void](Show-UiWindow $ui)
@@ -642,9 +650,7 @@ function Open-ProgramSite($Row) { if ($Row -and (Test-WebAddress $Row.Data.Site)
 
 function Show-UnmanagedPrograms {
     $ui = New-UnmanagedForm
-    Add-UiHandler $ui.Window 'ContentRendered' {
-        if ($ui.Looked) { return }   # it comes again for "Closing..."
-        $ui.Looked = $true
+    Set-UiFill $ui {
         try { Set-UnmanagedView $ui @(Invoke-UiJob $ui 'Get-UnmanagedPrograms' @{}) }
         catch { $ui.Empty.Text = "Couldn't look: $($_.Exception.GetBaseException().Message)" }
     } 'Programs to update yourself'
@@ -744,7 +750,7 @@ function Show-ReinstallWindow {
 function New-LogForm($Logs) {
     $ui = New-TextWindow 'Step logs' "What each step of a run wrote while it worked. Pick a step and a day to see why it failed or warned. Months that were zipped to save space aren't listed." -Width 1060 -Height 680
     $ui.Logs = @($Logs)
-    $ui.Runnable = @(Get-StepNames $AppRoot)
+    $ui.Runnable = @()   # the steps that can be run again: Set-LogRunnable
     $ui.Steps = New-Object Windows.Controls.ListBox
     [Windows.Automation.AutomationProperties]::SetName($ui.Steps, 'Steps')
     foreach ($l in $ui.Logs) { [void]$ui.Steps.Items.Add($l.Step) }
@@ -784,6 +790,8 @@ function Set-LogButtons($Ui) {
     if ($fix) { $Ui.FixButton.Content = $fix[0]; $Ui.FixButton.Tag = $fix[1] }
     $Ui.AgainButton.Visibility = if ($Ui.Runnable -contains $step -and $step -ne 'Disk cleanup') { 'Visible' } else { 'Collapsed' }
 }
+
+function Set-LogRunnable($Ui, [string[]]$Steps) { $Ui.Runnable = $Steps; Set-LogButtons $Ui }
 
 # Shows the first warning or error of the log's last run, or where that run starts, instead of the top.
 function Show-FirstWarning($Ui) {
@@ -830,6 +838,7 @@ function Show-LogWindow([string]$PickStep) {
     Add-UiHandler $ui.Filter 'TextChanged' { Set-LogText $ui } 'Step logs'
     $ui.Steps.SelectedIndex = $at
     Add-UiHandler $ui.Window 'ContentRendered' { $ui.Steps.ScrollIntoView($ui.Steps.SelectedItem); Show-FirstWarning $ui } 'Step logs'
+    Set-UiFill $ui { Set-LogRunnable $ui @(Get-StepNames $AppRoot) } 'Step logs'
     [void](Show-UiWindow $ui)
     $null
 }
@@ -842,7 +851,8 @@ function Format-DriverClass([string]$Class) {
     if ($words[$Class]) { $words[$Class] } else { $Class }
 }
 
-# The old drivers window: a New-UiListWindow with RemoveButton; each row's Data is the driver.
+# The old drivers window: a New-UiListWindow with RemoveButton; each row's Data is the driver. Without $Drivers,
+# Set-OldDriversView fills it later.
 function New-OldDriversForm($Drivers) {
     $ui = New-UiListWindow -Title 'Old driver versions' -TickBoxes -Width 1060 -Height 600 -Columns @(
         @{ Title = 'Driver file'; Width = 130 }
@@ -851,18 +861,19 @@ function New-OldDriversForm($Drivers) {
         @{ Title = 'For'; Width = 100 }
         @{ Title = 'Size'; Width = 90; Align = 'Right' }
         @{ Title = 'Maker'; Width = '*' })
-    $ui.Empty.Text = "No old driver versions.`nWindows leaves them behind when it installs newer ones."
+    $ui.Empty.Text = 'Looking at the drivers Windows has. This takes a few seconds...'
     $ui.Note.Text = "Removing can't be undone from here. Windows refuses to remove one that a device still uses, and your driver backups stay."
     $ui.RemoveButton = Add-UiBarButton $ui 'Remove...' -NeedsTicks
     Set-ButtonTip $ui.RemoveButton 'Removes the ticked versions, after asking'
     Set-FirstFocus $ui $ui.List
     $ui.CountText = { param($Rows) Get-TickedText $Ui $Rows 'driver' }
-    Set-OldDriversView $ui $Drivers
+    if ($PSBoundParameters.ContainsKey('Drivers')) { Set-OldDriversView $ui $Drivers }
     $ui
 }
 
 function Set-OldDriversView($Ui, $Drivers) {
     $d = @($Drivers | Where-Object { $_ })
+    $Ui.Empty.Text = "No old driver versions.`nWindows leaves them behind when it installs newer ones."
     $Ui.Summary.Text = if ($d.Count) { "$(Format-Count $d.Count 'old version') of drivers that have a newer one installed, $(Format-Size (Get-TotalBytes $d)) in all. They only take up space: the two newest versions of each driver aren't listed and stay. Tick the ones to remove, or the box at the top for all." }
     Set-UiRows $Ui @(foreach ($x in $d) {
         $version = "$($x.Version)" -as [version]
@@ -872,13 +883,12 @@ function Set-OldDriversView($Ui, $Drivers) {
 }
 
 function Show-OldDrivers {
-    Initialize-Ui
-    [Windows.Input.Mouse]::OverrideCursor = [Windows.Input.Cursors]::Wait
-    try { $old = @(Select-OldDrivers @(Get-WindowsDriver -Online -ErrorAction Stop)) }
-    catch { return "Couldn't read the list of drivers: $_" }
-    finally { [Windows.Input.Mouse]::OverrideCursor = $null }
-    $box = @{ Drivers = $old }
-    $ui = New-OldDriversForm $old
+    $box = @{ Drivers = @() }
+    $ui = New-OldDriversForm
+    Set-UiFill $ui {
+        try { $box.Drivers = @(Invoke-UiJob $ui 'Get-OldDrivers' @{}); Set-OldDriversView $ui $box.Drivers }
+        catch { $ui.Empty.Text = "Couldn't read the list of drivers: $($_.Exception.GetBaseException().Message)" }
+    } 'Old driver versions'
     Add-UiHandler $ui.RemoveButton 'Click' {
         $picked = @(Get-UiTicked $ui | ForEach-Object { $_.Data })
         if (-not $picked.Count) { Show-MenuMessage $ui 'Tick the drivers to remove first.'; return }
@@ -1066,21 +1076,19 @@ function Show-MenuWindow([string]$Root, [string]$Action) {
 # OK", "2 with warnings", ...), Problems (@{ Step; Status; Note } of steps whose last result wasn't OK),
 # Drives (Get-DiskSpace), NotChecked (Get-UncheckedAreas).
 function Get-DashboardData([string]$LogRoot, $History, $Drives, [hashtable]$Settings) {
-    $rows = @($History)
-    $last = if ($rows.Count) { ($rows | Sort-Object Run | Select-Object -Last 1).Run }
-    $mine = @($rows | Where-Object { $_.Run -eq $last })
-    $failed = @($mine | Where-Object { "$($_.Status)" -like 'FAILED*' }).Count
-    $warned = @($mine | Where-Object { "$($_.Status)" -like '*warnings*' }).Count
-    $latest = Get-LatestStatuses $rows
+    $mine = @(Get-LastRunRows $History)
+    $last = if ($mine.Count) { $mine[0].Run }
+    $failed = 0; $warned = 0
+    foreach ($r in $mine) { if ("$($r.Status)" -like 'FAILED*') { $failed++ }; if ("$($r.Status)" -like '*warnings*') { $warned++ } }
+    $newest = Get-NewestStepRows $History
+    $latest = Get-LatestStatuses $newest.Values
     @{
         Health     = Get-SavedHealthScore $LogRoot
         Fresh      = Get-HealthScore $latest @($Drives) $Settings
         LastRun    = $last
         LastResult = if (-not $last) { 'no runs yet' } elseif ($failed) { "$failed failed$(if ($warned) { ", $warned with warnings" })" } elseif ($warned) { "$warned with warnings" } else { 'all OK' }
-        Problems   = @($latest.Keys | Sort-Object | Where-Object { $latest[$_] -ne 'OK' } | ForEach-Object {
-                         $step = $_
-                         $note = @($rows | Where-Object { $_.Step -eq $step } | Sort-Object Run | Select-Object -Last 1)[0].Note
-                         [pscustomobject]@{ Step = $step; Status = $latest[$step]; Note = "$note" } })
+        Problems   = @(foreach ($step in @($latest.Keys | Sort-Object)) {
+                         if ($latest[$step] -ne 'OK') { [pscustomobject]@{ Step = $step; Status = $latest[$step]; Note = "$($newest[$step].Note)" } } })
         Drives     = @($Drives)
         NotChecked = @(Get-UncheckedAreas $latest $Settings)
     }

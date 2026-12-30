@@ -169,9 +169,11 @@ function Get-ReinstallCommands([string]$Dir, [bool]$SameVersions) {
 # backup and state folders aren't steps.
 function Get-StepLogs([string]$LogRoot) {
     $notSteps = 'Report', 'App lists', 'Driver backups', 'state', 'Summary', 'Monthly', 'Cleanup records', 'pip'
-    @(Get-ChildItem -LiteralPath $LogRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $notSteps -notcontains $_.Name } | Sort-Object Name | ForEach-Object {
-        $files = @(Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
-        if ($files.Count) { @{ Step = $_.Name; Files = @($files | ForEach-Object FullName) } }
+    @(foreach ($d in Get-ChildItem -LiteralPath $LogRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $notSteps -notcontains $_.Name } | Sort-Object Name) {
+        # (There are some 50 folders: Get-ChildItem takes three times as long. It does go on after one it can't read.)
+        $files = try { $d.GetFiles('*.log', 'AllDirectories') } catch { Get-ChildItem -LiteralPath $d.FullName -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue }
+        $files = @($files | Sort-Object Name -Descending)
+        if ($files.Count) { @{ Step = $d.Name; Files = @(foreach ($f in $files) { $f.FullName }) } }
     })
 }
 

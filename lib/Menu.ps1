@@ -422,6 +422,9 @@ function Test-LongSinceRun([string]$LastRun) {
 # -> what to click: every entry has one); Helps and Facts (key -> texts on its card); Steps (name -> check
 # box); StepTips; Search; Headline, LastRun, Status, ...; Runners (what can't be clicked during a run) }.
 # Update-MenuForm fills in the status and the switches.
+# So that it opens quickly, only Home is made at once. What the other pages have is in ToMake, and is made one
+# part at a time once the window is drawn, or when a page is needed before that (Initialize-MenuPage). Until then
+# Buttons, Helps, Facts, Steps, Runners and RunCards don't have what's on that page.
 function New-MenuForm([string]$Root, [switch]$Dark = (Test-DarkMode)) {
     $theme = @{}; if ($PSBoundParameters.ContainsKey('Dark')) { $theme.Dark = $Dark }
     $ui = New-UiWindow -Title 'Update Windows' -Width 1116 -Height 720 -MinWidth 860 -MinHeight 560 @theme -Xaml @'
@@ -454,7 +457,7 @@ function New-MenuForm([string]$Root, [switch]$Dark = (Test-DarkMode)) {
     $ui.Pages = @{}; $ui.Nav = @{}; $ui.NavWords = @(); $ui.Buttons = @{}; $ui.Helps = @{}; $ui.Facts = @{}; $ui.Steps = [ordered]@{}
     $ui.Runners = @(); $ui.RunCards = @(); $ui.StepTips = @{}; $ui.Pending = @{}; $ui.Cache = @{}; $ui.HomeShown = $null; $ui.AllProblems = $false
     $ui.Cleanup = @{ Job = $null; Total = $null; Free = $null; Due = $true }   # see Update-MenuCleanup
-    $items = @(Get-MenuItems $false $false $false)
+    $ui.ToMake = New-Object 'Collections.Generic.List[object]'   # @{ Page; Do (a function's name); With }: see Initialize-MenuPage
 
     # Left: the pages, and at the bottom this tool's own things.
     foreach ($p in Get-MenuPages) {
@@ -462,23 +465,18 @@ function New-MenuForm([string]$Root, [switch]$Dark = (Test-DarkMode)) {
         $b.Style = Get-UiStyle 'NavItem'
         $b.GroupName = 'Pages'; $b.Tag = $p.Name
         Set-MenuNavContent $ui $b $p.Icon $p.Name
-        Add-UiHandler $b 'Click' { param($Source) $ui = Get-UiRoot $Source; $ui.Search.Text = ''; Set-MenuPage $ui $Source.Tag } 'Menu'
-        # Screen readers and voice control pick it without a click.
-        Add-UiHandler $b 'Checked' { param($Source) $ui = Get-UiRoot $Source; if ($ui.Page -ne $Source.Tag) { $ui.Search.Text = ''; Set-MenuPage $ui $Source.Tag } } 'Menu'
         $ui.Nav[$p.Name] = $b
         [void]$(if ($p.Name -eq 'This tool') { $ui.NavBottom } else { $ui.NavTop }).Children.Add($b)
         $page = New-Object Windows.Controls.StackPanel
         $page.Visibility = 'Collapsed'
-        if ($p.Name -ne 'Home') {
-            $title = New-UiText $p.Name 'Title'
-            [void]$page.Children.Add($title)
-            if ($p.Lead) { [void]$page.Children.Add((New-UiText $p.Lead 'Lead')) }
-            $gap = New-Object Windows.Controls.Border; $gap.Height = 14
-            [void]$page.Children.Add($gap)
-        }
+        if ($p.Name -ne 'Home') { $ui.ToMake.Add(@{ Page = $p.Name; Do = 'Add-MenuCards'; With = $p }) }
+        if ($p.Name -eq 'Update') { $ui.ToMake.Add(@{ Page = $p.Name; Do = 'Add-MenuSteps' }) }
         $ui.Pages[$p.Name] = $page
         [void]$ui.PageHost.Children.Add($page)
     }
+    Add-UiHandler $ui.Nav.Values 'Click' { param($Source) $ui = Get-UiRoot $Source; $ui.Search.Text = ''; Set-MenuPage $ui $Source.Tag } 'Menu'
+    # Screen readers and voice control pick it without a click.
+    Add-UiHandler $ui.Nav.Values 'Checked' { param($Source) $ui = Get-UiRoot $Source; if ($ui.Page -ne $Source.Tag) { $ui.Search.Text = ''; Set-MenuPage $ui $Source.Tag } } 'Menu'
     $ui.Buttons['dashboard'] = $ui.Nav['Home']
     $settings = New-Object Windows.Controls.Button
     $settings.Style = Get-UiStyle 'NavButton'
@@ -492,31 +490,7 @@ function New-MenuForm([string]$Root, [switch]$Dark = (Test-DarkMode)) {
 
     Add-MenuHome $ui
 
-    # The cards of the other pages.
-    foreach ($p in 'Update', 'Clean up', 'Reports', 'Fix and go back', 'This tool') {
-        $page = $ui.Pages[$p]
-        if ($p -eq 'Update') { [void]$page.Children.Add((Add-MenuRunCard $ui)) }
-        $group = ''; $cards = 0
-        foreach ($i in @($items | Where-Object { $_.Page -eq $p -and $_.Icon })) {
-            if ($i.Group -and $i.Group -ne $group) {
-                $group = $i.Group
-                $head = New-UiHeading $group
-                [void]$page.Children.Add($head)
-                if (-not $cards) { $head.Margin = '0,4,0,8' }
-            }
-            $card = New-MenuCard $i
-            $ui.Helps[$i.Key] = $card.Help; $ui.Facts[$i.Key] = $card.Fact
-            Connect-MenuEntry $ui $card.Button $i.Key
-            [void]$page.Children.Add($card.Root)
-            $cards++
-        }
-    }
-    # The status line of the schedule, and of the driver backups.
-    $ui.Status = $ui.Helps['schedule']
-    $ui.Backups = New-UiText '' 'Caption'
-    $ui.Backups.Margin = '0,12,0,0'
-    [void]$ui.Pages['Fix and go back'].Children.Add($ui.Backups)
-    Add-MenuSteps $ui
+    $ui.StepStamp = Get-StepStamp $Root
     # Back from the settings, or from the folder of your own steps.
     Add-UiHandler $ui.Window 'Activated' { param($Source) if (Update-MenuSteps $Source.Tag) { $Source.Tag.Cache.Stamp = $null; Update-MenuForm $Source.Tag } } 'Menu'
 
@@ -543,10 +517,62 @@ function New-MenuForm([string]$Root, [switch]$Dark = (Test-DarkMode)) {
             }
         }
     } 'Menu'
+    # The other pages, while nothing else goes on.
+    $ui.Maker = New-Object Windows.Threading.DispatcherTimer 'ApplicationIdle'
+    $ui.Maker.Interval = [timespan]::FromMilliseconds(10); $ui.Maker.Tag = $ui
+    Add-UiHandler $ui.Maker 'Tick' {
+        param($Source)
+        $ui = $Source.Tag
+        if (-not $ui.ToMake.Count -or $ui.Leaving -or -not $ui.Window.IsVisible) { $Source.Stop() } else { New-MenuPart $ui $ui.ToMake[0] }
+    } 'Menu'
+    Add-UiHandler $ui.Window 'ContentRendered' { param($Source) $Source.Tag.Maker.Start() } 'Menu'
     Add-UiHandler $ui.Window 'SizeChanged' { param($Source) Set-MenuLayout $Source.Tag $Source.ActualWidth } 'Menu'
     Set-MenuLayout $ui $ui.Window.Width
     Set-MenuPage $ui 'Home'
     $ui
+}
+
+# Makes sure that a page has everything on it (or with no $Page: that all have).
+function Initialize-MenuPage($Ui, [string]$Page) {
+    while ($part = $Ui.ToMake | Where-Object { -not $Page -or $_.Page -eq $Page } | Select-Object -First 1) { New-MenuPart $Ui $part }
+}
+
+# Makes one part of a page. With the last one, the page shows what the others do already.
+function New-MenuPart($Ui, $Part) {
+    [void]$Ui.ToMake.Remove($Part)
+    [void](& $Part.Do $Ui $Part.With)
+    if (-not $Ui.HomeData -or @($Ui.ToMake | Where-Object { $_.Page -eq $Part.Page }).Count) { return }
+    Show-MenuData $Ui $Ui.HomeData
+    Show-MenuCleanup $Ui
+}
+
+# The title of a page (from Get-MenuPages) and its cards.
+function Add-MenuCards($Ui, $About) {
+    $page = $Ui.Pages[$About.Name]
+    $gap = New-Object Windows.Controls.Border; $gap.Height = 14
+    foreach ($c in (New-UiText $About.Name 'Title'), (New-UiText $About.Lead 'Lead'), $gap) { [void]$page.Children.Add($c) }
+    if ($About.Name -eq 'Update') { [void]$page.Children.Add((Add-MenuRunCard $Ui)) }
+    $group = ''; $cards = 0
+    foreach ($i in @(Get-MenuItems $false $false $false | Where-Object { $_.Page -eq $About.Name -and $_.Icon })) {
+        if ($i.Group -and $i.Group -ne $group) {
+            $group = $i.Group
+            $head = New-UiHeading $group
+            [void]$page.Children.Add($head)
+            if (-not $cards) { $head.Margin = '0,4,0,8' }
+        }
+        $card = New-MenuCard $i
+        $Ui.Helps[$i.Key] = $card.Help; $Ui.Facts[$i.Key] = $card.Fact
+        Connect-MenuEntry $Ui $card.Button $i.Key
+        [void]$page.Children.Add($card.Root)
+        $cards++
+    }
+    # The status line of the schedule, and of the driver backups.
+    if ($About.Name -eq 'This tool') { $Ui.Status = $Ui.Helps['schedule'] }
+    if ($About.Name -eq 'Fix and go back') {
+        $Ui.Backups = New-UiText '' 'Caption'
+        $Ui.Backups.Margin = '0,12,0,0'
+        [void]$page.Children.Add($Ui.Backups)
+    }
 }
 
 # An icon and a word (beside it, or under it in a narrow window), for a button at the left.
@@ -566,7 +592,8 @@ function Connect-MenuEntry($Ui, $Button, [string]$Key) {
     $Button.Tag = $Key
     if ($Button -is [Windows.Controls.Primitives.ToggleButton]) {
         # Not its click: screen readers and voice control switch it without one. Set-MenuView only shows how it is.
-        foreach ($on in 'Checked', 'Unchecked') { Add-UiHandler $Button $on { param($Source) $ui = Get-UiRoot $Source; if (-not $ui.Showing) { Invoke-MenuKey $ui $Source.Tag } } 'Menu' }
+        # Without a window (it's closing, and shows only that) nobody switched it: it must not do anything then.
+        foreach ($on in 'Checked', 'Unchecked') { Add-UiHandler $Button $on { param($Source) $ui = Get-UiRoot $Source; if ($ui -and -not $ui.Showing) { Invoke-MenuKey $ui $Source.Tag } } 'Menu' }
     } else { Add-UiHandler $Button 'Click' { param($Source) Invoke-MenuKey (Get-UiRoot $Source) $Source.Tag } 'Menu' }
     if (-not $Ui.Buttons[$Key]) { $Ui.Buttons[$Key] = $Button }
     if ($Key -in 'update', 'check', 'cleanup', 'only', 'skip') { $Ui.Runners += $Button }
@@ -626,8 +653,12 @@ function Add-MenuHome($Ui) {
     foreach ($c in $Ui.Notice, $headRow, $Ui.LastRun, $Ui.HomeActions, $Ui.HomeNote, $run, $Ui.HomeBody) { [void]$page.Children.Add($c) }
 }
 
-# The steps to tick, on the Update page.
-function Add-MenuSteps($Ui) {
+# The steps to tick, on the Update page. Reading them, what's around them and each group of them are parts of their
+# own, so that none holds up the window for long.
+function Add-MenuSteps($Ui) { $Ui.ToMake.Insert(0, @{ Page = 'Update'; Do = 'Add-MenuStepCard'; With = @(Get-AllSteps $Ui.Root) }) }
+
+# What's around the steps to tick. $Definitions: from Get-AllSteps.
+function Add-MenuStepCard($Ui, $Definitions) {
     $page = $Ui.Pages['Update']
     $top = New-Object Windows.Controls.DockPanel
     $top.Margin = '0,20,0,0'
@@ -643,39 +674,37 @@ function Add-MenuSteps($Ui) {
     $card.Style = Get-UiStyle 'CardBorder'; $card.Padding = '16,4,16,8'
     $all = New-Object Windows.Controls.StackPanel
     $card.Child = $all
-    $definitions = @(Get-AllSteps $Ui.Root)
-    foreach ($g in Get-StepGroups $definitions) {
-        $name = New-UiText $g.Name
-        $name.FontWeight = 'SemiBold'; $name.Margin = '0,10,0,0'
-        $about = New-UiText $g.About 'Caption'
-        $about.Margin = '0,0,0,10'
-        [void]$all.Children.Add($name); [void]$all.Children.Add($about)
-        $grid = New-Object Windows.Controls.Primitives.UniformGrid
-        $grid.Columns = 2
-        foreach ($s in $g.Steps) {
-            $box = New-Object Windows.Controls.CheckBox
-            $def = @($definitions | Where-Object { $_.Name -eq $s })[0]
-            $does = if ($def.Help) { "$($def.Help)" } else { Get-StepHelp $s "$($def.File)" "$($def.Own)" }
-            $words = New-Object Windows.Controls.StackPanel
-            [void]$words.Children.Add((New-UiText $s)); [void]$words.Children.Add((New-UiText $does 'Caption'))
-            $box.Content = $words
-            $box.VerticalAlignment = 'Top'; $box.Margin = '0,0,16,10'; $box.Tag = $s
-            [Windows.Automation.AutomationProperties]::SetName($box, $s)
-            [Windows.Automation.AutomationProperties]::SetHelpText($box, $does)
-            # When it last ran, how it went and how long it usually takes (Set-MenuView).
-            $box.ToolTip = 'Not run yet.'
-            [Windows.Controls.ToolTipService]::SetInitialShowDelay($box, 300); [Windows.Controls.ToolTipService]::SetShowDuration($box, 20000)
-            foreach ($on in 'Checked', 'Unchecked') { Add-UiHandler $box $on { param($Source) Update-MenuTicks (Get-UiRoot $Source) } 'Menu' }
-            $Ui.Steps[$s] = $box
-            [void]$grid.Children.Add($box)
-        }
-        [void]$all.Children.Add($grid)
-    }
+    $at = 0
+    foreach ($g in Get-StepGroups $Definitions) { $Ui.ToMake.Insert($at++, @{ Page = 'Update'; Do = 'Add-MenuStepGroup'; With = @{ Group = $g; Panel = $all; Definitions = $Definitions } }) }
     # What is wrong with the files of your own steps.
     $wrong = @(foreach ($p in @($Run.StepProblems | Where-Object { $_ })) { $t = New-UiText $p 'Caption' 'Warning'; $t.Margin = '0,0,0,8'; $t })
     $Ui.StepParts = @($top, $lead) + $wrong + $card
     foreach ($p in $Ui.StepParts) { [void]$page.Children.Add($p) }
-    $Ui.StepStamp = Get-StepStamp $Ui.Root
+}
+
+# One group of the steps to tick: $With.Group (from Get-StepGroups) in $With.Panel.
+function Add-MenuStepGroup($Ui, $With) {
+    $name = New-UiText $With.Group.Name
+    $name.FontWeight = 'SemiBold'; $name.Margin = '0,10,0,0'
+    $about = New-UiText $With.Group.About 'Caption'
+    $about.Margin = '0,0,0,10'
+    $grid = New-Object Windows.Controls.Primitives.UniformGrid
+    $grid.Columns = 2
+    $boxes = @(foreach ($s in $With.Group.Steps) {
+        $def = @($With.Definitions | Where-Object { $_.Name -eq $s })[0]
+        $does = if ($def.Help) { "$($def.Help)" } else { Get-StepHelp $s "$($def.File)" "$($def.Own)" }
+        $box = New-UiPart 'StepBox'   # its tooltip, when it last ran and how that went, is from Show-MenuData
+        $words = $box.Content.Children
+        $words[0].Text = $s; $words[1].Text = $does
+        $box.Tag = $s
+        [Windows.Automation.AutomationProperties]::SetName($box, $s)
+        [Windows.Automation.AutomationProperties]::SetHelpText($box, $does)
+        $Ui.Steps[$s] = $box
+        [void]$grid.Children.Add($box)
+        $box
+    })
+    foreach ($on in 'Checked', 'Unchecked') { Add-UiHandler $boxes $on { param($Source) Update-MenuTicks (Get-UiRoot $Source) } 'Menu' }
+    foreach ($c in $name, $about, $grid) { [void]$With.Panel.Children.Add($c) }
 }
 
 # Changes when the steps may have: the settings (ExtraSteps) or the files in my-steps.
@@ -684,14 +713,20 @@ function Get-StepStamp([string]$Root) {
     ($files | ForEach-Object { "$($_.Name) $($_.LastWriteTimeUtc.Ticks)" }) -join '|'
 }
 
-# Lists the steps again when they changed; what was ticked stays ticked. True when it did.
+# Lists the steps again when they changed; what was ticked stays ticked. True when they did. (While the Update page
+# isn't made yet, it's made with the new ones.)
 function Update-MenuSteps($Ui) {
-    if (-not $Ui.StepParts -or $Ui.StepStamp -eq (Get-StepStamp $Ui.Root)) { return $false }
+    $stamp = Get-StepStamp $Ui.Root
+    if ($Ui.StepStamp -eq $stamp) { return $false }
+    $Ui.StepStamp = $stamp
     Update-RunSettings $Ui.Root
+    if (@($Ui.ToMake | Where-Object { $_.Do -eq 'Add-MenuSteps' }).Count) { return $true }
+    Initialize-MenuPage $Ui 'Update'
     $ticked = @(Get-MenuTicks $Ui)
     foreach ($p in $Ui.StepParts) { $Ui.Pages['Update'].Children.Remove($p) }
     $Ui.Steps = [ordered]@{}
     Add-MenuSteps $Ui
+    Initialize-MenuPage $Ui 'Update'
     foreach ($n in $ticked) { if ($Ui.Steps[$n]) { $Ui.Steps[$n].IsChecked = $true } }
     Update-MenuTicks $Ui
     $true
@@ -709,12 +744,14 @@ function Update-MenuTicks($Ui) {
 
 # Shows a page.
 function Set-MenuPage($Ui, [string]$Page) {
+    Initialize-MenuPage $Ui $Page
     $Ui.Page = $Page
     foreach ($p in $Ui.Pages.Keys) { $Ui.Pages[$p].Visibility = if ($p -eq $Page) { 'Visible' } else { 'Collapsed' } }
     $Ui.Found.Visibility = 'Collapsed'
     $Ui.Nav[$Page].IsChecked = $true
     $Ui.Scroll.ScrollToTop()
     Update-MenuTicks $Ui
+    if ($Page -ne 'Home' -and $Ui.HomeData.HomeOnly) { Update-MenuForm $Ui }   # opened before it was filled in
 }
 
 # Narrow windows: the pages' names small under their icons, and the search above the page.
@@ -773,6 +810,7 @@ function Set-MenuSearch($Ui, [string]$Text) {
     $found = @(Find-MenuItems $Text)
     $Ui.Found.Children.Clear()
     # The steps with it too, to tick on the Update page.
+    Initialize-MenuPage $Ui 'Update'
     $words = @($Text -split '\s+' | Where-Object { $_ })
     $steps = @($Ui.Steps.Keys | Where-Object { $all = "$_ $([Windows.Automation.AutomationProperties]::GetHelpText($Ui.Steps[$_]))"; -not @($words | Where-Object { $all.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count } | Where-Object { @($found | ForEach-Object { $_.Title }) -notcontains $_ } | Select-Object -First 6)
     $title = New-UiText $(if ($found.Count + $steps.Count) { "$($found.Count + $steps.Count) found" } else { 'Nothing found' }) 'Title'
@@ -881,23 +919,24 @@ function Get-ScheduleText([bool]$Scheduled, $NextRun, [string]$Status) {
 # warning -> Get-StepAdvice).
 # What comes from the runs' files is read again only when history.csv changed ($Ui.Cache), or
 # $Ui.Cache.Stamp was cleared; the drives' free space every minute.
-function Get-MenuData($Ui) {
+# -HomeOnly: without what only the other pages show (Tips, Facts, Backups), so the window opens sooner.
+function Get-MenuData($Ui, [switch]$HomeOnly) {
     $c = $Ui.Cache
     $file = Get-Item -LiteralPath (Get-HistoryPath) -ErrorAction SilentlyContinue
-    $stamp = if ($file) { "$($file.LastWriteTimeUtc.Ticks) $($file.Length) $((Get-Date).Date.Ticks)" }
-    $new = -not $stamp -or $c.Stamp -ne $stamp
+    $stamp = if ($file) { "$($file.LastWriteTimeUtc.Ticks) $($file.Length) $((Get-Date).Date.Ticks)" } else { 'none' }
+    $new = $c.Stamp -ne $stamp
     if ($new) {
         $c.Stamp = $stamp
         $c.History = @(Get-RunHistory)
-        $c.Tips = Get-StepTips $c.History
-        $c.LastRunText = Get-LastRunText $c.History
-        $c.Facts = Get-MenuFacts $Run.LogRoot
+        $c.Tips = $null; $c.Facts = $null
         $newest = @(Get-LastRunRows $c.History)
+        $c.LastRunText = Get-LastRunText $newest
         $last = if ($newest.Count) { $newest[0].Run }
         $c.LastSteps = $newest.Count
         $c.LastUpdates = $null
         try {
-            $row = @(Get-TrendRows | Where-Object { $_.Run -eq $last -and $_.Measure -eq 'Apps updated' })[-1]
+            $row = $null
+            foreach ($r in @(Get-TrendRows)) { if ($r.Measure -eq 'Apps updated' -and $r.Run -eq $last) { $row = $r } }
             if ($row) { $c.LastUpdates = [int][double]::Parse($row.Value, [Globalization.CultureInfo]::InvariantCulture) }
         } catch { }
     }
@@ -912,14 +951,19 @@ function Get-MenuData($Ui) {
         $c.Advice = @{}
         foreach ($p in @($c.Dashboard.Problems | Where-Object { $_ -and "$($_.Status)" -notlike 'FAILED*' })) { $c.Advice[$p.Step] = Get-StepAdvice $Run.LogRoot $p.Step }
     }
+    if (-not $HomeOnly) {
+        if (-not $c.Tips) { $c.Tips = Get-StepTips $c.History }
+        if (-not $c.Facts) { $c.Facts = Get-MenuFacts $Run.LogRoot }
+    }
     $running = Test-RunInProgress
     $status = "$(Get-UpdateTaskStatus)"
     @{
+        HomeOnly = [bool]$HomeOnly
         Scheduled = [bool](Get-UpdateTask)
         Desktop = Test-Shortcut 'Desktop'; Tray = Test-Shortcut 'Tray'
         Status = $status
         NextRun = $(if ($status -match 'next run \S+ (\d{4}-\d\d-\d\d \d\d\D\d\d)') { ConvertTo-RunTime $Matches[1] })
-        Backups = "$(Get-DriverBackupsText $Run.LogRoot)"
+        Backups = $(if (-not $HomeOnly) { "$(Get-DriverBackupsText $Run.LogRoot)" })
         Running = $running; Progress = $(if ($running) { Get-RunProgress $Run.LogRoot })
         LastRunText = $c.LastRunText; LastSteps = $c.LastSteps; LastUpdates = $c.LastUpdates
         Notice = Get-VersionNotice $Ui.Root
@@ -950,11 +994,11 @@ function Get-MenuHeadline($Dashboard) {
     else { 'Everything is fine' }
 }
 
-# Shows $Data (Get-MenuData) in the window.
-function Set-MenuView($Ui, [hashtable]$Data) {
+# What $Data (Get-MenuData) says on the other pages than Home, as far as they are made.
+function Set-MenuPagesView($Ui, [hashtable]$Data) {
     # The switches: on or off, and as tooltip what a click will do. One just clicked waits for its
     # window to do the work, instead of jumping back meanwhile.
-    foreach ($i in (Get-MenuItems $Data.Scheduled $Data.Desktop $Data.Tray | Where-Object { $_.Switch })) {
+    foreach ($i in $(if ($Ui.Status) { Get-MenuItems $Data.Scheduled $Data.Desktop $Data.Tray | Where-Object { $_.Switch } })) {
         $on = switch ($i.Key) { 'schedule' { $Data.Scheduled } 'desktop' { $Data.Desktop } 'tray' { $Data.Tray } }
         $wait = $Ui.Pending[$i.Key]
         if ($wait -and ($wait.On -eq $on -or (Get-Date) -ge $wait.Until)) { $Ui.Pending.Remove($i.Key); $wait = $null }
@@ -962,11 +1006,15 @@ function Set-MenuView($Ui, [hashtable]$Data) {
         try { $Ui.Buttons[$i.Key].IsChecked = if ($wait) { $wait.On } else { [bool]$on } } finally { $Ui.Showing = $false }
         $Ui.Buttons[$i.Key].ToolTip = "$($i.Label). $($i.Help)"
     }
-    $Ui.Status.Text = Get-ScheduleText $Data.Scheduled $Data.NextRun $Data.Status
-    $Ui.Backups.Text = if ($Data.Backups) { "$($Data.Backups) They are copies of the drivers from before an update, in case a new one is bad. If a device stopped working after an update, try Restore points above first; the copies, in $(Join-Path $Run.LogRoot 'Driver backups'), are for someone who helps you." } else { '' }
-    foreach ($k in 'unused', 'duplicates', 'cleanups') { $Ui.Facts[$k].Text = "$($Data.Facts[$k])" }
+    if ($Ui.Status) { $Ui.Status.Text = Get-ScheduleText $Data.Scheduled $Data.NextRun $Data.Status }
+    if ($Ui.Backups) { $Ui.Backups.Text = if ($Data.Backups) { "$($Data.Backups) They are copies of the drivers from before an update, in case a new one is bad. If a device stopped working after an update, try Restore points above first; the copies, in $(Join-Path $Run.LogRoot 'Driver backups'), are for someone who helps you." } else { '' } }
+    foreach ($k in 'unused', 'duplicates', 'cleanups') { if ($Ui.Facts[$k]) { $Ui.Facts[$k].Text = "$($Data.Facts[$k])" } }
     foreach ($s in $Ui.Steps.Keys) { $Ui.Steps[$s].ToolTip = if ($Data.Tips[$s]) { $Data.Tips[$s] } else { 'Not run yet.' } }
+}
 
+# Shows $Data (Get-MenuData) on the pages, as far as they are made: the switches, the steps and the run going on.
+function Show-MenuData($Ui, [hashtable]$Data) {
+    if (-not $Data.HomeOnly) { Set-MenuPagesView $Ui $Data }
     # A run going on: how far it is instead of the buttons, and nothing that would start another.
     $running = [bool]$Data.Running
     $p = $Data.Progress
@@ -984,6 +1032,13 @@ function Set-MenuView($Ui, [hashtable]$Data) {
         $b.IsEnabled = -not $running
         $b.ToolTip = if ($running) { 'A run is going on. This works again once it has finished.' } else { $null }
     }
+}
+
+# Shows $Data (Get-MenuData) in the window.
+function Set-MenuView($Ui, [hashtable]$Data) {
+    Show-MenuData $Ui $Data
+    $running = [bool]$Data.Running
+    $p = $Data.Progress
     foreach ($x in $Ui.HomeActions, $Ui.HomeNote) { $x.Visibility = if ($running) { 'Collapsed' } else { 'Visible' } }
     $d = $Data.Dashboard
     $Ui.Headline.Text = if ($p) { "Running: $($p.Step)" } elseif ($running) { 'A run is going on' } else { Get-MenuHeadline $d }
@@ -1215,15 +1270,23 @@ function Update-MenuCleanup($Ui, [bool]$Running) {
         $c.Due = $false
     }
     if ($Running) { $c.Due = $true }
+    Show-MenuCleanup $Ui
+}
+function Show-MenuCleanup($Ui) {
+    if (-not $Ui.Helps['cleanup']) { return }   # its page isn't made yet
+    $c = $Ui.Cleanup
     $total = if ($c.Total) { $c.Total -replace '; the cleanup would free about .*$', '.' } else { 'Measuring how much space they take up...' }
     $Ui.Helps['cleanup'].Text = (Get-MenuItems $false $false $false $total | Where-Object { $_.Key -eq 'cleanup' }).Help
     $Ui.Facts['cleanup'].Text = if ($c.Free) { "Frees about $($c.Free)" } else { 'Measuring...' }
 }
 
-# Re-reads the status into the window ($Ui from New-MenuForm).
-function Update-MenuForm($Ui) {
-    $data = Get-MenuData $Ui
+# Re-reads the status into the window ($Ui from New-MenuForm). -HomeOnly: just Home, before the window is drawn. The
+# rest has to follow soon (Show-Menu does that, or Set-MenuPage when a page is opened before).
+function Update-MenuForm($Ui, [switch]$HomeOnly) {
+    if ($Ui.Leaving) { return }   # its last moment (Show-UiFarewell)
+    $data = Get-MenuData $Ui -HomeOnly:$HomeOnly
     Set-MenuView $Ui $data
+    if ($HomeOnly) { return }
     Update-MenuCleanup $Ui $data.Running
     Update-UiTheme $Ui
 }
@@ -1405,10 +1468,16 @@ function Show-Menu([string]$Root, [string]$Page = 'Home') {
     $soon = New-Object Windows.Threading.DispatcherTimer
     $soon.Interval = [timespan]::FromSeconds(1); $soon.Tag = $ui
     Add-UiHandler $soon 'Tick' { param($Source) if ($Source.Tag.Cleanup.Job) { Update-MenuCleanup $Source.Tag $false } } 'Menu (cleanup size)'
-    Update-MenuForm $ui
+    # Home first; the other pages, and measuring what the cleanup would free, once the window is drawn.
+    $rest = New-Object Windows.Threading.DispatcherTimer 'ApplicationIdle'
+    $rest.Tag = $ui
+    Add-UiHandler $rest 'Tick' { param($Source) $Source.Stop(); if ($Source.Tag.HomeData.HomeOnly) { Update-MenuForm $Source.Tag } } 'Menu'
+    $ui.Rest = $rest
+    Add-UiHandler $ui.Window 'ContentRendered' { param($Source) $Source.Tag.Rest.Start() } 'Menu'
+    Update-MenuForm $ui -HomeOnly:($Page -eq 'Home')
     $timer.Start(); $soon.Start()
     # Shown again afterwards only if it was there: the tray icon's process has a hidden one.
     $console = Test-ConsoleVisible
     if ($console) { Set-ConsoleVisible $false }
-    try { [void](Show-UiWindow $ui) } finally { $timer.Stop(); $soon.Stop(); if ($console) { Set-ConsoleVisible $true } }
+    try { [void](Show-UiWindow $ui) } finally { $timer.Stop(); $soon.Stop(); $rest.Stop(); if ($console) { Set-ConsoleVisible $true } }
 }

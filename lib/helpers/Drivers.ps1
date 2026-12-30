@@ -67,6 +67,13 @@ function Select-OldDrivers($Drivers, [int]$Keep = 2) {
     }
 }
 
+# The old versions on this PC, for the menu. It takes a few seconds, and can't be stopped halfway ($Stop).
+function Get-OldDrivers($Stop) {
+    $all = @(Get-WindowsDriver -Online -ErrorAction Stop)
+    if ($Stop -and $Stop.IsCancellationRequested) { return }
+    Select-OldDrivers $all
+}
+
 # Removes a driver package from the store ('oemNN.inf'); Windows refuses while a device uses it.
 # Returns $null when it worked, or why not.
 function Remove-DriverPackage([string]$Published) {

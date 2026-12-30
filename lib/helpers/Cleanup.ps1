@@ -450,12 +450,31 @@ function Get-StartupApps {
                Switch = @{ Hive = $f.Hive; Sub = 'StartupFolder'; Value = $item.Name } }
         }
     }
-    foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskPath -notlike '\Microsoft\*' -and $_.TaskPath -notlike '\SoftLanding\*' })) {
-        $atStart = @($t.Triggers | Where-Object { $_.CimClass.CimClassName -in 'MSFT_TaskLogonTrigger', 'MSFT_TaskBootTrigger' })
-        if (-not $atStart.Count) { continue }
-        $cmd = (@($t.Actions) | ForEach-Object { "$($_.Execute) $($_.Arguments)".Trim() }) -join '; '
-        @{ Key = "Task|$($t.TaskPath)$($t.TaskName)"; Name = $t.TaskName; Where = 'Scheduled task'; Command = $cmd; Enabled = "$($t.State)" -ne 'Disabled'
-           Switch = @{ TaskPath = $t.TaskPath; TaskName = $t.TaskName } }
+    foreach ($t in @(Get-OtherTasks)) {
+        $task = $t.Definition
+        # 8 and 9: at boot, and at sign-in.
+        if (-not @(foreach ($x in $task.Triggers) { if ($x.Type -in 8, 9) { $x } }).Count) { continue }
+        # (Only an action that starts a program, type 0, has these.)
+        $cmd = @(foreach ($x in $task.Actions) { if ($x.Type -eq 0) { "$($x.Path) $($x.Arguments)".Trim() } else { '' } }) -join '; '
+        @{ Key = "Task|$($t.Path)"; Name = $t.Name; Where = 'Scheduled task'; Command = $cmd; Enabled = [bool]$t.Enabled
+           Switch = @{ TaskPath = $t.Path.Substring(0, $t.Path.Length - $t.Name.Length); TaskName = $t.Name } }
+    }
+}
+
+# The scheduled tasks that aren't Windows' own. (Not with Get-ScheduledTask: that always gets all of them, which takes
+# half a second or more.)
+function Get-OtherTasks {
+    try {
+        $service = New-Object -ComObject Schedule.Service
+        $service.Connect()
+        $folders = New-Object Collections.Queue
+        $folders.Enqueue($service.GetFolder('\'))
+    } catch { return }
+    while ($folders.Count) {
+        $folder = $folders.Dequeue()
+        if ($folder.Path -in '\Microsoft', '\SoftLanding') { continue }
+        try { foreach ($t in $folder.GetTasks(1)) { $t } } catch { }   # 1: the hidden ones too
+        try { foreach ($f in $folder.GetFolders(0)) { $folders.Enqueue($f) } } catch { }
     }
 }
 

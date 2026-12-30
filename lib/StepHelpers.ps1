@@ -5,6 +5,13 @@
 # with dozens of files. The path itself (which works too) for one that isn't plain ASCII, as Windows PowerShell
 # reads such a file its own way, or that has mistakes, so that it says what is wrong.
 function Get-ScriptFile([string]$Path) {
+    # Maybe read ahead already, or just now (lib\WarmUp.ps1). Once: it may change after that.
+    if ($WarmUp -and -not $WarmUp.Taken.TryAdd($Path, 1) -and $WarmUp.Taken[$Path] -eq 0) {
+        $ready = $null
+        for ($i = 0; $i -lt 100 -and -not $WarmUp.Ready.TryRemove($Path, [ref]$ready); $i++) { [Threading.Thread]::Sleep(1) }
+        $WarmUp.Taken[$Path] = 1
+        if ($ready) { return $ready }
+    }
     $text = [IO.File]::ReadAllText($Path)
     if ($text -match '[^\x00-\x7F]') { return $Path }
     $mistakes = $null

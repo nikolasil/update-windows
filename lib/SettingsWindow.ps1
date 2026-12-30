@@ -4,7 +4,8 @@
 #
 # Each setting has an editor, a hashtable: Name, Section, Kind (Get-SettingKind), Slot (its place on the
 # page) and Value. Its card is made when it's first shown (so the window opens quickly); from then on the
-# value is what its control holds. Read-SettingEditor and Set-SettingEditor work either way.
+# value is what its control holds. Read-SettingEditor and Set-SettingEditor work either way. What only a card, the
+# search or a list of steps needs (reading the steps' files takes a while) is also worked out when it's first needed.
 
 # The sections' icons.
 $SettingSectionIcons = @{
@@ -132,11 +133,10 @@ function Get-SettingTitle([string]$Name) { if ($SettingCards[$Name]) { $SettingC
 # arrays without empty lines, numbers as [int]. What isn't a number or a time stays the text it is, so
 # Test-SettingValue reports it.
 function ConvertTo-EditorValue([string]$Name, [string]$Kind, $Value, [string[]]$StepNames = @()) {
-    $number = { param($v) $n = 0; if ("$v" -match '^\s*-?\d+\s*$' -and [int]::TryParse("$v".Trim(), [ref]$n)) { $n } else { "$v".Trim() } }
     switch ($Kind) {
         'bool' { return [bool]$Value }
-        'int' { return & $number $Value }
-        'choice' { $all = $SettingChoices[$Name]; $at = [array]::FindIndex([string[]]$all, [Predicate[string]] { param($c) $c -eq "$Value" }); return $(if ($at -ge 0) { $all[$at] } else { "$Value" }) }
+        'int' { return ConvertTo-EditorNumber $Value }
+        'choice' { foreach ($c in $SettingChoices[$Name]) { if ($c -eq "$Value") { return $c } }; return "$Value" }
         'days' { return , [string[]]@($DayNames | Where-Object { @($Value) -contains $_ }) }
         'time' { return $(if ("$Value".Trim() -match '^(\d{1,2}):(\d\d)$') { '{0:00}:{1}' -f [int]$Matches[1], $Matches[2] } else { "$Value".Trim() }) }
         'list' {
@@ -148,11 +148,31 @@ function ConvertTo-EditorValue([string]$Name, [string]$Kind, $Value, [string[]]$
         }
         'map' {
             $map = @{}
-            if ($Value) { foreach ($k in $Value.Keys) { $map["$k".Trim()] = & $number $Value[$k] } }
+            if ($Value) { foreach ($k in $Value.Keys) { $map["$k".Trim()] = ConvertTo-EditorNumber $Value[$k] } }
             return $map
         }
         default { return "$Value".Trim() }
     }
+}
+
+function ConvertTo-EditorNumber($Value) {
+    if ($Value -is [int]) { return $Value }
+    $n = 0
+    if ("$Value" -match '^\s*-?\d+\s*$' -and [int]::TryParse("$Value".Trim(), [ref]$n)) { $n } else { "$Value".Trim() }
+}
+
+# $Value the way the setting's control gives it back. Only DisabledSteps needs the steps' names for that, and only
+# when it has any.
+function ConvertTo-SettingValue($Editor, $Value) {
+    $names = if ($Editor.Name -eq 'DisabledSteps' -and @($Value | Where-Object { $_ }).Count) { Get-SettingSteps $Editor } else { @() }
+    , (ConvertTo-EditorValue $Editor.Name $Editor.Kind $Value $names)
+}
+
+# The names of the steps to pick from: read the first time they're needed, then kept for the window ($Editor.StepList).
+function Get-SettingSteps($Editor) {
+    $list = $Editor.StepList
+    if ($null -eq $list.Names) { $list.Names = [string[]]@(Get-StepNames $list.Root) }
+    $list.Names
 }
 
 # The value a setting has in the window.
@@ -179,12 +199,12 @@ function Read-SettingEditor($Editor) {
             elseif ($Editor.Switch.IsChecked) { "$($c.Text.Trim())-$($Editor.Until.Text.Trim())" } else { '' }
         }
     }
-    , (ConvertTo-EditorValue $Editor.Name $Editor.Kind $value $Editor.Steps)
+    , (ConvertTo-SettingValue $Editor $value)
 }
 
 # Gives a setting a value in the window. (Afterwards: Update-SettingsView.)
 function Set-SettingEditor($Editor, $Value) {
-    $Value = ConvertTo-EditorValue $Editor.Name $Editor.Kind $Value $Editor.Steps
+    $Value = ConvertTo-SettingValue $Editor $Value
     $Editor.Value = $Value
     $c = $Editor.Control
     if (-not $c) { return }
@@ -197,7 +217,8 @@ function Set-SettingEditor($Editor, $Value) {
         'list' {
             if ($Editor.Name -ne 'DisabledSteps') { $c.Text = $Value -join "`r`n"; return }
             $c.Children.Clear()
-            foreach ($n in @($Editor.Steps) + @($Value | Where-Object { $Editor.Steps -notcontains $_ })) {
+            $steps = @(Get-SettingSteps $Editor)
+            foreach ($n in $steps + @($Value | Where-Object { $steps -notcontains $_ })) {
                 $box = New-Object Windows.Controls.CheckBox
                 $word = New-UiText $n
                 $word.TextTrimming = 'CharacterEllipsis'
@@ -296,7 +317,8 @@ function Add-TimeoutRow($Editor, [string]$Step, [string]$Minutes) {
     $list = $row.FindName('Step'); $hint = $row.FindName('Hint')
     Set-UiColor $hint 'Foreground' 'Text2'
     # A name that isn't a step's (yet) still has to be one of the choices.
-    foreach ($n in @($Editor.Steps) + @(if ($Step -and $Editor.Steps -notcontains $Step) { $Step })) { [void]$list.Items.Add($n) }
+    $steps = @(Get-SettingSteps $Editor)
+    foreach ($n in $steps + @(if ($Step -and $steps -notcontains $Step) { $Step })) { [void]$list.Items.Add($n) }
     if ($Step) { $list.SelectedItem = @($list.Items | Where-Object { $_ -eq $Step })[0]; $hint.Visibility = 'Collapsed' }
     $number = New-UiNumberBox 1 1 ([int]::MaxValue) 'minutes' 'Minutes'
     $number.Box.Text = $Minutes; $number.Root.Margin = '8,0,0,0'
@@ -400,10 +422,11 @@ function Add-SettingCard($Ui, $Editor) {
     # At the right: back to settings.psd1's value (there when it's another one), and the control.
     $end = New-Object Windows.Controls.StackPanel
     $end.Orientation = 'Horizontal'
-    $Editor.Reset = New-UiButton $Editor.ResetText 'LinkButton'
+    $resetText = Get-ResetText $Editor
+    $Editor.Reset = New-UiButton $resetText 'LinkButton'
     $Editor.Reset.Visibility = 'Collapsed'
     $Editor.Reset.ToolTip = "Back to the default: $(Get-SettingValueText $Editor)"
-    [Windows.Automation.AutomationProperties]::SetName($Editor.Reset, "$($title): $($Editor.ResetText)")
+    [Windows.Automation.AutomationProperties]::SetName($Editor.Reset, "$($title): $resetText")
     Add-UiHandler $Editor.Reset 'Click' {
         param($Source)
         $ui = Get-UiRoot $Source; $editor = Find-SettingEditor $Source
@@ -442,10 +465,11 @@ function Add-CleanupCard($Ui, $Editor) {
 
 # ----- The window -----
 
-# Builds the window, filled with $Current; Reset puts a setting back to $Base (settings.psd1).
+# Builds the window, filled with $Current; Reset puts a setting back to $Base (settings.psd1). The steps to pick from:
+# $StepNames, or without them those of the copy in $StepRoot.
 # Returns @{ Window; Editors (name -> editor); Sections (name -> @{ Panel; Editors; Nav; Count; Head });
 # Section (the one shown); SaveButton; Bar; Unsaved; Note; Search; Found; ... }. Show-SettingsWindow shows it.
-function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[]]$StepNames = @(), [switch]$Dark = (Test-DarkMode)) {
+function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[]]$StepNames = @(), [string]$StepRoot, [switch]$Dark = (Test-DarkMode)) {
     $theme = @{}; if ($PSBoundParameters.ContainsKey('Dark')) { $theme.Dark = $Dark }
     $ui = New-UiWindow -Title 'Update Windows - settings' -Width 1116 -Height 720 -MinWidth 860 -MinHeight 560 @theme -Xaml @'
 <Grid>
@@ -485,22 +509,23 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
     $ui.Root = $null; $ui.MainPath = $null; $ui.LocalPath = $null   # Show-SettingsWindow
     $ui.CleanupButton = $null; $ui.CleanupTotal = $null; $ui.CleanupFact = $null; $ui.Timer = $null
 
+    $steps = @{ Names = $(if (-not $StepRoot) { , $StepNames }); Root = $StepRoot }
     foreach ($name in $Help.Keys) {
         $section = $Help[$name].Section
         if (-not $ui.Sections.Contains($section)) { Add-SettingsSection $ui $section }
         $look = $SettingCards[$name]
-        $e = @{ Name = $name; Section = $section; Kind = Get-SettingKind $name; Steps = $StepNames; Title = Get-SettingTitle $name; Control = $null; Card = $null }
+        $e = @{ Name = $name; Section = $section; Kind = Get-SettingKind $name; StepList = $steps; Title = Get-SettingTitle $name; Control = $null; Card = $null }
         $e.Help = if ($look -and $look[3]) { $look[3] } else { "$($Help[$name].Help)" }
         if ($e.Kind -eq 'list' -and $name -ne 'DisabledSteps') { $e.Help = "$($e.Help) One per line.".Trim() }
-        $e.Base = ConvertTo-EditorValue $name $e.Kind $Base[$name] $StepNames
-        $e.Value = ConvertTo-EditorValue $name $e.Kind $Current[$name] $StepNames
+        $e.Base = ConvertTo-SettingValue $e $Base[$name]
         $e.BaseText = ConvertTo-SettingText $e.Base
-        $e.OpenedText = ConvertTo-SettingText $e.Value
+        # Most settings are at their default: those needn't be converted twice.
+        if ([object]::Equals($Current[$name], $Base[$name])) { $e.Value = $e.Base; $e.OpenedText = $e.BaseText }
+        else { $e.Value = ConvertTo-SettingValue $e $Current[$name]; $e.OpenedText = ConvertTo-SettingText $e.Value }
         $e.SavedText = $e.OpenedText
-        $e.ResetText = Get-ResetText $e
-        $choices = if ($e.Kind -eq 'choice') { "$($SettingChoiceTexts[$name].Values)" }
-        # What the search looks through.
-        $e.Text = "$name $(Get-SettingLabel $name) $($e.Title) $($e.Help) $($Help[$name].Help) $choices"
+        $e.Changed = $e.OpenedText -cne $e.BaseText
+        $e.Unsaved = $false
+        $e.FileHelp = $Help[$name].Help   # for the search
         $ui.Editors[$name] = $e
         Add-SettingSlot $ui $e
     }
@@ -569,7 +594,7 @@ function New-SettingsForm($Help, [hashtable]$Current, [hashtable]$Base, [string[
     } 'Settings'
     Add-UiHandler $ui.Window 'SizeChanged' { param($Source) Set-SettingsLayout $Source.Tag $Source.ActualWidth } 'Settings'
     Set-SettingsLayout $ui $ui.Window.Width
-    Update-SettingsView $ui
+    Update-SettingsBar $ui
     Show-SettingsSection $ui @($ui.Sections.Keys)[0]
     # The keyboard starts at the sections.
     [Windows.Input.FocusManager]::SetFocusedElement($ui.Window, $ui.Sections[0].Nav)
@@ -684,6 +709,24 @@ function Show-SettingCards($Ui, $Editors) {
     try { foreach ($e in $Editors) { Add-SettingCard $Ui $e } } finally { $Ui.Busy = $was }
 }
 
+# Makes the other sections' cards while the open window has nothing else to do, one at a time, so that a section or the
+# search shows at once too. (Not "Clean up now": its card starts measuring.)
+function Start-SettingCards($Ui) {
+    $next = ${function:Add-NextSettingCard}
+    $Ui.MakeNext = [Action]{ if ($Ui.Window.IsVisible -and -not $Ui.Leaving) { & $next $Ui } }.GetNewClosure()
+    Add-NextSettingCard $Ui
+}
+function Add-NextSettingCard($Ui) {
+    Invoke-UiHandler $Ui $null {
+        param($Source)
+        $left = @(foreach ($e in $Source.Editors.Values) { if (-not $e.Card) { $e } })
+        if (-not $left.Count) { return }
+        # The steps' names take the longest: those by themselves.
+        if ($null -eq $left[0].StepList.Names) { [void](Get-SettingSteps $left[0]) } else { Show-SettingCards $Source $left[0] }
+        [void]$Source.Window.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, $Source.MakeNext)
+    } 'Settings'
+}
+
 # Goes to a setting.
 function Show-Setting($Ui, [string]$Name) {
     $e = $Ui.Editors[$Name]
@@ -694,11 +737,24 @@ function Show-Setting($Ui, [string]$Name) {
     [void]$e.Slot.MoveFocus((New-Object Windows.Input.TraversalRequest ([Windows.Input.FocusNavigationDirection]::First)))
 }
 
+# What the search looks through.
+function Get-SettingSearchText($Editor) {
+    if (-not $Editor.Text) {
+        $name = $Editor.Name
+        $choices = if ($Editor.Kind -eq 'choice') { "$($SettingChoiceTexts[$name].Values)" }
+        $Editor.Text = "$name $(Get-SettingLabel $name) $($Editor.Title) $($Editor.Help) $($Editor.FileHelp) $choices"
+    }
+    $Editor.Text
+}
+
 # Shows only the settings whose name or help has every word of $Text, from all sections (with none:
 # the section shown before), and says how many in each section. Returns the names shown.
 function Set-SettingsFilter($Ui, [string]$Text) {
     $words = @("$Text".Trim() -split '\s+' | Where-Object { $_ })
-    foreach ($e in $Ui.All) { $e.Hit = -not @($words | Where-Object { $e.Text.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count }
+    foreach ($e in $Ui.All) {
+        $e.Hit = $true
+        foreach ($w in $words) { if ((Get-SettingSearchText $e).IndexOf($w, [StringComparison]::OrdinalIgnoreCase) -lt 0) { $e.Hit = $false; break } }
+    }
     $shown = @($Ui.All | Where-Object { $_.Hit -and $_.Name } | ForEach-Object { $_.Name })
     $Ui.Searching = $words.Count -gt 0
     if (-not $words.Count) { Show-SettingsSection $Ui $Ui.Section; Update-SettingsCounts $Ui; return $shown }
@@ -733,11 +789,19 @@ function Update-SettingsView($Ui, [string[]]$Names) {
         $e.Unsaved = $text -cne $e.SavedText
         Set-SettingMark $e
     }
+    if ($Names -and -not (Test-SettingsUnsaved $Ui)) { $Ui.NoteText = '' }
+    Update-SettingsBar $Ui
+}
+
+function Test-SettingsUnsaved($Ui) { foreach ($e in $Ui.Editors.Values) { if ($e.Unsaved) { return $true } }; $false }
+
+# The counts, and the bar with Save.
+function Update-SettingsBar($Ui) {
     Update-SettingsCounts $Ui
-    $n = @($Ui.Editors.Values | Where-Object { $_.Unsaved }).Count
+    $n = 0
+    foreach ($e in $Ui.Editors.Values) { if ($e.Unsaved) { $n++ } }
     $Ui.UnsavedCount = $n
     $Ui.Unsaved.Text = if ($n) { "$n unsaved change$(if ($n -ne 1) { 's' })" } else { 'Nothing to save' }
-    if ($Names -and -not $n) { $Ui.NoteText = '' }
     $Ui.Note.Text = if (-not $Ui.NoteText) { 'Nothing changes until you save. The next run uses it.' }
                     elseif ($n) { "$($Ui.NoteText), not saved yet: Save keeps them, Cancel doesn't." }
                     else { "$($Ui.NoteText): the same as what's saved." }
@@ -751,7 +815,8 @@ function Set-SettingMark($Editor) { if ($Editor.Reset) { $Editor.Reset.Visibilit
 # At the left: how many settings differ from the defaults, or during a search, how many it found.
 function Update-SettingsCounts($Ui) {
     foreach ($s in $Ui.Sections.Values) {
-        $n = @($s.Editors | Where-Object { if ($Ui.Searching) { $_.Hit } else { $_.Changed } }).Count
+        $n = 0
+        foreach ($e in $s.Editors) { if ($(if ($Ui.Searching) { $e.Hit } else { $e.Changed })) { $n++ } }
         $s.Count.Text = if ($n) { "$n $(if ($Ui.Searching) { 'found' } else { 'changed' })" } else { '' }
         [Windows.Automation.AutomationProperties]::SetName($s.Nav, "$($s.Name)$(if ($n) { ", $($s.Count.Text)" })")
     }
@@ -894,13 +959,14 @@ function Show-SettingsWindow([string]$Root) {
     $base = Read-Settings $mainPath $null
     $current = Read-Settings $mainPath $localPath
     $problems = @($SettingProblems | Where-Object { $_ }); $unreadable = $SettingsUnreadable
-    $ui = New-SettingsForm (Get-SettingsHelp $mainPath) $current $base (Get-StepNames $Root)
+    $ui = New-SettingsForm (Get-SettingsHelp $mainPath) $current $base -StepRoot $Root
     $ui.Root = $Root; $ui.MainPath = $mainPath; $ui.LocalPath = $localPath; $ui.FileValues = $current
     if ($problems.Count) {
         $ui.Trouble = if ($unreadable) { "$unreadable`n`nThis window shows the standard settings instead. Save keeps the old file next to the new one, as settings.local.psd1.broken- and the time." }
                       else { "Some settings were left out.`n`n$(($problems | ForEach-Object { "- $_" }) -join "`n")`n`nThis window shows what is used instead." }
         Add-UiHandler $ui.Window 'ContentRendered' { param($Source) $u = $Source.Tag; if ($u.Trouble) { $text = $u.Trouble; $u.Trouble = $null; [void](Show-Message @($Source, $text, 'Settings', 'OK', 'Warning')) } } 'Settings'
     }
+    Set-UiFill $ui { Start-SettingCards $ui } 'Settings'
     try { [void](Show-UiWindow $ui) } finally { if ($ui.Timer) { $ui.Timer.Stop() } }
     if (-not $ui.SavedValues) { return }
     $saved = $ui.SavedValues

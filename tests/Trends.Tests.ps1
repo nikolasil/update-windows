@@ -94,6 +94,23 @@ Describe 'disk-space.csv' {
         Add-DiskSpaceRows @(New-Drive 50)
         @(Get-DiskSpaceRows).Count | Should -Be 1
     }
+    It 'takes the newest status of a step, in whatever order the rows are' {
+        $day = { param($Ago) (Get-Date).AddDays(-$Ago).ToString('yyyy-MM-dd') + ' 03:00' }
+        $rows = @(
+            [pscustomobject]@{ Run = & $day 1; Step = 'npm'; Status = 'OK'; Note = 'new' }
+            [pscustomobject]@{ Run = & $day 9; Step = 'NPM'; Status = 'FAILED (x)'; Note = 'old' }
+            [pscustomobject]@{ Run = & $day 40; Step = 'pip'; Status = 'OK'; Note = '' }
+            [pscustomobject]@{ Run = & $day 1; Step = 'WSL'; Status = 'FAILED (x)'; Note = 'first' }
+            [pscustomobject]@{ Run = & $day 1; Step = 'WSL'; Status = 'OK (warnings)'; Note = 'second' })
+        $l = Get-LatestStatuses $rows
+        $l.Count | Should -Be 2
+        $l['npm'] | Should -Be 'OK'
+        $l['WSL'] | Should -Be 'OK (warnings)'
+        (Get-NewestStepRows $rows)['WSL'].Note | Should -Be 'second'
+        @(Get-LastRunRows $rows).Note | Should -Be @('new', 'first', 'second')
+        (Get-NewestStepRows @()).Count | Should -Be 0
+        @(Get-LastRunRows @()).Count | Should -Be 0
+    }
     It 'Get-DiskSpace measures every fixed drive, the Windows drive first' {
         $drives = @(Get-DiskSpace)
         $drives[0].Drive | Should -Be $env:SystemDrive

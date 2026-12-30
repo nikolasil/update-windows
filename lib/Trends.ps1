@@ -38,12 +38,16 @@ function Add-DiskSpaceRows($Drives) {
 }
 
 # Free space and size of each local fixed drive, in GB, the Windows drive first:
-# @{ Drive = 'C:'; Label; FreeGB; SizeGB }.
+# @{ Drive = 'C:'; Label; FreeGB; SizeGB }. (Not from Win32_LogicalDisk, which says the same but takes 10 times as
+# long the first time: a window waits for it.)
 function Get-DiskSpace {
-    $disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop | Where-Object { $_.Size -gt 0 })
-    $disks | Sort-Object { $_.DeviceID -ne $env:SystemDrive }, DeviceID | ForEach-Object {
-        @{ Drive = $_.DeviceID; Label = "$($_.VolumeName)"; FreeGB = [math]::Round($_.FreeSpace / 1GB, 1); SizeGB = [math]::Round($_.Size / 1GB, 1) }
-    }
+    $drives = @(foreach ($d in [IO.DriveInfo]::GetDrives()) {
+        if ($d.DriveType -ne 'Fixed') { continue }
+        # One that's locked, not formatted or just taken out can't say.
+        try { if ($d.IsReady -and $d.TotalSize -gt 0) { @{ Drive = $d.Name.TrimEnd('\'); Label = "$($d.VolumeLabel)"; FreeGB = [math]::Round($d.TotalFreeSpace / 1GB, 1); SizeGB = [math]::Round($d.TotalSize / 1GB, 1) } } } catch { }
+    })
+    foreach ($d in $drives) { if ($d.Drive -eq $env:SystemDrive) { $d } }
+    foreach ($d in $drives) { if ($d.Drive -ne $env:SystemDrive) { $d } }
 }
 
 # Least-squares slope of Y over X (X in days): how much Y changes per day.
@@ -291,7 +295,7 @@ function ConvertTo-SvgStackedBars($Data) {
 function Get-LatestStatuses($History, $Results = @{}, [int]$Days = 30) {
     $from = Format-RunTime (Get-Date).AddDays(-$Days) 'yyyy-MM-dd'
     $latest = @{}
-    foreach ($r in @($History | Where-Object { $_.Run -ge $from } | Sort-Object Run)) { $latest[$r.Step] = "$($r.Status)" }
+    foreach ($r in (Get-NewestStepRows $History).Values) { if ([string]::CompareOrdinal($r.Run, $from) -ge 0) { $latest[[string]$r.Step] = "$($r.Status)" } }
     if ($Results) { foreach ($k in @($Results.Keys)) { $latest[$k] = "$($Results[$k])" } }
     $latest
 }
@@ -319,10 +323,15 @@ function Get-UncheckedAreas($Statuses, [hashtable]$Settings) {
 # known are left out (the score is of what's known). $null when nothing is known.
 function Get-HealthScore($Statuses, $Drives, [hashtable]$Settings) {
     $parts = @(foreach ($a in $HealthAreas) {
-        $known = @($a.Steps | Where-Object { $Statuses -and $Statuses[$_] -and "$($Statuses[$_])" -like 'OK*' })
-        if (-not $known.Count) { continue }
-        $warned = @($known | Where-Object { "$($Statuses[$_])" -like '*warnings*' })
-        $share = ($known.Count - $warned.Count * 0.5) / $known.Count
+        $known = 0; $warned = @()
+        foreach ($s in $a.Steps) {
+            $status = if ($Statuses) { "$($Statuses[$s])" }
+            if ($status -notlike 'OK*') { continue }
+            $known++
+            if ($status -like '*warnings*') { $warned += $s }
+        }
+        if (-not $known) { continue }
+        $share = ($known - $warned.Count * 0.5) / $known
         # A failing drive, or protection that's off, isn't made up for by the other checks.
         if ($a.Key -and $warned -contains $a.Key) { $share = [math]::Min($share, 0.5) }
         [pscustomobject]@{ Name = $a.Name; Points = [math]::Round($a.Of * $share); Of = $a.Of
@@ -337,8 +346,8 @@ function Get-HealthScore($Statuses, $Drives, [hashtable]$Settings) {
                                      Why = $(if ($share -lt 1) { "$($d.FreeGB) GB free on $($d.Drive) ($([math]::Round($pct * 100))%)" } else { '' }) }
     }
     if (-not $parts.Count) { return $null }
-    $points = ($parts | ForEach-Object { [double]$_.Points } | Measure-Object -Sum).Sum
-    $of = ($parts | ForEach-Object { [double]$_.Of } | Measure-Object -Sum).Sum
+    $points = 0.0; $of = 0.0
+    foreach ($p in $parts) { $points += $p.Points; $of += $p.Of }
     @{ Score = [int][math]::Round(100 * $points / $of); Parts = $parts }
 }
 
