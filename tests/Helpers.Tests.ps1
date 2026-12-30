@@ -49,7 +49,11 @@ Describe 'Windows support end dates' {
 }
 
 Describe 'Windows Update filter' {
-    It 'is empty by default' { (& { $Settings = Get-DefaultSettings; Get-WindowsUpdateFilter }).Count | Should -Be 0 }
+    It 'only leaves out optional updates by default' {
+        $f = & { $Settings = Get-DefaultSettings; Get-WindowsUpdateFilter }
+        @($f.Keys) | Should -Be @('BrowseOnly')
+        $f.BrowseOnly | Should -BeFalse
+    }
     It 'leaves out drivers and KBs (with or without "KB")' {
         $f = & { $Settings = @{ WindowsUpdateSkipDrivers = $true; WindowsUpdateSkipKBs = @('KB5034441', 'kb 5001234') }; Get-WindowsUpdateFilter }
         $f.UpdateType | Should -Be 'Software'

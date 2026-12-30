@@ -25,7 +25,7 @@ BeforeAll {
     }
     # PSWindowsUpdate may not be installed: stand-ins with its parameters, for Pester to mock.
     foreach ($f in 'Install-WindowsUpdate', 'Get-WindowsUpdate') {
-        Set-Item "function:global:$f" -Value { [CmdletBinding()] param([switch]$AcceptAll, [switch]$IgnoreReboot, $UpdateType, $NotKBArticleID) }
+        Set-Item "function:global:$f" -Value { [CmdletBinding()] param([switch]$AcceptAll, [switch]$IgnoreReboot, [switch]$BrowseOnly, $UpdateType, $NotKBArticleID) }
         $script:standIns += $f
     }
 
@@ -701,6 +701,12 @@ Describe 'Windows Update' {
         $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
         $r.Note | Should -Be '1 installed, 1 failed'
         $r.Output | Should -Contain 'WARNING: Failed to install: Update B'
+    }
+    It 'leaves optional and preview updates to the user, also when it only checks' {
+        [void](Invoke-StepBody $step @{ Settings = (New-TestSettings) })
+        Should -Invoke Install-WindowsUpdate -Times 1 -Exactly -ParameterFilter { $PesterBoundParameters.ContainsKey('BrowseOnly') -and -not $BrowseOnly }
+        [void](Invoke-StepBody $step @{ Settings = (New-TestSettings) } -Check)
+        Should -Invoke Get-WindowsUpdate -Times 1 -Exactly -ParameterFilter { $PesterBoundParameters.ContainsKey('BrowseOnly') -and -not $BrowseOnly }
     }
     It 'leaves out drivers and the KBs in the settings' {
         [void](Invoke-StepBody $step @{ Settings = (New-TestSettings @{ WindowsUpdateSkipDrivers = $true; WindowsUpdateSkipKBs = @('KB5034441') }) })

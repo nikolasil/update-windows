@@ -3,6 +3,11 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.4.1
+
+- **Runs leave optional and preview updates alone**, as Windows does. The step "Optional updates" still lists them, and
+  you can install them in Windows' settings: Windows Update, Advanced options, Optional updates.
+
 ## 1.4.0
 
 - **Apps with é, ®, … or Chinese letters in their name are updated again.** In 1.3.0 winget's list was read wrongly

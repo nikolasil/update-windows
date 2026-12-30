@@ -1,5 +1,6 @@
-# Installs everything Windows Update offers (including drivers, unless WindowsUpdateSkipDrivers),
-# except the KBs in WindowsUpdateSkipKBs. Never restarts by itself.
+# Installs what Windows Update installs by itself (including drivers, unless WindowsUpdateSkipDrivers),
+# except the KBs in WindowsUpdateSkipKBs. Optional and preview updates are left to you: the step
+# 'Optional updates' lists them. Never restarts by itself.
 @{
     Name    = 'Windows Update'
     Timeout = 180
@@ -15,6 +16,7 @@
         Import-Module PSWindowsUpdate -ErrorAction Stop
 
         $filter = Get-WindowsUpdateFilter
+        Write-Host 'Leaving out optional and preview updates: Settings > Windows Update > Advanced options > Optional updates has them.'
         if ($filter.UpdateType) { Write-Host 'Leaving out driver updates (WindowsUpdateSkipDrivers).' }
         if ($filter.NotKBArticleID) { Write-Host "Leaving out KB$($filter.NotKBArticleID -join ', KB') (WindowsUpdateSkipKBs)." }
 

@@ -274,9 +274,10 @@ function Get-NodeSkipReason {
 }
 
 # Splatting parameters for PSWindowsUpdate's Get-/Install-WindowsUpdate from the settings
-# (WindowsUpdateSkipDrivers, WindowsUpdateSkipKBs).
+# (WindowsUpdateSkipDrivers, WindowsUpdateSkipKBs). BrowseOnly: what Windows lists under 'Optional updates'
+# (previews, some drivers); it installs those only when you ask, and so do runs.
 function Get-WindowsUpdateFilter {
-    $filter = @{}
+    $filter = @{ BrowseOnly = $false }
     if ($Settings.WindowsUpdateSkipDrivers) { $filter.UpdateType = 'Software' }   # (a category's name depends on the language)
     # Whatever was typed around the number: 'KB5034441', 'kb 5034441', a whole title.
     $kbs = @($Settings.WindowsUpdateSkipKBs | ForEach-Object { [regex]::Matches("$_", '\d{6,8}') } | ForEach-Object { $_.Value } | Select-Object -Unique)
