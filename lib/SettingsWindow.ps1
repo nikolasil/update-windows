@@ -36,6 +36,7 @@ $SettingCards = @{
     CancelIfRestartPending    = 0xE777, 'Cancel when a restart is waiting', '', 'On: no run until you restart to finish earlier updates. Off: it warns and runs anyway.'
 
     DisabledSteps             = 0xE8FD, 'Steps to never run', '', 'A run goes through these steps one by one. Tick the ones to leave out of every run.'
+    ExtraSteps                = 0xE710, 'Extra steps', '', 'Names of the extra steps that are switched on. Easier: the Update page, Extra steps, shows the ones for what this PC has, each with a switch.'
     WindowsUpdateSkipDrivers  = 0xE950, 'Leave out driver updates', '', 'Windows Update then installs no drivers. Useful when it keeps offering an old graphics driver.'
     WindowsUpdateSkipKBs      = 0xE711, 'Leave out particular updates', '', "Windows Update skips these. Use the number in the update's name, e.g. KB5034441."
     DriverBackupsToKeep       = 0xE74E, 'Driver backups to keep', '', 'The installed drivers are copied before Windows Update, when they changed since the last backup. 0 = no backups.'
@@ -102,7 +103,7 @@ $SettingCards = @{
     WeeklyDigest              = 0xE787, 'Weekly summary', '', 'Runs, updated apps, free space, crashes and startup time of the past week, after the first run on or after this day. On the PC (not in quiet hours), and on your phone when an address is set.'
     HealthDropAlert           = 0xE95E, 'Warn when the health score drops by', 'points', "The score (0-100) says how the PC is doing. When it falls this much since the last run, you're told why, on the PC and on your phone when an address is set (not in quiet hours). 0 = never."
 
-    SuggestNewSteps           = 0xEA80, 'Suggest new steps', '', 'When you install a tool this could update too (e.g. Scoop), the notification says so and a draft step is put in the suggested-steps folder. Nothing runs until you move it to steps. Only for a copy made with git.'
+    SuggestNewSteps           = 0xEA80, 'Suggest extra steps', '', 'When this PC has a tool that an extra step could update too (e.g. Scoop), the notification and the report say so. Nothing is switched on by itself: that is up to you, on the Update page under Extra steps.'
     IgnoredSuggestions        = 0xE711, "Suggestions you don't want", '', 'Names of tools, or parts of them, e.g. Azure CLI.'
 }
 

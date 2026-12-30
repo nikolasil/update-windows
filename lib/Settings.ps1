@@ -138,13 +138,13 @@ function ConvertTo-SettingText($Value) {
 }
 
 # Adds $Items to the list setting $Name in settings.local.psd1 (of the copy in $Root), keeping
-# everything else; the menu uses it for KeepPackages and UnusedAppsIgnore. Returns the new list.
-function Add-LocalSettingItems([string]$Root, [string]$Name, [string[]]$Items) {
+# everything else; the menu uses it for KeepPackages and UnusedAppsIgnore. $Replace: the list becomes $Items (ExtraSteps). Returns the new list.
+function Add-LocalSettingItems([string]$Root, [string]$Name, [string[]]$Items, [switch]$Replace) {
     $mainPath = Join-Path $Root 'settings.psd1'; $localPath = Get-LocalSettingsPath $Root
     $base = Read-Settings $mainPath $null
     $values = Read-Settings $mainPath $localPath
     if ($SettingsUnreadable) { throw "$SettingsUnreadable Correct the file, or open the settings and save them again." }
-    $list = @(@($values[$Name]) + @($Items) | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim() } | Select-Object -Unique)
+    $list = @(@(if (-not $Replace) { $values[$Name] }) + @($Items) | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim() } | Select-Object -Unique)
     $values[$Name] = [string[]]$list
     [void](Save-LocalSettings $localPath $values $base)
     $list

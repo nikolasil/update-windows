@@ -201,7 +201,7 @@ if ($Uninstall) {
     exit
 }
 
-$steps = @(Get-StepDefinitions (Join-Path $PSScriptRoot 'steps'))
+$steps = @(Get-AllSteps $PSScriptRoot)
 
 if ($List) {
     Show-StepList $steps
@@ -210,7 +210,7 @@ if ($List) {
     $suggestions = @(Find-StepSuggestions $steps)
     if ($suggestions.Count) {
         Write-Host ""
-        Write-Host "Found on this PC but not updated yet (a run drafts steps for them in suggested-steps\):"
+        Write-Host "Found on this PC but not updated yet (switch them on in the menu: Update > Extra steps):"
         $suggestions | ForEach-Object { Write-Host "  $($_.Name)" -ForegroundColor Yellow }
     }
     exit
@@ -336,12 +336,12 @@ try {
     Set-RunView @{ Phase = 'Almost done: seeing what changed, and writing the report...' }
     Clear-RunProgress
 
-    # Look for newly installed things that could get a step of their own.
+    # Look for newly installed things that an extra step could update.
     $suggestions = @(); $newSuggestions = @()
-    if ($Settings.SuggestNewSteps -and -not (Test-Installed $PSScriptRoot)) {
+    if ($Settings.SuggestNewSteps) {
         try {
             $suggestions = @(Find-StepSuggestions $steps)
-            $newSuggestions = @(Update-StepSuggestions (Join-Path $PSScriptRoot 'suggested-steps') $steps $suggestions)
+            $newSuggestions = @(Select-NewSuggestions $suggestions)
         } catch {
             Write-Host "Couldn't check for new things to update: $_" -ForegroundColor Yellow
         }

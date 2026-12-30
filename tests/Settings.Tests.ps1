@@ -614,7 +614,7 @@ Describe 'Menu' {
             "$($ui.Found.Visibility)" | Should -Be 'Visible'
             "$($ui.Pages['Home'].Visibility)" | Should -Be 'Collapsed'
             @($ui.Found.Children | ForEach-Object Tag) | Should -Contain 'olddrivers'
-            foreach ($i in Get-MenuItems $false) { Test-MenuOpens $i | Should -Be ($i.Key -in 'unused', 'duplicates', 'biggest', 'olddrivers', 'cleanups', 'report', 'history', 'month', 'reports', 'compare', 'logs', 'undo', 'restore', 'reinstall', 'startup', 'settings', 'whatsnew') -Because $i.Key }
+            foreach ($i in Get-MenuItems $false) { Test-MenuOpens $i | Should -Be ($i.Key -in 'unused', 'duplicates', 'biggest', 'olddrivers', 'cleanups', 'report', 'history', 'month', 'reports', 'compare', 'logs', 'undo', 'restore', 'reinstall', 'startup', 'settings', 'whatsnew', 'extra', 'unmanaged') -Because $i.Key }
             $ui.Search.Text = 'no such words here xyz'
             $ui.Found.Children[0].Text | Should -Be 'Nothing found'
             $ui.Search.Text = ''
@@ -1046,6 +1046,68 @@ Describe 'More menu windows' {
         $Run = @{ LogRoot = Join-Path $TestTemp 'empty-logs-2' }
         Show-ReinstallWindow | Should -BeLike 'No run has saved*'
         Show-LogWindow | Should -BeLike 'No logs yet.*'
+    }
+}
+
+Describe 'Extra steps window' {
+    BeforeAll {
+        $tools = @(@{ Name = 'Scoop apps'; Help = 'Programs' }, @{ Name = 'Bun'; Help = 'Bun'; Note = 'Mind' }, @{ Name = 'Deno'; Help = 'Deno' }, @{ Name = 'Conda'; Help = 'Conda' })
+    }
+    It 'lists what is found or switched on, and counts changes' {
+        $ui = New-ExtraStepsForm
+        $ui.Empty.Text | Should -BeLike 'Looking at*'
+        Set-ExtraStepsView $ui $tools @('Scoop apps', 'Bun') @('Deno')
+        @($ui.Rows | ForEach-Object { "$($_.Data.Name) $($_.Ticked)" }) | Should -Be @('Scoop apps False', 'Bun False', 'Deno True')
+        $ui.Rows[2].Cells[1] | Should -BeLike '*not found on this PC now*'
+        $ui.ApplyButton.IsEnabled | Should -BeFalse
+        $ui.Rows[0].Ticked = $true
+        Update-UiCount $ui
+        $ui.ApplyButton.IsEnabled | Should -BeTrue
+        $ui.Count.Text | Should -Be '1 change to apply'
+        Set-ExtraStepsView $ui $tools @() @()
+        $ui.Empty.Text | Should -BeLike 'Nothing more*'
+        $ui.Window.Close()
+    }
+    It 'saves what is switched on, and keeps names it does not list' {
+        $root = Join-Path $TestTemp 'extra'
+        New-Item -ItemType Directory -Force "$root\steps" | Out-Null
+        Copy-Item "$RepoRoot\settings.psd1" $root
+        Set-Content "$root\settings.local.psd1" "@{ ExtraSteps = @('Bun', 'Typed by hand'); MinFreeSpaceGB = 33 }"
+        $was = $Run.Settings
+        $Run.Settings = Read-Settings "$root\settings.psd1" "$root\settings.local.psd1"
+        Mock Invoke-UiJob { 'Bun', 'Deno' }
+        Mock Show-MenuMessage { }
+        Mock Show-UiWindow {
+            Set-ExtraStepsView $Ui @(& $KnownToolsPath) @('Bun', 'Deno') @($Run.Settings.ExtraSteps)
+            ($Ui.Rows | Where-Object { $_.Data.Name -eq 'Bun' }).Ticked = $false
+            ($Ui.Rows | Where-Object { $_.Data.Name -eq 'Deno' }).Ticked = $true
+            Update-UiCount $Ui
+            $Ui.ApplyButton.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+        }
+        try {
+            Show-ExtraSteps $root | Should -BeNullOrEmpty
+            $saved = Import-PowerShellDataFile "$root\settings.local.psd1"
+            $saved.ExtraSteps | Should -Be @('Typed by hand', 'Deno')
+            $saved.MinFreeSpaceGB | Should -Be 33
+        } finally { $Run.Settings = $was }
+    }
+}
+
+Describe 'Programs to update yourself window' {
+    It 'lists them, and opens only a real page' {
+        Mock Open-AsUser { }
+        $ui = New-UnmanagedForm
+        $ui.SiteButton.IsEnabled | Should -BeFalse
+        Set-UnmanagedView $ui @([pscustomobject]@{ Name = 'A'; Version = '1'; Publisher = 'P'; Site = 'https://www.example.com/x' }, [pscustomobject]@{ Name = 'B'; Version = ''; Publisher = ''; Site = '' })
+        $ui.Summary.Text | Should -BeLike "Runs can't update these 2 programs*"
+        $ui.Rows[0].Cells[3] | Should -Be 'example.com'
+        $ui.List.SelectedItem = $ui.Rows[1]; $ui.SiteButton.IsEnabled | Should -BeFalse
+        $ui.List.SelectedItem = $ui.Rows[0]; $ui.SiteButton.IsEnabled | Should -BeTrue
+        Open-ProgramSite $ui.Rows[0]; Open-ProgramSite $ui.Rows[1]; Open-ProgramSite $null
+        Should -Invoke Open-AsUser -Times 1 -Exactly -ParameterFilter { $Path -eq 'https://www.example.com/x' }
+        Set-UnmanagedView $ui @()
+        $ui.Empty.Text | Should -BeLike 'Nothing here*'
+        $ui.Window.Close()
     }
 }
 

@@ -145,6 +145,7 @@ function Get-DefaultSettings {
         NetworkRetryDelaySeconds = 60
         ParallelChecks           = 4
         DisabledSteps            = @()
+        ExtraSteps               = @()
         WingetExclude            = @()
         CheckInstallerSigners    = $true
         WingetFailStreak         = 3

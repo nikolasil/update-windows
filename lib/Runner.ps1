@@ -6,6 +6,7 @@
 #   Run       (required) scriptblock with the work. It runs in its own runspace, so it only sees
 #             $Settings, $Results, $LogRoot, the functions in lib\StepHelpers.ps1 and its own Variables.
 #   Requires  commands that must exist, e.g. 'choco'; otherwise the step is left out
+#   Detect    scriptblock; the step is left out when it finds nothing on this PC (the extra steps)
 #   When      scriptblock; the step is left out when it returns false (e.g. a setting is off)
 #   WhenNot   why it is left out then, in a few words (default: turned off in settings)
 #   Timeout   minutes before the step is stopped (StepTimeouts in settings.psd1 overrides it)
@@ -19,14 +20,14 @@
 
 $StepHelpersPath = Join-Path $PSScriptRoot 'StepHelpers.ps1'
 
-# Reads steps\*.ps1 in file-name order and returns the step definitions they contain.
+# Reads a folder's *.ps1 (steps\, my-steps\) in file-name order and returns the step definitions they contain.
 function Get-StepDefinitions([string]$Directory) {
     foreach ($file in (Get-ChildItem -LiteralPath $Directory -Filter '*.ps1' | Sort-Object Name)) {
         try { $defs = @(& (Get-ScriptFile $file.FullName)) }
-        catch { Write-Host "steps\$($file.Name) couldn't be loaded: $_" -ForegroundColor Red; continue }
+        catch { Write-Host "$(Split-Path $Directory -Leaf)\$($file.Name) couldn't be loaded: $_" -ForegroundColor Red; continue }
         foreach ($d in $defs) {
             if ($d -isnot [hashtable] -or -not $d.Name -or $d.Run -isnot [scriptblock]) {
-                Write-Host "steps\$($file.Name): a step needs at least Name and Run - ignored." -ForegroundColor Red
+                Write-Host "$(Split-Path $Directory -Leaf)\$($file.Name): a step needs at least Name and Run - ignored." -ForegroundColor Red
                 continue
             }
             if ($d.Check -and $d.Check -isnot [scriptblock]) { $d.Remove('Check') }
@@ -37,7 +38,7 @@ function Get-StepDefinitions([string]$Directory) {
 }
 
 # The steps' names in the order they run: what the menu and the settings window offer to pick from.
-function Get-StepNames([string]$Root) { [string[]]@(Get-StepDefinitions (Join-Path $Root 'steps') | ForEach-Object { $_.Name }) }
+function Get-StepNames([string]$Root) { [string[]]@(Get-AllSteps $Root | ForEach-Object { $_.Name }) }
 
 # True when the name matches -Only (if given) and matches neither -Skip nor DisabledSteps.
 function Test-StepSelected([string]$Name) {
@@ -52,6 +53,7 @@ function Get-StepSkipReason([hashtable]$Step) {
     foreach ($tool in @($Step.Requires)) {
         if ($tool -and -not (Test-Tool $tool)) { return "$tool is not installed" }
     }
+    if ($Step.Detect -and -not (Test-ToolFound $Step)) { return 'not found on this PC' }
     if ($Step.When -and -not (& $Step.When)) { return $(if ($Step.WhenNot) { $Step.WhenNot } else { 'turned off in settings' }) }
     if ($Step.Heavy -and $Run.OnBattery -and $Run.Settings.LightRunOnBattery) { return 'on battery - waits for a run on the charger (LightRunOnBattery)' }
     $null

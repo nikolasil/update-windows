@@ -221,6 +221,14 @@ function Get-WingetUpgrades([string[]]$More) {
     finally { try { [Console]::OutputEncoding = $was } catch { } }
 }
 
+# The same for "winget list": everything that is installed.
+function Get-WingetInstalled {
+    $was = [Console]::OutputEncoding
+    try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
+    try { @(winget list --accept-source-agreements --disable-interactivity 2>$null) }
+    finally { try { [Console]::OutputEncoding = $was } catch { } }
+}
+
 # The apps in that list that a run updates: not the Store's, nor those to leave alone.
 function Select-WingetApps($Apps) {
     $leaveOut = @(@($Settings.WingetExclude) + @(Get-KeptPackages) | Where-Object { $_ })
@@ -375,4 +383,5 @@ function Format-Size([double]$Bytes) {
 . (Get-ScriptFile (Join-Path $PSScriptRoot 'helpers\Cleanup.ps1'))
 . (Get-ScriptFile (Join-Path $PSScriptRoot 'helpers\Drivers.ps1'))
 . (Get-ScriptFile (Join-Path $PSScriptRoot 'helpers\Files.ps1'))
+. (Get-ScriptFile (Join-Path $PSScriptRoot 'helpers\More.ps1'))
 . (Get-ScriptFile (Join-Path $PSScriptRoot 'helpers\System.ps1'))

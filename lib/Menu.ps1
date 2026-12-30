@@ -32,6 +32,15 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
         @{ Key = 'list'; Page = 'Update'
            Label = 'Show the steps'; Action = 'List'
            Help = "Opens a window with every step, whether it would run on this PC, and its time limit; and tools found that aren't updated yet." }
+        @{ Key = 'extra'; Page = 'Update'; Group = 'Update more'; Icon = 0xE710; Title = 'Extra steps'
+           Label = 'Switch on extra steps'; Action = 'ExtraSteps'
+           Help = 'Developer tools, Office, and Dell, Lenovo or HP drivers: what runs can update too, if this PC has it. Each has a switch.' }
+        @{ Key = 'unmanaged'; Page = 'Update'; Group = 'Update more'; Icon = 0xE774; Title = 'Programs to update yourself'
+           Label = 'Show the programs to update yourself'; Action = 'Unmanaged'
+           Help = "Programs on this PC that runs can't update, with a link to the maker's page when there is one." }
+        @{ Key = 'ownsteps'; Page = 'Update'; Group = 'Update more'; Icon = 0xE70F; Title = 'Steps of your own'; Button = 'Open the folder'
+           Label = 'Add steps of your own'; Action = 'OwnSteps'
+           Help = 'For people who write PowerShell: files in this folder run with every full run, and updates of this tool leave them alone.' }
 
         @{ Key = 'cleanup'; Page = 'Clean up'; Icon = 0xEA99; Title = 'Clean up now'; Button = 'Clean up now...'; Accent = $true; Yes = 'Clean up'
            Label = 'Clean up now'; Args = @('-Only', 'Disk cleanup')
@@ -277,6 +286,9 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
             Start-Process explorer.exe -ArgumentList "/select,`"$zip`""
         }
         'Startup' { return Show-StartupApps }
+        'ExtraSteps' { return Show-ExtraSteps $Root }
+        'Unmanaged' { return Show-UnmanagedPrograms }
+        'OwnSteps' { Open-AsUser (New-OwnStepsFolder $Root) }
         'Reinstall' { return Show-ReinstallWindow }
         'ClearHistory' {
             if (Test-RunInProgress) { return 'A run is going on. Clear the runs once it has finished.' }
@@ -362,8 +374,9 @@ $StepHelp = @{
     'Store apps, second look'       = 'Asks the Store again for apps still waiting'
     'Disk cleanup'                  = 'Deletes old temp files, caches and old Recycle Bin items for good'
 }
-function Get-StepHelp([string]$Name, [string]$File) {
-    if ($StepHelp[$Name]) { $StepHelp[$Name] } elseif ($Name -like 'pip (*') { $StepHelp['pip'] } elseif ($File) { "A step of your own (steps\$File)" } else { '' }
+function Get-StepHelp([string]$Name, [string]$File, [string]$Own) {
+    if ($StepHelp[$Name]) { $StepHelp[$Name] } elseif ($Name -like 'pip (*') { $StepHelp['pip'] } elseif ($Own) { "A step of your own ($Own)" }
+    elseif ($File -eq '700-extra') { 'An extra step you switched on' } elseif ($File) { "A step of your own (steps\$File)" } else { '' }
 }
 
 # The steps in groups, by the number their file's name starts with: 800-899 are checks, later ones
@@ -623,7 +636,7 @@ function Add-MenuSteps($Ui) {
     $card.Style = Get-UiStyle 'CardBorder'; $card.Padding = '16,4,16,8'
     $all = New-Object Windows.Controls.StackPanel
     $card.Child = $all
-    $definitions = @(Get-StepDefinitions (Join-Path $Ui.Root 'steps'))
+    $definitions = @(Get-AllSteps $Ui.Root)
     foreach ($g in Get-StepGroups $definitions) {
         $name = New-UiText $g.Name
         $name.FontWeight = 'SemiBold'; $name.Margin = '0,10,0,0'
@@ -634,7 +647,8 @@ function Add-MenuSteps($Ui) {
         $grid.Columns = 2
         foreach ($s in $g.Steps) {
             $box = New-Object Windows.Controls.CheckBox
-            $does = Get-StepHelp $s "$(@($definitions | Where-Object { $_.Name -eq $s })[0].File)"
+            $def = @($definitions | Where-Object { $_.Name -eq $s })[0]
+            $does = Get-StepHelp $s "$($def.File)" "$($def.Own)"
             $words = New-Object Windows.Controls.StackPanel
             [void]$words.Children.Add((New-UiText $s)); [void]$words.Children.Add((New-UiText $does 'Caption'))
             $box.Content = $words
@@ -706,6 +720,8 @@ $MenuWords = @{
     undo = 'undo downgrade broke broken previous crash'; restore = 'undo rollback broke broken system'
     reinstall = 'new pc move backup apps list'; gaming = 'xbox game pass'; tray = 'clock notification area'
     schedule = 'automatic weekly time wake'; doctor = 'problem not working diagnose'; newversion = 'upgrade update this tool'
+    extra = 'add more tools scoop rust office dell lenovo hp developer'; unmanaged = 'missing not updated manual website software apps'
+    ownsteps = 'custom script add more'
     uninstall = 'delete'; settings = 'options preferences phone notifications quiet hours restart battery exclude skip'
 }
 

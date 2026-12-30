@@ -344,8 +344,8 @@ function Write-RunSummary([bool]$Notify, [hashtable]$Info) {
     if (@($Info.Suggestions).Count) {
         $names = ($Info.Suggestions | ForEach-Object { $_.Name }) -join ', '
         Write-Host ""
-        Write-Host "Could also be updated (no step yet): $names" -ForegroundColor Yellow
-        Write-Host "Ready-made steps are in the suggested-steps folder - see its README.md." -ForegroundColor Yellow
+        Write-Host "Could also be updated: $names" -ForegroundColor Yellow
+        Write-Host "Switch them on in Update Windows: Update > Extra steps." -ForegroundColor Yellow
         Write-Log $log "Suggested new steps: $names"
     }
     if ($Info.ReportPath) { Write-Log $log "Report: $($Info.ReportPath)" }
@@ -362,7 +362,7 @@ function Write-RunSummary([bool]$Notify, [hashtable]$Info) {
             $body += if ("$($Run.Settings.RestartWhenNeeded)" -eq 'auto' -and -not $Run.Stopped) { " Restarting in $($Run.Settings.RestartDelayMinutes) min (cancel: shutdown /a)." } else { ' Restart required.' }
         }
         if (@($Info.NewSuggestions).Count) {
-            $body += " New: $(($Info.NewSuggestions | ForEach-Object { $_.Name }) -join ', ') can be added as a step (see suggested-steps folder)."
+            $body += " New: $(($Info.NewSuggestions | ForEach-Object { $_.Name }) -join ', ') can be updated too: switch it on under Update > Extra steps."
         }
         Show-Toast $title $body $Info.ReportPath
     }

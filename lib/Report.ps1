@@ -503,7 +503,7 @@ function Write-RunReport([hashtable]$Info) {
 
     if (@($Info.Suggestions).Count) {
         $nav['suggestions'] = 'Could also be updated'
-        $b += '<h2 id="suggestions">Could also be updated</h2><p>No step updates these yet. Ready-made steps are in the <code>suggested-steps</code> folder.</p><ul>'
+        $b += '<h2 id="suggestions">Could also be updated</h2><p>Runs can update these too. Switch them on in Update Windows: Update, Extra steps.</p><ul>'
         foreach ($s in $Info.Suggestions) { $b += "<li>$(ConvertTo-HtmlText $s.Name)$(if ($s.Note) { " - $(ConvertTo-HtmlText $s.Note)" })</li>" }
         $b += '</ul>'
     }

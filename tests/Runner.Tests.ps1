@@ -62,7 +62,7 @@ Describe 'Loading a script file' {
         Set-Script '3.ps1' "@{ Name = 'Broken'; Run = { 1 }"
         $said = @(Get-StepDefinitions $steps 6>&1)
         @($said | Where-Object { $_ -is [hashtable] } | ForEach-Object Name) | Should -Be @("Caf$e", "Bar$e")
-        @($said | Where-Object { $_ -isnot [hashtable] }) -join '' | Should -BeLike "steps\3.ps1 couldn't be loaded: *"
+        @($said | Where-Object { $_ -isnot [hashtable] }) -join '' | Should -BeLike "own steps\3.ps1 couldn't be loaded: *"
     }
 }
 
