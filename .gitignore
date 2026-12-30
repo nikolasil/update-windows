@@ -1,7 +1,8 @@
 # Run history: contains this PC's username, paths and installed apps.
 update-logs/
 
-# Regenerated on every run.
+# Steps of your own; older versions wrote suggested-steps\.
+my-steps/
 suggested-steps/
 
 # Private settings (e.g. PushNotifyUrl); overrides settings.psd1.

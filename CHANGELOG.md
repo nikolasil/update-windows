@@ -3,6 +3,13 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.5.0
+
+- **Extra steps, each with a switch** (Update, Extra steps): the app finds tools on your PC that it can update too, such
+  as Scoop, Rust, Office, and Dell, Lenovo or HP drivers. They stay off until you switch them on.
+- **Programs to update yourself** (Update): what no run can update, with a link to the maker's page when there is one.
+- **Steps of your own** (Update): a folder for them that updates of this tool leave alone.
+
 ## 1.4.2
 
 - **The taskbar shows Update Windows' own icon**, no longer Windows PowerShell's, also while a run is going.

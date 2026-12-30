@@ -1,9 +1,46 @@
-# Notices things on the PC that could be updated but have no step yet (see lib\KnownTools.ps1),
-# drafts a ready-to-use step file for each in suggested-steps\, and remembers which ones you've
-# already been told about so the notification only mentions new ones.
+# The steps a run has: the ones in steps\, your own in my-steps\, and the extra ones switched on
+# (lib\KnownTools.ps1, the ExtraSteps setting). It also notices tools on this PC whose extra step isn't
+# switched on yet, and remembers which ones you've already been told about, so the notification only
+# mentions new ones.
 # Uses $Run (created in update.ps1) for Settings and LogRoot.
 
 $KnownToolsPath = Join-Path $PSScriptRoot 'KnownTools.ps1'
+
+# The folder for steps of your own: updates of this tool replace steps\ but never touch this one.
+$OwnStepsName = 'my-steps'
+
+# Every step of the copy in $Root, in the order they run: by the number their file's name starts with (your own
+# without one: with the updates).
+function Get-AllSteps([string]$Root) {
+    $steps = @(Get-StepDefinitions (Join-Path $Root 'steps'))
+    $own = Join-Path $Root $OwnStepsName
+    $more = @(if (Test-Path -LiteralPath $own) { Get-StepDefinitions $own | ForEach-Object { $_.Own = "$OwnStepsName\$($_.File)"; $_ } })
+    $more += @(Get-ExtraSteps)
+    foreach ($s in $more) {
+        # Results and logs go by the name, so there's one step of each.
+        if (@($steps | ForEach-Object { $_.Name }) -contains $s.Name) {
+            if ($s.Own) { Write-Host "$($s.Own): there is a step named '$($s.Name)' already - ignored." -ForegroundColor Yellow }
+            continue
+        }
+        $steps += $s
+    }
+    $i = 0
+    @($steps | ForEach-Object { [pscustomobject]@{ Step = $_; Number = $(if ("$($_.File)" -match '^(\d+)') { [int]$Matches[1] } else { 700 }); At = $i++ } } |
+        Sort-Object Number, At | ForEach-Object { $_.Step })
+}
+
+# The extra steps that are switched on (ExtraSteps), as step definitions.
+function Get-ExtraSteps {
+    $on = @($Run.Settings.ExtraSteps | Where-Object { $_ })
+    if (-not $on.Count) { return }
+    foreach ($tool in @(& $KnownToolsPath)) { if ($on -contains $tool.Name) { ConvertTo-ExtraStep $tool } }
+}
+
+function ConvertTo-ExtraStep([hashtable]$Tool) {
+    $step = @{ Name = $Tool.Name; Extra = $true; File = '700-extra'; Run = [scriptblock]::Create($Tool.Run) }
+    foreach ($k in 'Requires', 'Detect', 'Timeout') { if ($Tool[$k]) { $step[$k] = $Tool[$k] } }
+    $step
+}
 
 # Known tools that are on this PC, have no step with the same name, and aren't ignored in settings.
 function Find-StepSuggestions($Steps) {
@@ -12,76 +49,52 @@ function Find-StepSuggestions($Steps) {
     foreach ($tool in @(& $KnownToolsPath)) {
         if ($existing -contains $tool.Name) { continue }
         if ($ignored | Where-Object { $tool.Name -like "*$_*" }) { continue }
-        $found = if ($tool.Detect) {
-            try { [bool](& $tool.Detect) } catch { $false }
-        } else {
-            -not (@($tool.Requires) | Where-Object { -not (Test-Tool $_) })
-        }
-        if ($found) { $tool }
+        if (Test-ToolFound $tool) { $tool }
     }
 }
 
-# Text of a step file for a known tool, in the same format as the files in steps\.
-function New-StepFileText([hashtable]$Tool) {
-    $lines = @(
-        "# Suggested by update.ps1 on $(Get-Date -Format 'yyyy-MM-dd'): $($Tool.Name) was found on this PC."
-        '# To use it, move this file into the steps\ folder (check the commands first).'
-    )
-    if ($Tool.Note) { $lines += "# Note: $($Tool.Note)" }
-    $lines += '@{'
-    $lines += "    Name     = '$($Tool.Name -replace "'", "''")'"
-    if ($Tool.Requires) { $lines += "    Requires = $((@($Tool.Requires) | ForEach-Object { "'$_'" }) -join ', ')" }
-    $lines += '    Run      = {'
-    $lines += ($Tool.Run.Trim() -split "`r?`n" | ForEach-Object { if ($_) { "        $_" } else { '' } })
-    $lines += '    }'
-    $lines += '}'
-    $lines -join "`r`n"
-}
-
-# File names for the drafts: numbered after the last updating step (health checks are 800-899,
-# disk cleanup is 900).
-function Get-SuggestedFileNames($Steps, $Suggestions) {
-    $numbers = @($Steps | ForEach-Object { if ($_.File -match '^(\d+)-') { [int]$Matches[1] } } | Where-Object { $_ -lt 800 })
-    $next = [int](10 * [math]::Floor((($numbers | Measure-Object -Maximum).Maximum) / 10) + 10)
-    foreach ($s in $Suggestions) {
-        $slug = ($s.Name.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')
-        '{0:D3}-{1}.ps1' -f $next, $slug
-        $next += 10
-    }
-}
-
-# Rewrites suggested-steps\ (drafts + README.md) and returns the suggestions not reported before.
-function Update-StepSuggestions([string]$Folder, $Steps, $Suggestions) {
-    if (Test-Path -LiteralPath $Folder) { Remove-Item -LiteralPath $Folder -Recurse -Force }
+# The suggestions that weren't reported before, which are remembered as reported.
+function Select-NewSuggestions($Suggestions) {
     $seenFile = Join-Path $Run.LogRoot 'suggestions-seen.txt'
     $seen = @(if (Test-Path -LiteralPath $seenFile) { Get-Content -LiteralPath $seenFile })
-    if (-not $Suggestions.Count) { return @() }
-
-    New-Item -ItemType Directory -Force -Path $Folder | Out-Null
-    $names = @(Get-SuggestedFileNames $Steps $Suggestions)
-    $readme = @(
-        '# Suggested steps'
-        ''
-        "update.ps1 found these on the PC ($(Get-Date -Format 'yyyy-MM-dd')). Nothing updates them yet."
-        ''
-        'To add one: check the file, then move it into the `steps\` folder. It runs from the next run on.'
-        'To stop a suggestion: add its name to `IgnoredSuggestions` in settings.psd1.'
-        'This folder is rewritten on every run, so move files out before editing them.'
-        ''
-        '| Step | Draft file | Note |'
-        '|---|---|---|'
-    )
-    for ($i = 0; $i -lt $Suggestions.Count; $i++) {
-        $s = $Suggestions[$i]
-        Set-Content -LiteralPath (Join-Path $Folder $names[$i]) -Value (New-StepFileText $s) -Encoding UTF8
-        $readme += "| $($s.Name) | ``$($names[$i])`` | $($s.Note -replace '\|', '\|') |"
-    }
-    Set-Content -LiteralPath (Join-Path $Folder 'README.md') -Value $readme -Encoding UTF8
-
-    $new = @($Suggestions | Where-Object { $seen -notcontains $_.Name })
+    $new = @($Suggestions | Where-Object { $_ -and $seen -notcontains $_.Name })
     if ($new.Count) {
         New-Item -ItemType Directory -Force -Path $Run.LogRoot | Out-Null
         Add-Content -LiteralPath $seenFile -Value ($new | ForEach-Object { $_.Name }) -Encoding UTF8
     }
     $new
+}
+
+# Makes the folder for your own steps, with a file that says how to write one; returns its path. For an installed
+# copy it's in Program Files, where only administrators can change it: steps run as administrator.
+function New-OwnStepsFolder([string]$Root) {
+    $folder = Join-Path $Root $OwnStepsName
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    $how = Join-Path $folder 'How to add a step.txt'
+    if (-not (Test-Path -LiteralPath $how)) {
+        Set-Content -LiteralPath $how -Encoding UTF8 -Value @'
+Steps of your own
+=================
+Each file in this folder whose name ends in .ps1 is a step of every full run. Updates of
+Update Windows leave this folder alone.
+
+Steps run as administrator: only add one that you wrote or that you understand.
+
+An example. Save it as 145-rust.ps1 (the number says when it runs: up to 799 with the updates,
+800-899 with the checks, 900 and up with the cleanup):
+
+    @{
+        Name     = 'Rust'
+        Requires = 'rustup'       # left out on a PC without this program
+        Run      = {
+            rustup update
+            Set-StepNote 'toolchains updated'
+        }
+    }
+
+Try it alone: Update Windows > Update > tick it under Choose steps > Run only these.
+All that a step can have: https://github.com/nikolasil/update-windows#adding-a-step
+'@
+    }
+    $folder
 }

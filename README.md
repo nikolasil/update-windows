@@ -26,7 +26,7 @@ report of what changed. Free, open source, no account.
 - [Reports and alerts](#reports-and-alerts)
 - [Using the code instead](#using-the-code-instead), [command line](#command-line)
 - [Versions](#versions)
-- [Layout](#layout), [suggested steps](#suggested-steps-for-new-tools), [adding a step](#adding-a-step), [tests](#tests)
+- [Layout](#layout), [extra steps](#extra-steps), [adding a step](#adding-a-step), [tests](#tests)
 
 ## Getting started
 
@@ -140,6 +140,7 @@ button to stop it.
 - Update everything, check what would update, run only the ticked steps (or all but them), stop
   the run going on (the step running now stops, the rest are skipped). Each step says in a few words
   what it does (`$StepHelp` in `lib\Menu.ps1`); point at one for when it last ran and how it went.
+- **Extra steps**, **Programs to update yourself** and **Steps of your own**: see [Extra steps](#extra-steps).
 
 **Clean up**
 - **Clean up now**, with the space the cleanup items take up. It says what it deletes and asks first. It also works when the
@@ -381,30 +382,35 @@ Setup 6.7).
 | `lib\Trends.ps1` | `disk-space.csv` and `trends.csv`, their warnings and the charts. |
 | `lib\Alerts.ps1` | Event Log entries, push notifications and the weekly digest. |
 | `lib\Presence.ps1` | Whether someone is using the PC, and the morning summary. |
-| `lib\KnownTools.ps1`, `lib\Discovery.ps1` | Tools the script can suggest steps for, and finding them. |
-| `suggested-steps\` | Created when something new is found: ready-made step files + `README.md`. |
+| `lib\KnownTools.ps1`, `lib\Discovery.ps1` | The extra steps; putting all the steps of a run together. |
+| `my-steps\` | Steps of your own. Made by the menu's **Steps of your own**. |
 | `tests\` | Pester tests and `Invoke-Tests.ps1`. |
 | `PSScriptAnalyzerSettings.psd1`, `.github\workflows\checks.yml` | Lint rules; the tests and the linter for every pull request (after a merge only if the files differ from the tested ones), and the releases. |
 | `update-logs\` | `<step>\<month>\<day>.log`, `Full run\` transcripts, reports, history, data. |
 
-## Suggested steps for new tools
+## Extra steps
 
-(Only for a git clone: an installed copy's steps are in Program Files and replaced by each update.)
+Not every PC has the same programs. Runs update what winget, the Microsoft Store and Chocolatey know, whatever is
+installed, and pass over steps for tools that aren't there. For the rest, the menu has on its **Update** page:
 
-At the end of every run the script looks for tools listed in `lib\KnownTools.ps1` (rustup, pipx,
-Scoop, Go/Cargo tools, Poetry, WSL Linux distributions, Office, Dell/Lenovo/HP driver and BIOS
-updaters, ...) that are installed but have no step. For each one it writes a ready-to-use step file
-to `suggested-steps\` and lists it in the summary.
+- **Extra steps**: steps for tools found on this PC (rustup, pipx, Scoop, Go and Cargo tools, Poetry, WSL Linux
+  systems, Office, Dell, Lenovo and HP drivers, ...), each with a switch. They are off until you switch them on
+  (`ExtraSteps`). When a run finds a tool that has one, the report and the notification say so (`SuggestNewSteps`,
+  `IgnoredSuggestions`).
+- **Programs to update yourself**: programs that winget, the Store and Chocolatey don't know, with a link to the
+  maker's page when the program names one. Games, drivers and Microsoft's own programs are left out.
+- **Steps of your own**: opens the folder `my-steps`, with how to write one (see below). Updates of this tool replace
+  `steps\` but never touch that folder, and uninstalling leaves it there too. In an installed copy only an
+  administrator can change it, because steps run as administrator.
 
-- To accept one: check the file and move it into `steps\`.
-- To silence one: add its name to `IgnoredSuggestions` in `settings.psd1`.
-- To teach it a new tool: add an entry to `lib\KnownTools.ps1`.
+To add an extra step for everyone, add an entry to `lib\KnownTools.ps1` in a pull request, or
+[ask for one](https://github.com/nikolasil/update-windows/issues).
 
 New Pythons need nothing: the pip step finds every installed Python by itself.
 
 ## Adding a step
 
-Create a file in `steps\`; its number decides when it runs. It returns a hashtable:
+Create a file in `my-steps\` (or in `steps\`, for a step that everyone gets); its number decides when it runs. It returns a hashtable:
 
 ```powershell
 # steps\145-rustup.ps1 - updates the Rust toolchain.

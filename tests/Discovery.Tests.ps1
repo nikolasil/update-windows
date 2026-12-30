@@ -1,4 +1,5 @@
-# Suggesting steps for newly installed tools (lib\Discovery.ps1, lib\KnownTools.ps1).
+# The extra steps, your own steps, and programs nothing updates (lib\Discovery.ps1, lib\KnownTools.ps1,
+# lib\helpers\More.ps1).
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
@@ -14,59 +15,151 @@ Describe 'Known tools' {
     It 'none already has a step' {
         $known | Where-Object { $names -contains $_.Name } | Should -BeNullOrEmpty
     }
-    It 'every drafted step file parses' {
-        $bad = foreach ($k in $known) {
-            $tok = $null; $errs = $null
-            [void][System.Management.Automation.Language.Parser]::ParseInput((New-StepFileText $k), [ref]$tok, [ref]$errs)
-            if ($errs.Count) { $k.Name }
+    It 'each says what it updates, and turns into a step' {
+        foreach ($k in $known) {
+            $k.Help | Should -Not -BeNullOrEmpty -Because $k.Name
+            $step = ConvertTo-ExtraStep $k
+            $step.Run | Should -BeOfType [scriptblock]
+            Get-StepHelp $step.Name $step.File | Should -Be 'An extra step you switched on'
         }
-        $bad | Should -BeNullOrEmpty
     }
 }
 
-Describe 'Suggestions' {
+Describe 'Extra steps' {
     BeforeAll {
         # A fake catalog: one tool present, one missing, one ignored, one that already has a step, one detected.
         $fakeCatalog = Join-Path $TestTemp 'FakeTools.ps1'
         Set-Content $fakeCatalog -Value @'
-@{ Name = 'Fake present'; Requires = 'cmd'; Run = "cmd /c echo hi`nSet-StepNote 'ok'"; Note = 'Has a | pipe' }
-@{ Name = 'Fake missing'; Requires = 'no-such-tool-xyz'; Run = 'x' }
-@{ Name = 'Fake ignored'; Requires = 'cmd'; Run = 'x' }
-@{ Name = 'winget apps'; Requires = 'cmd'; Run = 'x' }
-@{ Name = 'Fake detected'; Detect = { $true }; Run = 'x' }
+@{ Name = 'Fake present'; Help = 'h'; Requires = 'cmd'; Run = "cmd /c echo hi`nSet-StepNote 'ok'"; Note = 'Mind this' }
+@{ Name = 'Fake missing'; Help = 'h'; Requires = 'no-such-tool-xyz'; Run = 'x' }
+@{ Name = 'Fake ignored'; Help = 'h'; Requires = 'cmd'; Run = 'x' }
+@{ Name = 'winget apps'; Help = 'h'; Requires = 'cmd'; Run = 'x' }
+@{ Name = 'Fake detected'; Help = 'h'; Detect = { $true }; Run = 'x' }
+@{ Name = 'Fake undetected'; Help = 'h'; Detect = { throw 'no' }; Run = 'x' }
 '@
         $realCatalog = $KnownToolsPath
         $KnownToolsPath = $fakeCatalog
         $Run.Settings.IgnoredSuggestions = @('ignored')
-        $folder = Join-Path $TestTemp 'suggested-steps'
         $sugg = @(Find-StepSuggestions $AllSteps)
     }
+    AfterEach { $Run.Settings.ExtraSteps = @() }
     AfterAll { $KnownToolsPath = $realCatalog; $Run.Settings.IgnoredSuggestions = @() }
 
     It 'only present, not-ignored, step-less tools are suggested' {
         @($sugg | ForEach-Object Name) | Should -Be @('Fake present', 'Fake detected')
     }
     It 'only suggestions not seen before count as new' {
-        @(Update-StepSuggestions $folder $AllSteps $sugg) | Should -HaveCount 2
-        @(Update-StepSuggestions $folder $AllSteps $sugg) | Should -HaveCount 0
+        @(Select-NewSuggestions $sugg) | Should -HaveCount 2
+        @(Select-NewSuggestions $sugg) | Should -HaveCount 0
+        @(Select-NewSuggestions @()) | Should -HaveCount 0
     }
-    It 'a draft gets a step number before the health checks and disk cleanup' {
-        $draft = Get-ChildItem $folder -Filter '*fake-present.ps1'
-        $draft.Name | Should -Match '^\d{3}-'
-        [int]$draft.Name.Substring(0, 3) | Should -BeLessThan 800
+    It 'none runs until it is switched on' {
+        @(Get-AllSteps $RepoRoot | Where-Object { $_.Extra }) | Should -BeNullOrEmpty
     }
-    It 'the README escapes pipes in notes' {
-        Get-Content (Join-Path $folder 'README.md') -Raw | Should -Match 'Has a \\\| pipe'
-    }
-    It 'a draft loads and runs as a step' {
-        $def = & (Get-ChildItem $folder -Filter '*fake-present.ps1').FullName
-        $def.Run | Should -BeOfType [scriptblock]
-        Invoke-Step $def 6>&1 | Out-Null
+    It 'one that is switched on runs after the updates and before the checks' {
+        $Run.Settings.ExtraSteps = @('Fake present', 'winget apps', 'not known')
+        $all = @(Get-AllSteps $RepoRoot)
+        @($all | Where-Object { $_.Extra } | ForEach-Object { $_.Name }) | Should -Be @('Fake present')
+        $at = [array]::IndexOf(@($all | ForEach-Object { $_.Name }), 'Fake present')
+        [int]$all[$at - 1].File.Substring(0, 3) | Should -BeLessThan 800
+        [int]$all[$at + 1].File.Substring(0, 3) | Should -BeGreaterOrEqual 800
+        @($all | Where-Object { -not $_.Extra } | ForEach-Object { $_.Name }) | Should -Be @($AllSteps | ForEach-Object { $_.Name })
+        Invoke-Step $all[$at] 6>&1 | Out-Null
         $Run.Results['Fake present'] | Should -Be 'OK'
         $Run.Notes['Fake present'] | Should -Be 'ok'
     }
-    It 'the folder is removed when nothing is left to suggest' {
-        [void](Update-StepSuggestions $folder $AllSteps @())
-        Test-Path $folder | Should -BeFalse
+    It 'one whose tool is gone is left out, and says why' {
+        $Run.Settings.ExtraSteps = @('Fake missing', 'Fake undetected')
+        @(Get-ExtraSteps | ForEach-Object { Get-StepSkipReason $_ }) | Should -Be @('no-such-tool-xyz is not installed', 'not found on this PC')
+    }
+    It 'finds the tools on this PC for the window' {
+        @(Find-KnownTools $fakeCatalog $null) | Should -Be @('Fake present', 'Fake ignored', 'winget apps', 'Fake detected')
+    }
+}
+
+Describe 'Steps of your own' {
+    BeforeAll {
+        $root = Join-Path $TestTemp 'own'
+        New-Item -ItemType Directory -Force "$root\steps" | Out-Null
+        Set-Content "$root\steps\100-one.ps1" "@{ Name = 'One'; Run = { } }`n@{ Name = 'One b'; Run = { } }"
+        Set-Content "$root\steps\900-last.ps1" "@{ Name = 'Last'; Run = { } }"
+    }
+    It 'needs no folder' { @(Get-AllSteps $root | ForEach-Object { $_.Name }) | Should -Be @('One', 'One b', 'Last') }
+    It 'makes the folder with how to write one, and keeps what is in it' {
+        $folder = New-OwnStepsFolder $root
+        $how = Join-Path $folder 'How to add a step.txt'
+        $text = Get-Content $how -Raw
+        $text | Should -BeLike '*Requires = *'
+        # The example in it is a step that loads.
+        $example = [regex]::Match($text, '(?ms)^    @\{.*?^    \}').Value
+        (& ([scriptblock]::Create($example))).Name | Should -Be 'Rust'
+        Set-Content $how 'mine'
+        [void](New-OwnStepsFolder $root)
+        Get-Content $how | Should -Be 'mine'
+    }
+    It 'puts each where its number says, and one without a number with the updates' {
+        Set-Content "$root\my-steps\050-early.ps1" "@{ Name = 'Early'; Run = { } }"
+        Set-Content "$root\my-steps\zzz.ps1" "@{ Name = 'Mine'; Run = { } }"
+        Set-Content "$root\my-steps\950-end.ps1" "@{ Name = 'End'; Run = { } }"
+        $all = @(Get-AllSteps $root)
+        @($all | ForEach-Object { $_.Name }) | Should -Be @('Early', 'One', 'One b', 'Mine', 'Last', 'End')
+        Get-StepHelp 'Mine' $all[3].File $all[3].Own | Should -Be 'A step of your own (my-steps\zzz.ps1)'
+        Get-StepNames $root | Should -Be @('Early', 'One', 'One b', 'Mine', 'Last', 'End')
+    }
+    It 'passes over one that has a mistake or a name that is taken, and says so' {
+        Set-Content "$root\my-steps\960-bad.ps1" '@{ Name = '
+        Set-Content "$root\my-steps\970-twice.ps1" "@{ Name = 'One'; Run = { } }"
+        $said = @(Get-AllSteps $root 6>&1 | Where-Object { $_ -is [Management.Automation.InformationRecord] } | ForEach-Object { "$_" })
+        $said -match '^my-steps\\960-bad\.ps1 couldn''t be loaded' | Should -Not -BeNullOrEmpty
+        $said -match "^my-steps\\970-twice\.ps1: there is a step named 'One' already" | Should -Not -BeNullOrEmpty
+    }
+    It 'survives an update of the program' {
+        $iss = Get-Content "$RepoRoot\installer\setup.iss" -Raw
+        $iss | Should -Match "Folders = 'lib,steps';"
+        $iss | Should -Not -Match 'my-steps'
+    }
+}
+
+Describe 'Programs to update yourself' {
+    BeforeAll {
+        function New-Program([string]$Name, [hashtable]$More = @{}) {
+            $p = @{ Id = $Name; Name = $Name; Version = '1'; Publisher = 'Someone'; Folder = ''; Uninstall = ''; Site = ''; Part = $false }
+            foreach ($k in $More.Keys) { $p[$k] = $More[$k] }
+            [pscustomobject]$p
+        }
+    }
+    It 'takes what winget has no package for, by its registry key' {
+        $dots = [char]0x2026
+        $rows = @([pscustomobject]@{ Id = 'ARP\Machine\X64\{ABC}' }, [pscustomobject]@{ Id = "ARP\User\X86\A long na$dots" }, [pscustomobject]@{ Id = 'Mozilla.Firefox' }, [pscustomobject]@{ Id = 'MSIX\Some.App' })
+        Get-UnmatchedIds $rows | Should -Be @('{ABC}', "A long na$dots")
+        $programs = @((New-Program 'Corel' @{ Id = '{abc}' }), (New-Program 'A long name that is cut'), (New-Program 'Firefox'))
+        @(Select-UnmanagedPrograms $programs (Get-UnmatchedIds $rows) @() | ForEach-Object Name) | Should -Be @('A long name that is cut', 'Corel')
+    }
+    It 'leaves out games, drivers, parts of other programs, web apps, Microsoft and Chocolatey ones' {
+        $programs = @(
+            New-Program 'Photo Tool'
+            New-Program 'Stray' @{ Uninstall = 'steam://uninstall/1' }
+            New-Program 'Realtek Audio Driver'
+            New-Program 'AMD Chipset Software'
+            New-Program 'Some Runtime 5'
+            New-Program 'Update for Tool' @{ Part = $true }
+            New-Program 'Visual Thing' @{ Publisher = 'Microsoft Corporation' }
+            New-Program 'Paint.NET 5.1'
+            New-Program 'Screwdriver Shop'
+            New-Program 'YouTube' @{ Publisher = 'Google\Chrome' }
+            New-Program 'Update Windows' @{ Publisher = 'nikolasil' }
+            New-Program 'BlueStacks Services'
+            New-Program 'GBT_RGB_Sync 26.1'
+        )
+        @(Select-UnmanagedPrograms $programs @($programs | ForEach-Object Id) @('paint.net.install', 'git') | ForEach-Object Name) | Should -Be @('Photo Tool', 'Screwdriver Shop')
+    }
+    It 'takes only the address of a web page' {
+        foreach ($good in 'https://example.com', 'http://www.example.co.uk/a/b?x=1') { Test-WebAddress $good | Should -BeTrue -Because $good }
+        foreach ($bad in '', 'example.com', 'file:///c:/x.exe', 'https://a.com" /select', "https://a.com`nx", 'ms-settings:about', '\\server\x', 'https://localhost') { Test-WebAddress $bad | Should -BeFalse -Because $bad }
+    }
+    It 'says so when winget has no list' {
+        Mock Test-Tool { $true }
+        Mock Get-WingetInstalled { 'broken' }
+        { Get-UnmanagedPrograms $null } | Should -Throw "*couldn't list*"
     }
 }

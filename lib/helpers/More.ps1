@@ -1,0 +1,72 @@
+# What this PC has that runs don't update: tools with an extra step (lib\KnownTools.ps1), and programs that
+# neither winget, the Store nor Chocolatey knows. For the menu's windows and lib\Discovery.ps1.
+
+# Whether a known tool is on this PC (its Detect, or else all the commands in Requires).
+function Test-ToolFound([hashtable]$Tool) {
+    if ($Tool.Detect) { return $(try { [bool](& $Tool.Detect) } catch { $false }) }
+    -not (@($Tool.Requires) | Where-Object { -not (Test-Tool $_) })
+}
+
+# The names of the tools in the catalog $Path that are on this PC. $Stop: a CancellationToken.
+function Find-KnownTools([string]$Path, $Stop) {
+    foreach ($tool in @(& $Path)) {
+        if ($Stop -and $Stop.IsCancellationRequested) { return }
+        if (Test-ToolFound $tool) { $tool.Name }
+    }
+    $global:LASTEXITCODE = 0
+}
+
+# The installed programs as Windows lists them: Id (its registry key's name), Name, Version, Publisher, Folder,
+# Uninstall, Site (the maker's page, when the program names one) and Part (belongs to another program, or is an update of one).
+function Get-ListedPrograms {
+    $keys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    foreach ($p in @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and -not $_.SystemComponent })) {
+        $site = @($p.URLUpdateInfo, $p.URLInfoAbout, $p.HelpLink | Where-Object { Test-WebAddress $_ })[0]
+        [pscustomobject]@{
+            Id = "$($p.PSChildName)"; Name = "$($p.DisplayName)".Trim(); Version = "$($p.DisplayVersion)"; Publisher = "$($p.Publisher)".Trim()
+            Folder = "$($p.InstallLocation)".Trim('"', ' '); Uninstall = "$($p.UninstallString)"; Site = "$site"
+            Part = [bool]($p.ParentKeyName -or $p.ReleaseType)
+        }
+    }
+}
+
+# Whether a text is a web page's address and nothing more: any program can write these.
+function Test-WebAddress([string]$Text) { $Text -match '^https?://[\w.-]+\.[a-z]{2,}(:\d+)?(/[^\s"''<>|^`]*)?\z' }
+
+# The programs that winget can't match to a package, as it lists them ($Rows: ConvertFrom-WingetTable of "winget
+# list"): the names of their registry keys. A long one is cut off, and ends in an ellipsis.
+function Get-UnmatchedIds($Rows) { @($Rows | Where-Object { "$($_.Id)" -match '^ARP\\[^\\]+\\[^\\]+\\(.+)$' } | ForEach-Object { $_.Id -replace '^ARP\\[^\\]+\\[^\\]+\\' }) }
+
+# The programs in $Programs (Get-ListedPrograms) you have to keep up to date yourself, by name. Left out: what winget
+# knows ($Unmatched: Get-UnmatchedIds) or Chocolatey does ($Choco: package names), games (their launcher updates them),
+# Microsoft's own programs, drivers and runtimes (Windows Update, or the program they came with), and other parts of programs.
+function Select-UnmanagedPrograms($Programs, [string[]]$Unmatched, [string[]]$Choco) {
+    $plain = { param($t) ("$t" -replace '\.(install|portable)$').ToLowerInvariant() -replace '[^a-z0-9]' }
+    $packages = @($Choco | ForEach-Object { & $plain $_ } | Where-Object { $_.Length -ge 4 })
+    $cut = @($Unmatched | Where-Object { $_ -match '\u2026$' } | ForEach-Object { $_.TrimEnd([char]0x2026) })
+    @(foreach ($p in @($Programs)) {
+        $id = $p.Id
+        if ($Unmatched -notcontains $id -and -not @($cut | Where-Object { $id.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { continue }
+        if ($p.Part -or $p.Publisher -match '^Microsoft\b' -or (Get-GameLauncher $p) -or (Test-UnusedAppIgnored $p.Name @())) { continue }
+        if ($p.Name -match '(?i)\bdrivers?\b|\bchipset\b|\bfirmware\b|\(KB\d+\)') { continue }
+        # Parts of another program (services, libraries), websites that Chrome or Edge keeps as an app, and this tool.
+        if ($p.Name -match '(?i)services?( bundle)?$|\blibrary$|^[A-Za-z]+_|wireless bluetooth|^Microsoft Windows\b') { continue }
+        if ($p.Publisher -match '^(Google\\Chrome|Microsoft\\Edge)$' -or ($p.Name -eq 'Update Windows' -and $p.Publisher -eq 'nikolasil')) { continue }
+        $name = & $plain $p.Name
+        if (@($packages | Where-Object { $name.StartsWith($_) }).Count) { continue }
+        $p
+    }) | Sort-Object Name -Unique
+}
+
+# The programs on this PC you have to keep up to date yourself (Select-UnmanagedPrograms). $Stop: a CancellationToken.
+function Get-UnmanagedPrograms($Stop) {
+    if (-not (Test-Tool winget)) { throw 'winget is not there. Open the Microsoft Store and update App Installer: winget is part of it.' }
+    $rows = @(ConvertFrom-WingetTable (Get-WingetInstalled))
+    if (-not $rows.Count) { throw "winget couldn't list the installed programs. Try again in a minute." }
+    if ($Stop -and $Stop.IsCancellationRequested) { return }
+    $choco = @(if (Test-Tool choco) { choco list --limit-output 2>$null | ForEach-Object { ("$_" -split '\|')[0] } })
+    $global:LASTEXITCODE = 0
+    Select-UnmanagedPrograms @(Get-ListedPrograms) (Get-UnmatchedIds $rows) $choco
+}

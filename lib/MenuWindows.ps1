@@ -547,6 +547,119 @@ function Show-StartupApps {
     $null
 }
 
+# ----- Extra steps -----
+
+# The extra steps window: a New-UiListWindow with ApplyButton (on once a switch was changed); each row's Data is
+# @{ Name; On } (On: as it's saved).
+function New-ExtraStepsForm {
+    $ui = New-UiListWindow -Title 'Extra steps' -Switches -Width 860 -Height 560 -Columns @(
+        @{ Title = 'Step'; Width = 240 }
+        @{ Title = 'What it updates'; Width = '*' })
+    $ui.Summary.Text = 'Things this PC has that runs can update too. Switch on the ones you want: every full run then updates them.'
+    $ui.Empty.Text = 'Looking at what this PC has...'
+    $ui.ApplyButton = Add-UiBarButton $ui 'Apply' -Accent
+    Set-ButtonTip $ui.ApplyButton 'Saves what you switched, for the next run'
+    $ui.CountText = {
+        $n = @(Get-ExtraStepChanges $Ui.Rows).Count
+        $Ui.ApplyButton.IsEnabled = $n -gt 0
+        $Ui.CountNote.Text = if ($n) { 'Close without Apply changes nothing.' }
+        if ($n) { "$(Format-Count $n 'change') to apply" }
+    }
+    $ui.ApplyButton.IsEnabled = $false
+    Set-FirstFocus $ui $ui.List
+    $ui
+}
+
+# Fills it. $Tools: the known ones; $Found: the names of those on this PC; $On: the names switched on.
+function Set-ExtraStepsView($Ui, $Tools, [string[]]$Found, [string[]]$On) {
+    $shown = @($Tools | Where-Object { $Found -contains $_.Name -or $On -contains $_.Name })
+    $Ui.Empty.Text = "Nothing more: runs already update all the tools they found on this PC.`nThey look for new ones at every run."
+    $Ui.Note.Text = if ($shown.Count) { "Most of these couldn't be tested on a real PC yet: after switching one on, look at the first run's report. They run as administrator, like every step." }
+    Set-UiRows $Ui @(foreach ($t in $shown) {
+        $isOn = $On -contains $t.Name
+        $text = "$($t.Help)$(if ($Found -notcontains $t.Name) { ' (not found on this PC now)' })"
+        New-UiRow @($t.Name, $text) -Data @{ Name = $t.Name; On = $isOn } -Ticked:$isOn -Tip $(if ($t.Note) { "$text. $($t.Note)" } else { $text })
+    })
+}
+
+function Get-ExtraStepChanges($Rows) { @(@($Rows) | Where-Object { $_ -and [bool]$_.Ticked -ne [bool]$_.Data.On }) }
+
+function Show-ExtraSteps([string]$Root) {
+    $ui = New-ExtraStepsForm
+    # What a step file does already isn't offered.
+    $have = @(Get-AllSteps $Root | Where-Object { -not $_.Extra } | ForEach-Object { $_.Name })
+    $tools = @(& $KnownToolsPath | Where-Object { $have -notcontains $_.Name })
+    $box = @{ Found = @() }
+    Add-UiHandler $ui.Window 'ContentRendered' {
+        if ($ui.Looked) { return }   # it comes again for "Closing..."
+        $ui.Looked = $true
+        $box.Found = @(Invoke-UiJob $ui 'Find-KnownTools' @{ Path = $KnownToolsPath })
+        Set-ExtraStepsView $ui $tools $box.Found @($Run.Settings.ExtraSteps)
+    } 'Extra steps'
+    Add-UiHandler $ui.ApplyButton 'Click' {
+        $n = @(Get-ExtraStepChanges $ui.Rows).Count
+        # Names that aren't in the list (typed in the settings) stay.
+        $listed = @($ui.Rows | ForEach-Object { $_.Data.Name })
+        $on = @($Run.Settings.ExtraSteps | Where-Object { $_ -and $listed -notcontains $_ }) + @($ui.Rows | Where-Object { $_.Ticked } | ForEach-Object { $_.Data.Name })
+        try { $Run.Settings.ExtraSteps = @(Add-LocalSettingItems $Root 'ExtraSteps' $on -Replace) }
+        catch { Show-MenuMessage $ui "Couldn't save the settings: $_" 'Error'; return }
+        Set-ExtraStepsView $ui $tools $box.Found $on
+        Show-MenuMessage $ui "Saved $(Format-Count $n 'change'). It counts from the next run."
+    } 'Extra steps'
+    [void](Show-UiWindow $ui)
+    $null
+}
+
+# ----- Programs to update yourself -----
+
+# The window: a New-UiListWindow with SiteButton (on while a program with a page is picked); each row's Data is the
+# program (Get-UnmanagedPrograms).
+function New-UnmanagedForm {
+    $ui = New-UiListWindow -Title 'Programs to update yourself' -Width 940 -Height 640 -Columns @(
+        @{ Title = 'Program'; Width = '*' }
+        @{ Title = 'Version'; Width = 150 }
+        @{ Title = 'Made by'; Width = 220 }
+        @{ Title = "Maker's page"; Width = 200 })
+    $ui.Empty.Text = 'Asking winget what it knows. This takes a few seconds...'
+    $ui.SiteButton = Add-UiBarButton $ui "Open the maker's page"
+    $ui.SiteButton.IsEnabled = $false
+    Set-ButtonTip $ui.SiteButton 'Opens the page the program itself names, in your browser'
+    Add-UiHandler $ui.List 'SelectionChanged' { param($Source) $row = $Source.SelectedItem; (Get-UiRoot $Source).SiteButton.IsEnabled = [bool]($row -and $row.Data.Site) } 'Programs to update yourself'
+    Set-FirstFocus $ui $ui.List
+    $ui
+}
+
+function Set-UnmanagedView($Ui, $Programs) {
+    $all = @($Programs | Where-Object { $_ })
+    $Ui.Summary.Text = if ($all.Count) { "Runs can't update $(if ($all.Count -eq 1) { 'this program' } else { "these $($all.Count) programs" }): winget, the Store and Chocolatey don't know them. Some update themselves; look in the others now and then." }
+    $Ui.Empty.Text = 'Nothing here: runs can update every program they found.'
+    $Ui.Note.Text = if ($all.Count) { "Left out: games (their launcher updates them), drivers, and Microsoft's own programs. Double-click one to open its maker's page." }
+    Set-UiRows $Ui @(foreach ($p in $all) {
+        $page = if ($p.Site) { ([uri]$p.Site).Host -replace '^www\.' } else { '' }
+        New-UiRow @($p.Name, $p.Version, $p.Publisher, $page) -Data $p -Tip $(if ($p.Site) { "$($p.Name)`n$($p.Site)" } else { $p.Name })
+    })
+}
+
+function Open-ProgramSite($Row) { if ($Row -and (Test-WebAddress $Row.Data.Site)) { Open-AsUser $Row.Data.Site } }
+
+function Show-UnmanagedPrograms {
+    $ui = New-UnmanagedForm
+    Add-UiHandler $ui.Window 'ContentRendered' {
+        if ($ui.Looked) { return }   # it comes again for "Closing..."
+        $ui.Looked = $true
+        try { Set-UnmanagedView $ui @(Invoke-UiJob $ui 'Get-UnmanagedPrograms' @{}) }
+        catch { $ui.Empty.Text = "Couldn't look: $($_.Exception.GetBaseException().Message)" }
+    } 'Programs to update yourself'
+    Add-UiHandler $ui.SiteButton 'Click' { Open-ProgramSite $ui.List.SelectedItem } 'Programs to update yourself'
+    Add-UiHandler $ui.List 'MouseDoubleClick' {
+        param($Source, $E)
+        $item = [Windows.Controls.ItemsControl]::ContainerFromElement($Source, $E.OriginalSource)
+        if ($item -is [Windows.Controls.ListViewItem]) { Open-ProgramSite $item.Content }
+    } 'Programs to update yourself'
+    [void](Show-UiWindow $ui)
+    $null
+}
+
 # ----- Reinstalling apps from a run's lists -----
 
 # The reinstall window: a New-TextWindow with RunBox, SameBox, Sources (a panel with a check box per

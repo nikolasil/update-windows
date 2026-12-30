@@ -57,6 +57,10 @@
     # Steps to never run. Parts of names work too, e.g. @('Docker', 'Disk cleanup').
     DisabledSteps            = @()
 
+    # Extra steps to run too, by their whole name, e.g. @('Scoop apps', 'Microsoft Office'). The menu (Update >
+    # Extra steps) lists the ones for what this PC has, each with a switch; all are in lib\KnownTools.ps1.
+    ExtraSteps               = @()
+
     # Windows Update: leave out driver updates (e.g. when it keeps offering an old graphics driver),
     # and particular updates by KB number, e.g. @('KB5034441').
     WindowsUpdateSkipDrivers = $false
@@ -256,8 +260,8 @@
 
     # ----- Suggestions -----
 
-    # Look for newly installed tools that could be updated too (e.g. rustup, pipx, Scoop),
-    # draft a step for each in the suggested-steps folder, and mention new ones in the notification.
+    # Look for newly installed tools that an extra step could update too (e.g. rustup, pipx, Scoop), and
+    # mention new ones in the notification.
     SuggestNewSteps          = $true
 
     # Suggestions you don't want, by name (parts work too), e.g. @('Azure CLI', 'Conda').
