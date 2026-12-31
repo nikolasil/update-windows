@@ -1,4 +1,4 @@
-# What is using the disk space. Changes nothing. Measuring the folders takes a minute or two.
+# What is using the disk space. Changes nothing. Measuring the folders takes 10 to 30 seconds on an SSD.
 # - TrackFolderGrowth: measures the folders on every local drive (two levels deep) and lists those
 #   that grew by FolderGrowthMinGB or more since the last run. A drop in free space then says
 #   where the space went. The sizes are kept in update-logs\state\folder-sizes.json.
@@ -71,10 +71,10 @@
             New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
             # Keep drives not measured this time (e.g. an unplugged one) for when they're back.
             foreach ($k in $old.Keys) { if (-not $new.ContainsKey($k)) { $new[$k] = $old[$k] } }
-            @{ Run = (Get-Date -Format 's'); Drives = $new } | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $sizesPath -Encoding UTF8
+            @{ Run = (Get-Date -Format 's'); Drives = $new } | ConvertTo-Json -Depth 4 -Compress | ForEach-Object { Write-FileSafely $sizesPath $_ }
             # For update.ps1: a drop in free space names the folders that grew.
             @{ Run = (Get-Date -Format 's'); Grown = @($grown | ForEach-Object { @{ Path = $_.Path; GB = [math]::Round($_.Bytes / 1GB, 1) } }) } |
-                ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $stateDir 'folder-growth.json') -Encoding UTF8
+                ConvertTo-Json -Depth 4 | ForEach-Object { Write-FileSafely (Join-Path $stateDir 'folder-growth.json') $_ }
 
             if (-not $old.Count) { $notes += 'folder sizes saved; the next run shows what grew' }
             elseif ($grown.Count) {
