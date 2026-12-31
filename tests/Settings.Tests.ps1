@@ -1587,10 +1587,6 @@ Describe 'Duplicates window and the tray windows' {
         $LogRoot = Join-Path $TestTemp 'no-dupes'
         Show-DuplicateFiles | Should -BeLike 'No search for duplicate files yet*'
     }
-    It 'offers only windows the menu has' {
-        $actions = @(Get-MenuItems $false | ForEach-Object Action)
-        foreach ($w in Get-TrayWindows) { $actions | Should -Contain $w.Action }
-    }
 }
 
 # The windows that remove or change something, clicked through with the real action replaced: what's

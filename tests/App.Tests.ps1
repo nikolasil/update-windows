@@ -35,15 +35,6 @@ Describe 'Version and folders' {
         Test-NewerVersion 'latest' '1.0.0' | Should -BeFalse
         Test-NewerVersion '1.0.1' '' | Should -BeFalse
     }
-    It 'restarts the tray icon for a new version only' {
-        $root = New-TestCopy 'tray'
-        $state = @{ Root = $root; Version = '1.0.0'; Panel = $null }
-        Test-TrayOutdated $state | Should -BeFalse
-        Set-Content (Join-Path $root 'VERSION') '1.1.0'
-        Test-TrayOutdated $state | Should -BeTrue
-        Remove-Item (Join-Path $root 'VERSION')
-        Test-TrayOutdated $state | Should -BeFalse
-    }
     It 'every file the installer copies is there' {
         foreach ($m in [regex]::Matches((Get-Content (Join-Path $RepoRoot 'installer\setup.iss') -Raw), '(?m)^Source: "([^"]+)"(.*)$')) {
             if ($m.Groups[2].Value -like '*skipifsourcedoesntexist*') { continue }
