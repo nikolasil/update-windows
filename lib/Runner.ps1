@@ -482,7 +482,7 @@ function Invoke-RunPlan($Plan, [int]$Slots = 4, [scriptblock]$OnStart) {
     try {
         if ($runner) {
             Write-Host ""
-            Write-Host "Running $($Plan.Count) steps, up to $Slots at a time..." -ForegroundColor Cyan
+            Write-Host "Running the steps, up to $Slots at a time..." -ForegroundColor Cyan
             $runner.Begin()
         }
         $checked = [Diagnostics.Stopwatch]::StartNew()

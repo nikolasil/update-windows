@@ -1,5 +1,4 @@
 # Updates modules installed from the PowerShell Gallery, except those in KeepPackages.
-# Runs before Windows Update so PSWindowsUpdate is current when that step uses it.
 @{
     Name = 'PowerShell modules'
     Phase = 'update'

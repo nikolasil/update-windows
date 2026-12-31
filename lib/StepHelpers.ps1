@@ -344,7 +344,7 @@ function Get-NodeSkipReason {
     $null
 }
 
-# Splatting parameters for PSWindowsUpdate's Get-/Install-WindowsUpdate from the settings
+# Which Windows updates to leave out, from the settings
 # (WindowsUpdateSkipDrivers, WindowsUpdateSkipKBs). BrowseOnly: what Windows lists under 'Optional updates'
 # (previews, some drivers); it installs those only when you ask, and so do runs.
 function Get-WindowsUpdateFilter {

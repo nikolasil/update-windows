@@ -3,6 +3,23 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.11.0
+
+- **Runs are much shorter: steps that don't get in each other's way now run at the same time.** Nothing is installed before
+  the restore point, the driver backup and the list of apps are done, two installers never run at once, and the cleanup
+  still comes last. Your own steps run alone, as before.
+- **New setting "Steps at the same time"** instead of the one for checks: automatic, or 1 for one after another. It's
+  at most 2 on battery, or while you use the PC during a scheduled run.
+- **Stopping a step, or its time limit, ends only what that step started**, and a step that crashes doesn't end the run.
+- **Windows is searched for updates once per run** instead of twice. The PSWindowsUpdate module isn't needed any more; if you
+  have it, it stays (`Uninstall-Module PSWindowsUpdate` removes it).
+- **Faster on an SSD**: measuring folders takes about a third of the time, and deleting old temp files less than half. After a big
+  cleanup, writing down what was removed takes under a second, and no longer close to a GB of memory.
+- The run's window says it's done as soon as the report is there, and History shows how long a run really took.
+- Windows updates that only wait for a restart are said as such, and their errors come in plain words.
+- A cleanup that is stopped halfway leaves a list of what it had removed.
+- Duplicate files over 2 GB are found too: they were skipped without a word. Folder sizes count files with very long paths.
+
 ## 1.10.0
 
 - **A run no longer ends halfway because a window was reading its progress** at that moment. If an error does end one, it
