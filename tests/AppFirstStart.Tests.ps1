@@ -1,11 +1,11 @@
-# The page of the first time (launcher\FirstStart.cs), beside the one of lib\FirstStart.ps1. What it does is in App.Tests.ps1.
+# The page of the first time (launcher\FirstStart.cs). What it does is in App.Tests.ps1.
 
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'The program calls the answers from its own code')]
 param()
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
-    Initialize-Ui
+    Add-WindowTypes
     Add-AppCode
     $Ui = [UpdateWindowsApp.Ui]; $Engine = [UpdateWindowsApp.Engine]; $Message = [UpdateWindowsApp.Message]
     $Ui::OffScreen = $true; [UpdateWindowsApp.HostWindow]::Quick = $true
@@ -39,21 +39,26 @@ AfterAll {
 
 Describe 'The program''s first page' {
     BeforeEach { $global:Said = $null; $global:Chosen = $null; $global:Fails = $null }
-    It 'says the same as before: <Case>' -ForEach @(
-        @{ Case = 'a new PC'; With = @{} }
-        @{ Case = 'every day, waking the PC'; With = @{ Days = [string[]](1..7); Wakes = $true } }
-        @{ Case = 'another copy'; With = @{ Other = 'C:\Old one'; Days = [string[]]@('Mon', 'Fri') } }
-        @{ Case = 'someone else''s schedule'; With = @{ Choices = @{ Owner = 'Anna'; Schedule = $false } } }
-        @{ Case = 'another account''s password'; With = @{ Choices = @{ WrongAccount = $true; Schedule = $false; Tray = $false } } }
+    It 'offers what fits: <Case>' -ForEach @(
+        @{ Case = 'a new PC'; With = @{}; Says = "Every Mon at 03:00, while you're signed in. *"; Off = '' }
+        @{ Case = 'every day, waking the PC'; With = @{ Days = [string[]](1..7); Wakes = $true }; Says = "Every day at 03:00, while you're signed in, also when the PC sleeps (it wakes it). *"; Off = '' }
+        @{ Case = 'another copy'; With = @{ Other = 'C:\Old one'; Days = [string[]]@('Mon', 'Fri') }; Says = 'Every Mon, Fri at 03:00, *'; Off = '' }
+        @{ Case = 'someone else''s schedule'; With = @{ Choices = @{ Owner = 'Anna'; Schedule = $false } }; Says = 'Anna already has this PC updated by itself. That is enough for the whole PC.'; Off = 'Schedule' }
+        @{ Case = 'another account''s password'; With = @{ Choices = @{ WrongAccount = $true; Schedule = $false; Tray = $false } }; Says = '*'; Off = 'Schedule Tray Desktop' }
     ) {
         New-Found @With
         Open-Page
-        $old = New-FirstStartForm $Found.Choices $Settings1 $Found.Other -Dark:$false
         try {
-            Get-TestTexts $page.Root | Should -Be @(Get-TestTexts $old.Window.Content)
-            foreach ($k in 'Bring', 'Schedule', 'Tray', 'Desktop', 'Pip', 'Bin') { "$k $($page.$k.IsChecked) $($page.$k.IsEnabled)" | Should -Be "$k $($old.$k.IsChecked) $($old.$k.IsEnabled)" }
+            $texts = @(Get-TestTexts $page.Root)
+            $texts[0] | Should -Be 'Welcome to Update Windows'
+            foreach ($t in 'Run by itself', 'Icon by the clock', 'Desktop shortcut', 'Update all Python packages', 'Empty old things from the Recycle Bin') { $texts | Should -Contain $t }
+            $texts[[array]::IndexOf($texts, 'Run by itself') + 1] | Should -BeLike $Says
+            if ($Found.Choices.WrongAccount) { $texts | Should -Contain (Get-OtherAccountText) }
+            [bool]$page.Bring | Should -Be ([bool]$Found.Other)
+            if ($Found.Other) { $page.Bring.IsChecked | Should -BeTrue; $texts -join ' ' | Should -BeLike '*Copies them from C:\Old one.*' }
+            foreach ($k in 'Schedule', 'Tray', 'Desktop', 'Pip', 'Bin') { "$k $($page.$k.IsChecked) $($page.$k.IsEnabled)" | Should -Be "$k $([bool]$Found.Choices[$k]) $($k -notin ($Off -split ' '))" }
             "$($page.StartButton.Content) $($page.StartButton.IsDefault) $($page.CloseButton.Content) $($page.CloseButton.IsCancel)" | Should -Be 'Continue True Not now True'
-        } finally { $old.Window.Close(); $page.Close(); [void](Wait-App $shown) }
+        } finally { $page.Close(); [void](Wait-App $shown) }
     }
     It 'does what was chosen, and is answered then' {
         New-Found -Other 'C:\Old'

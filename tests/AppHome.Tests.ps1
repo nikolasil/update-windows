@@ -35,14 +35,6 @@ BeforeAll {
     }
     function Get-HealthText($h) { if ($h) { "$([double]$h.Score) $($h.When): $(@($h.Parts | ForEach-Object { "$($_.Name) $([double]$_.Points)/$([double]$_.Of) $($_.Why)" }) -join '; ')" } else { 'none' } }
 
-    # What the program says, and what lib\ says.
-    function Get-Theirs($Drives) {
-        $ui = @{ Root = $Root; Cache = @{ Drives = $Drives; DrivesAt = Get-Date } }
-        $Run.Settings = Read-Settings (Join-Path $Root 'settings.psd1') (Join-Path $Root 'settings.local.psd1')
-        $d = Get-MenuData $ui; $b = $d.Dashboard
-        $problems = @($b.Problems | Where-Object { $_ } | Sort-Object { "$($_.Status)" -notlike 'FAILED*' }, Step)
-        Format-Home $b.LastRun $d.LastSteps $d.LastUpdates $d.LastRunText (Get-HealthText $b.Health) (Get-HealthText $b.Fresh) $problems $d.Advice $b.NotChecked $d.Notice $d.Backups
-    }
     function Get-Ours($Reader) {
         $d = $Reader.Read($true)
         Format-Home $d.LastRun $d.LastSteps $d.LastUpdates $d.LastRunText (Get-HealthText $d.Health) (Get-HealthText $d.Fresh) $d.Problems $d.Advice $d.NotChecked $d.Notice $d.Backups
@@ -82,14 +74,6 @@ AfterAll { $env:LOCALAPPDATA = $SavedLocal; [UpdateWindowsApp.Runs]::LockName = 
 
 Describe 'What Home reads' {
     BeforeEach { Clear-Program }
-    It 'the same as before, of any run (<_>)' -ForEach 'en-US', 'el-GR', 'fi-FI', 'da-DK', 'tr-TR', 'th-TH', 'ar-SA', 'fa-IR' {
-        $region = $_
-        foreach ($name in $Cases.Keys) {
-            Clear-Program
-            . $Cases[$name]
-            Invoke-InRegion $region { (Get-Ours (New-Reader $Drives)) -join "`n" | Should -BeExactly ((Get-Theirs $Drives) -join "`n") -Because $name }
-        }
-    }
     It 'really something, in those cases' {
         . $Cases['a run with everything']
         $d = (New-Reader $Drives).Read($true)
@@ -158,13 +142,21 @@ Describe 'What Home reads' {
 }
 
 Describe 'The schedule in words' {
-    It 'as before' {
+    It 'says when, and how the last one ended: <Code> <State>' -ForEach @(
+        @{ State = 'Ready'; Code = 0; Says = '' }
+        @{ State = 'Ready'; Code = 267009; Says = '' }   # going on now
+        @{ State = 'Ready'; Code = 267011; Says = '' }   # none yet
+        @{ State = 'Ready'; Code = 1; Says = ' The last one ended with an error (code 1); see its report.' }
+        @{ State = 'Ready'; Code = -2147020576; Says = " Windows didn't start the last one, for example because the PC was on battery." }
+        @{ State = 'Ready'; Code = -2147024891; Says = " Windows couldn't start or finish the last one (code 0x80070005). Check this setup, below, may say why." }
+    ) {
         $now = Get-Date
-        foreach ($state in 'Ready', 'Disabled') { foreach ($next in $null, $now.Date.AddDays(3).AddHours(3)) { foreach ($code in 0, 267009, 267011, 1, -2147020576, -2147024891) {
-            $t = [UpdateWindowsApp.UpdateTask]@{ There = $true; On = $state -eq 'Ready'; Next = $next; Last = $now.AddDays(-1); Result = $code }
-            $line = "Scheduled: $state, last run $($now.AddDays(-1).ToString('yyyy-MM-dd HH:mm')) (result $code)"
-            [UpdateWindowsApp.Menu]::ScheduleText($t, $now) | Should -BeExactly (Get-ScheduleText $true $next $line)
-        } } }
-        [UpdateWindowsApp.Menu]::ScheduleText((New-Object UpdateWindowsApp.UpdateTask), $now) | Should -BeExactly (Get-ScheduleText $false $null '')
+        $t = [UpdateWindowsApp.UpdateTask]@{ There = $true; On = $true; Next = $now.Date.AddDays(1).AddHours(3); Last = $now.AddDays(-1); Result = $Code }
+        [UpdateWindowsApp.Menu]::ScheduleText($t, $now) | Should -BeExactly "Runs by itself. Next: tomorrow at 03:00.$Says The days and time are in the settings, under Schedule."
+    }
+    It 'says that it is off, here or in Windows' {
+        $t = [UpdateWindowsApp.UpdateTask]@{ There = $true; On = $false; Last = (Get-Date).AddDays(-1) }
+        [UpdateWindowsApp.Menu]::ScheduleText($t, (Get-Date)) | Should -BeExactly "Switched off in Windows' Task Scheduler, so nothing runs by itself now. The days and time are in the settings, under Schedule."
+        [UpdateWindowsApp.Menu]::ScheduleText((New-Object UpdateWindowsApp.UpdateTask), (Get-Date)) | Should -BeExactly 'Off: updates run only when you start them. On: they also run by themselves, on the days and time in the settings.'
     }
 }

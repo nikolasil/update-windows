@@ -29,7 +29,7 @@ namespace UpdateWindowsApp
     // One window, made at the first click (that loads WPF) and hidden and shown again after that.
     public class Panel
     {
-        // The same names and icons as the main window's (Get-MenuItems in lib\Menu.ps1; a test compares them).
+        // The same names and icons as the main window's (MenuItems.cs; a test compares them).
         public static readonly PanelRow[] Rows =
         {
             new PanelRow("home", '\uE80F', "Open Update Windows", ""),
@@ -386,7 +386,7 @@ namespace UpdateWindowsApp
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     }
 
-    // A question in the windows' look (Show-Message in lib\Ui.ps1): the first paragraph is its heading.
+    // A question in the windows' look: the first paragraph is its heading.
     public static class Question
     {
         static Window open;

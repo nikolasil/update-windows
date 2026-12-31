@@ -3,7 +3,7 @@
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
-    Initialize-Ui
+    Add-WindowTypes
     Add-AppCode
     $Ui = [UpdateWindowsApp.Ui]; $Message = [UpdateWindowsApp.Message]; $Automation = [Windows.Automation.AutomationProperties]
     $Ui::OffScreen = $true
@@ -330,7 +330,7 @@ Describe 'Pieces of the program''s windows' {
         $said.Count | Should -Be 0
     }
     It 'has the taskbar name of the installer and the launcher' {
-        foreach ($f in 'launcher\Launcher.cs', 'installer\setup.iss', 'lib\Ui.ps1') { [IO.File]::ReadAllText("$RepoRoot\$f") | Should -Match "[`"']$([regex]::Escape($Ui::Taskbar))[`"']" }
+        foreach ($f in 'launcher\Launcher.cs', 'installer\setup.iss') { [IO.File]::ReadAllText("$RepoRoot\$f") | Should -Match "[`"']$([regex]::Escape($Ui::Taskbar))[`"']" }
     }
 }
 

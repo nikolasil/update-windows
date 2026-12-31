@@ -21,8 +21,12 @@ namespace UpdateWindowsApp
         public static async Task<CommandResult> Show(IHost host, string title, string command, string lead, string done, bool onlyLooks)
         {
             var page = new CommandPage(title, lead, done, onlyLooks);
-            page.Start(command);
-            if (host == null) await PageWindow.Show(page); else await host.Show(page);
+            // Shown first: in a window that is closing it isn't, and then nothing is started that nobody would see.
+            Task shown = host == null ? PageWindow.Show(page) : host.Show(page);
+            if (page.Host == null || page.IsGone) return new CommandResult();
+            try { page.Start(command); }
+            catch (Exception) { page.HasEnded = true; page.Forget(); page.Close(); throw; }
+            await shown;
             page.Forget();
             return new CommandResult { Well = page.Well, GoesOn = !page.HasEnded };
         }
@@ -43,13 +47,16 @@ namespace UpdateWindowsApp
         void Start(string command)
         {
             File.WriteAllText(Log, "");
-            Worker = new Process
+            // The script goes in as its input: a command line can't be longer than 32,767 characters.
+            var worker = new Process
             {
-                StartInfo = new ProcessStartInfo(PowerShellPath, "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(Script(command, Log))))
+                StartInfo = new ProcessStartInfo(PowerShellPath, "-NoProfile -NonInteractive -InputFormat None -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))))\"")
                 { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true }
             };
-            Worker.Start();
-            Worker.StandardInput.Close();   // a question it asks gets no answer, instead of waiting for one for ever
+            worker.Start();
+            Worker = worker;
+            worker.StandardInput.Write(Convert.ToBase64String(Encoding.Unicode.GetBytes(Script(command, Log))));
+            worker.StandardInput.Close();   // a question it asks gets no answer, instead of waiting for one for ever
         }
 
         public static string PowerShellPath { get { return Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"); } }
@@ -91,7 +98,7 @@ exit [int]$bad".Replace("{LOG}", log.Replace("'", "''")).Replace("{COMMAND}", co
 
         void Look()
         {
-            if (HasEnded) return;
+            if (HasEnded || Worker == null) return;
             bool gone = Worker.HasExited;   // before reading, so nothing written last is missed
             Follow(Log);
             if (!gone) return;
@@ -112,7 +119,7 @@ exit [int]$bad".Replace("{LOG}", log.Replace("'", "''")).Replace("{COMMAND}", co
 
         public override void Closed()
         {
-            if (HasEnded || !onlyLooks) return;
+            if (HasEnded || !onlyLooks || Worker == null) return;
             // Ends the command, with what it started.
             HasEnded = true;
             Processes.EndTree(Worker);
@@ -122,7 +129,7 @@ exit [int]$bad".Replace("{LOG}", log.Replace("'", "''")).Replace("{COMMAND}", co
         void Forget()
         {
             Action clean = delegate { try { File.Delete(Log); } catch (IOException) { } catch (UnauthorizedAccessException) { } };
-            if (HasEnded) { clean(); Worker.Dispose(); return; }
+            if (HasEnded) { clean(); if (Worker != null) Worker.Dispose(); return; }
             Worker.Exited += delegate { clean(); };
             Worker.EnableRaisingEvents = true;   // (Also when it has ended meanwhile.)
         }

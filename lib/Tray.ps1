@@ -50,6 +50,12 @@ function Update-Launcher([string]$Root, [switch]$Force) {
     } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+# A message of Windows' own, for when "Update Windows.exe", which has the windows, can't be started. $Icon: Warning, Information.
+function Show-Message([string]$Text, [string]$Icon = 'Warning') {
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][Windows.Forms.MessageBox]::Show($Text, 'Update Windows', 'OK', $Icon)
+}
+
 # Whether this "Update Windows.exe" has the icon in it.
 function Test-TrayProgram([string]$Path) {
     try { [version][Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -ge [version]'1.8.0' } catch { $false }
@@ -67,7 +73,7 @@ function Start-TrayIcon([string]$Root) {
         catch { if ($back -or -not (Test-TrayProgram $exe)) { throw } }   # the one there does it too
         $env:UPDATE_WINDOWS_TRAY = $back + 1
         Start-Process $exe -ArgumentList '-Tray' -WorkingDirectory $Root -ErrorAction Stop
-    } catch { [void](Show-Message @("The icon by the clock can't be started.`n`n$_", 'Update Windows', 'OK', 'Warning')) }
+    } catch { Show-Message "The icon by the clock can't be started.`n`n$_" }
     finally { $env:UPDATE_WINDOWS_TRAY = $null }
 }
 

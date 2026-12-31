@@ -3,7 +3,7 @@
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
-    Initialize-Ui
+    Add-WindowTypes
     Add-AppCode
     $Ui = [UpdateWindowsApp.Ui]; $Message = [UpdateWindowsApp.Message]; $RunWindow = [UpdateWindowsApp.RunWindow]; $Runs = [UpdateWindowsApp.Runs]
     $Ui::OffScreen = $true
@@ -101,9 +101,6 @@ Describe 'The run''s window of the program' {
         "$($p.Spinner.Visibility) $($p.StopButton.Visibility) $($p.ReportButton.Visibility)" | Should -Be 'Collapsed Collapsed Visible'
         "$($p.RestartButton.Visibility)" | Should -Be $(if ($More.Restart) { 'Visible' } else { 'Collapsed' })
         "$($p.KeepButton.Visibility)" | Should -Be 'Collapsed'
-        # The same words as the window of lib\RunWindow.ps1 has.
-        $end = Get-RunEnding (Get-RunView $LogRoot)
-        @($p.Head.Text, $p.Lead.Text, [int][char]$p.Mark.Text) | Should -Be @($end.Head, $end.Lead.Trim(), $end.Icon)
     }
     It 'knows every step''s explanation' {
         foreach ($s in $StepHelp.Keys) { $RunWindow::StepHelp($s) | Should -Be $StepHelp[$s] }
@@ -327,6 +324,7 @@ Describe 'A command in the program''s window' {
         @{ Command = "throw 'stop'"; Well = $false; Says = 'stop' }
         @{ Command = "`$x = cmd /c 'set /p a= & echo went on'; `$x"; Well = $true; Says = 'went on' }   # a question gets no answer, and doesn't hang
         @{ Command = "Read-Host 'name'"; Well = $false; Says = $null }
+        @{ Command = "`$null = 'x'`n" * 4000 + "'the end'"; Well = $true; Says = 'the end' }   # longer than a command line can be
     ) {
         Start-Command $Command
         $top.Title | Should -Be 'Update Windows - a test'
@@ -354,6 +352,18 @@ Describe 'A command in the program''s window' {
         $r = Wait-App $result
         "$($r.Well) $($r.GoesOn)" | Should -Be 'False True'
         Wait-Until { Test-Path $mark } 15 | Should -BeTrue
+    }
+    It 'starts nothing in a window that is closing' {
+        $mark = Join-Path $TestTemp 'started anyway.txt'
+        $main = New-Object UpdateWindowsApp.HostWindow 'Main', $false, 900, 600
+        $main.Window.Content = $Ui::Load('<Grid><Button x:Name="First" Content="Home"/><Grid x:Name="Area"/></Grid>')
+        $main.Pages = New-Object UpdateWindowsApp.PageStack $main, $main.Window.Content.FindName('Area')
+        [void]$main.Open($null)
+        [void](Wait-App $main.TryClose())
+        $r = Wait-App ([UpdateWindowsApp.CommandPage]::Show($main, 'A test', "Set-Content '$mark' x", '', '', $false))
+        "$($r.Well) $($r.GoesOn)" | Should -Be 'False False'
+        Start-Sleep -Milliseconds 1500
+        Test-Path $mark | Should -BeFalse
     }
     It 'ends one that only looks with its page, with what it started, without asking' {
         $main = New-Object UpdateWindowsApp.HostWindow 'Main', $false, 900, 600

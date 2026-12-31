@@ -26,18 +26,11 @@ function Start-AppWindow([string]$Root, [hashtable]$Options) {
         }
         $env:UPDATE_WINDOWS_STARTED = 1   # the program takes this away: it isn't to come back here
         Start-Process $exe -ArgumentList (ConvertTo-OptionText $all) -WorkingDirectory $Root -ErrorAction Stop
-    } catch { [void](Show-Message @("Update Windows can't open its window.`n`n$_", 'Update Windows', 'OK', 'Warning')) }
+    } catch { Show-Message "Update Windows can't open its window.`n`n$_" }
     finally { $env:UPDATE_WINDOWS_STARTED = $null }
 }
 
 # ----- The main window -----
-
-# The newest run report, or $null.
-function Get-LastReportPath([string]$LogRoot) {
-    $dir = Join-Path $LogRoot 'Report'
-    if (-not (Test-Path -LiteralPath $dir)) { return $null }
-    Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.html' -File | Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName
-}
 
 # What the cleanup deletes with these settings, to ask before it does.
 function Get-CleanupQuestion([hashtable]$Settings) {
@@ -160,24 +153,6 @@ function Receive-MenuCleanup {
     @{ Total = (Format-CleanupTotal $sizes) -replace '; the cleanup would free about .*$', '.'; Free = Format-Size ($sizes | Measure-Object Freeable -Sum).Sum }
 }
 
-# When a run was, in words; what can't be read as a time stays as it is.
-function Format-RunWhen([string]$Text) {
-    $time = ConvertTo-RunTime $Text
-    if ($time) { Format-When $time } else { $Text }
-}
-
-# Whether the last run is more than 30 days ago.
-function Test-LongSinceRun([string]$LastRun) {
-    $time = ConvertTo-RunTime $LastRun
-    [bool]($time -and $time -lt (Get-Date).AddDays(-30))
-}
-
-# Changes when the steps may have: the settings (ExtraSteps) or the files in my-steps.
-function Get-StepStamp([string]$Root) {
-    $files = @(Get-Item -LiteralPath (Get-LocalSettingsPath $Root) -ErrorAction SilentlyContinue) + @(Get-ChildItem -LiteralPath (Join-Path $Root $OwnStepsName) -Filter '*.ps1' -File -ErrorAction SilentlyContinue)
-    ($files | ForEach-Object { "$($_.Name) $($_.LastWriteTimeUtc.Ticks)" }) -join '|'
-}
-
 # What Clean up's cards say at the right, from what runs saved: key -> text (none when not known).
 function Get-MenuFacts([string]$LogRoot) {
     $facts = @{}
@@ -196,23 +171,6 @@ function Get-MenuFacts([string]$LogRoot) {
         if ($last) { $facts.cleanups = $last.When.ToString($(if ($last.When.Year -eq (Get-Date).Year) { 'd MMMM' } else { 'd MMMM yyyy' }), [Globalization.CultureInfo]::InvariantCulture) }
     } catch { }
     $facts
-}
-
-# What a step's newest log says to do about its warnings: the first one, and how many more there are.
-# '' when it has none.
-function Get-StepAdvice([string]$LogRoot, [string]$Step) {
-    try {
-        $log = Get-ChildItem -LiteralPath (Join-Path $LogRoot $Step) -Recurse -Filter '*.log' -File -ErrorAction Stop | Sort-Object Name | Select-Object -Last 1
-        if (-not $log) { return '' }
-        $warnings = @()
-        foreach ($line in Get-Content -LiteralPath $log.FullName -Tail 1000 -Encoding UTF8) {
-            if ($line -like '===== Run started*') { $warnings = @() } elseif ($line -match '^WARNING: (.+)$') { $warnings += $Matches[1].Trim() }
-        }
-        if (-not $warnings.Count) { return '' }
-        $first = $warnings[0]
-        if ($first.Length -gt 220) { $first = $first.Substring(0, 220) -replace '\s+\S*$', '...' }
-        "$first$(if ($warnings.Count -gt 1) { " (And $($warnings.Count - 1) more, in its log.)" })"
-    } catch { '' }
 }
 
 # System Restore's restore points, newest first: Created, Description, Type. Needs admin rights (the
@@ -308,16 +266,6 @@ function Format-ListDate($Date) {
     try { ([datetime]$Date).ToString('d MMMM yyyy', $en) } catch { "$Date" }
 }
 
-# When a run was, in words: 'on 4 December at 03:00'.
-function Format-RunDate($Run) { try { Format-When ([datetime]$Run) } catch { "on $Run" } }
-
-# The Bytes of the items together.
-function Get-TotalBytes($Items) {
-    $sum = 0.0
-    foreach ($i in @($Items)) { if ($i) { $sum += [double]$i.Bytes } }
-    $sum
-}
-
 # Saves what a window lists ($Save does it): '' when that worked, else a sentence that says it didn't.
 # The window shows the new list first, so it's right even when this fails.
 function Save-WindowList([scriptblock]$Save) {
@@ -375,23 +323,6 @@ function Get-ReportPages([string]$LogRoot, $History) {
     foreach ($g in $order) { $pages | Where-Object { $_.Group -eq $g } | Sort-Object Sort -Descending }
 }
 
-# Where a startup app is set, in words (Get-StartupApps' Where).
-function Format-StartupWhere([string]$Where) {
-    $who = if ($Where -like '*all users*') { 'Everyone' } elseif ($Where -like '*(you)*') { 'Only you' } else { return $Where }
-    if ($Where -like 'Startup folder*') { "$who (Startup folder)" } else { $who }
-}
-
-# A list's name with what's in it ($Source from Get-ReinstallCommands).
-function Format-ListSource([string]$Source) {
-    switch -Regex ($Source) {
-        '^winget$'     { 'Apps (winget)' }
-        '^Chocolatey$' { 'Apps (Chocolatey)' }
-        '^npm$'        { 'Node.js tools (npm)' }
-        '^pip \((.+)\)$' { "$($Matches[1]) packages (pip)" }
-        default        { $Source }
-    }
-}
-
 # Where in Windows to do something about what a step warns of: @(button, address).
 $StepFixes = @{
     'Backups'                 = 'Open backup settings', 'ms-settings:backup'
@@ -401,12 +332,6 @@ $StepFixes = @{
     'Optional updates'        = 'Open Windows Update', 'ms-settings:windowsupdate-optionalupdates'
 }
 
-# The kind of device in words (Windows' own names of driver classes); others as they are.
-function Format-DriverClass([string]$Class) {
-    $words = @{ Display = 'Graphics'; Net = 'Network'; MEDIA = 'Sound'; HIDClass = 'Input'; USB = 'USB'; System = 'Motherboard' }
-    if ($words[$Class]) { $words[$Class] } else { $Class }
-}
-
 # The first ticked copy of each file that would have no copy left on disk: none of its unticked ones exist.
 function Select-GroupsWithoutCopy($Groups, [string[]]$Ticked) {
     @(foreach ($g in @($Groups)) {
@@ -414,29 +339,6 @@ function Select-GroupsWithoutCopy($Groups, [string[]]$Ticked) {
         if (-not $going.Count) { continue }
         if (-not @($g.Paths | Where-Object { @($Ticked) -notcontains $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }).Count) { $going[0] }
     })
-}
-
-# What the dashboard shows: Health (the saved score, or $null), Fresh (a score worked out now from
-# the history and today's free space), LastRun ('yyyy-MM-dd HH:mm' or $null), LastResult ("all
-# OK", "2 with warnings", ...), Problems (@{ Step; Status; Note } of steps whose last result wasn't OK),
-# Drives (Get-DiskSpace), NotChecked (Get-UncheckedAreas).
-function Get-DashboardData([string]$LogRoot, $History, $Drives, [hashtable]$Settings) {
-    $mine = @(Get-LastRunRows $History)
-    $last = if ($mine.Count) { $mine[0].Run }
-    $failed = 0; $warned = 0
-    foreach ($r in $mine) { if ("$($r.Status)" -like 'FAILED*') { $failed++ }; if ("$($r.Status)" -like '*warnings*') { $warned++ } }
-    $newest = Get-NewestStepRows $History
-    $latest = Get-LatestStatuses $newest.Values
-    @{
-        Health     = Get-SavedHealthScore $LogRoot
-        Fresh      = Get-HealthScore $latest @($Drives) $Settings
-        LastRun    = $last
-        LastResult = if (-not $last) { 'no runs yet' } elseif ($failed) { "$failed failed$(if ($warned) { ", $warned with warnings" })" } elseif ($warned) { "$warned with warnings" } else { 'all OK' }
-        Problems   = @(foreach ($step in @($latest.Keys | Sort-Object)) {
-                         if ($latest[$step] -ne 'OK') { [pscustomobject]@{ Step = $step; Status = $latest[$step]; Note = "$($newest[$step].Note)" } } })
-        Drives     = @($Drives)
-        NotChecked = @(Get-UncheckedAreas $latest $Settings)
-    }
 }
 
 # ----- The settings -----
@@ -640,48 +542,6 @@ function Get-SavedCleanupQuestion([string]$Root) { Get-CleanupQuestion (Read-Set
 
 # ----- A run in a window -----
 
-# Starts update.ps1 with $Options in a hidden PowerShell; returns the process.
-function Start-HiddenRun([string]$Root, [string[]]$Options) {
-    $p = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Root 'update.ps1')`" -Windowed $(ConvertTo-OptionText $Options)".TrimEnd()
-    [void]$p.Handle   # keeps its exit code readable
-    $p
-}
-
-# Windows' shutdown command; returns its exit code (0: it worked).
-function Invoke-Shutdown([string]$Options) {
-    cmd.exe /c "shutdown.exe $Options >nul 2>&1"
-    $LASTEXITCODE
-}
-
-# The script a command runs in: what it prints goes to $Log as it comes, and errors count (exit code 1).
-function New-CommandScript([string]$Command, [string]$Log) {
-    @"
-`$ProgressPreference = 'SilentlyContinue'
-try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
-`$log = New-Object IO.StreamWriter '$($Log -replace "'", "''")', `$false, (New-Object Text.UTF8Encoding `$false)
-`$log.AutoFlush = `$true
-`$bad = `$false; `$part = ''; `$global:LASTEXITCODE = 0
-try {
-    & {
-$Command
-    } *>&1 | ForEach-Object {
-        if (`$_ -is [Management.Automation.ErrorRecord]) {
-            if ("`$(`$_.FullyQualifiedErrorId)" -notlike 'NativeCommandError*') { `$bad = `$true }
-            "`$(`$_.Exception.Message)"
-        } elseif (`$_ -is [Management.Automation.InformationRecord] -and `$_.MessageData -is [Management.Automation.HostInformationMessage]) {
-            # Write-Host -NoNewline: what comes next is on the same line.
-            `$part += "`$(`$_.MessageData.Message)"
-            if (-not `$_.MessageData.NoNewLine) { `$part; `$part = '' }
-        } else { `$_ }
-    } | Out-String -Stream -Width 220 | ForEach-Object { `$log.WriteLine("`$_".TrimEnd()) }
-} catch { `$bad = `$true; `$log.WriteLine("`$_") }
-if (`$part) { `$log.WriteLine(`$part) }
-if (`$LASTEXITCODE) { `$bad = `$true; `$log.WriteLine("(It ended with code `$LASTEXITCODE.)") }
-`$log.Dispose()
-exit [int]`$bad
-"@
-}
-
 # ----- The first time -----
 
 function Get-FirstStartMark([string]$Root) { Join-Path (Get-DataFolder $Root) 'update-logs\state\first-start.txt' }
@@ -690,11 +550,6 @@ function Save-FirstStartMark([string]$Root) {
     $mark = Get-FirstStartMark $Root
     New-Item -ItemType Directory -Force -Path (Split-Path $mark) | Out-Null
     Set-Content -LiteralPath $mark -Value (Get-AppVersion $Root) -Encoding UTF8
-}
-
-# True until the page has been answered, or a run has been made.
-function Test-FirstStart([string]$Root) {
-    -not (Test-Path -LiteralPath (Get-FirstStartMark $Root)) -and -not (Test-Path -LiteralPath (Join-Path (Get-DataFolder $Root) 'update-logs\history.csv'))
 }
 
 # The folder of another copy that this PC's scheduled runs or tray icon use, or $null.

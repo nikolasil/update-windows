@@ -172,7 +172,7 @@ namespace UpdateWindowsApp
 
         // What may be asked for from outside: only entries that show a page. Any program can write such a file, and the window
         // is administrator: never add one that starts, stops, removes or switches something, or runs a command. (Request in
-        // Launcher.cs and lib\Menu.ps1 use the same words.)
+        // Launcher.cs uses the same words.)
         public static readonly string[] FromOutside = { "settings", "extra", "unmanaged", "unused", "duplicates", "biggest", "olddrivers", "startup", "reports", "compare", "logs", "undo", "restore", "reinstall" };
 
         // The entry that a request asks for, or null (only come to the front). text: one of those, or an update-windows: link.

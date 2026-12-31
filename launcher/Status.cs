@@ -227,7 +227,7 @@ namespace UpdateWindowsApp
         static object Ask(object of, string name, BindingFlags how, params object[] with) { return of.GetType().InvokeMember(name, how, null, of, with, CultureInfo.InvariantCulture); }
     }
 
-    // The words, the same as the windows use (lib\Menu.ps1, lib\Logging.ps1).
+    // The words, the same as the windows use (HomeData.cs, lib\Logging.ps1).
     public static class Words
     {
         static readonly CultureInfo En = CultureInfo.InvariantCulture;

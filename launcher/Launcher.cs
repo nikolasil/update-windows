@@ -55,6 +55,10 @@ static class Launcher
     [STAThread]
     static int Main(string[] args)
     {
+        // Paths longer than 260 characters, as in PowerShell (Biggest files may find some). First: Path looks at this once.
+        // (Not with a TargetFramework: that changes how WPF draws, too.)
+        AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+        AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
         // Apart from the rest, so that the icon loads nothing of it.
         string root = UpdateWindowsApp.App.Root;
         // update.ps1 starts it with one of these set: it has looked already whether the program is old, so never back to it.
@@ -134,7 +138,7 @@ static class Launcher
         Func<Process> open = delegate { return Process.Start(start); };
         IAsyncResult opening = elevate || soon ? null : open.BeginInvoke(null, null);
 
-        SetCurrentProcessExplicitAppUserModelID("nikolasil.UpdateWindows");   // one taskbar button with the windows of lib\Ui.ps1
+        SetCurrentProcessExplicitAppUserModelID("nikolasil.UpdateWindows");   // one taskbar button with its windows (Ui.cs)
         Application.EnableVisualStyles();
         using (EventWaitHandle shown = UpdateWindowsApp.OneWindow.NewSignal(@"Local\" + signal, EventResetMode.ManualReset))
         using (var window = new Splash(SizeFor(args), elevate && !soon))
@@ -315,7 +319,7 @@ class Splash : Form
     public Splash(Size size, bool asks)
     {
         dark = !SystemInformation.HighContrast && IsDark();
-        // The colours of lib\Ui.ps1.
+        // The colours of lib\Colors.csv.
         if (SystemInformation.HighContrast) { BackColor = SystemColors.Window; text = soft = SystemColors.WindowText; accent = SystemColors.Highlight; track = SystemColors.Window; }
         else if (dark) { BackColor = ColorTranslator.FromHtml("#202020"); text = Color.White; soft = ColorTranslator.FromHtml("#C8C8C8"); accent = ColorTranslator.FromHtml("#60CDFF"); track = ColorTranslator.FromHtml("#4A4A4A"); }
         else { BackColor = ColorTranslator.FromHtml("#F3F3F3"); text = ColorTranslator.FromHtml("#1A1A1A"); soft = ColorTranslator.FromHtml("#5D5D5D"); accent = ColorTranslator.FromHtml("#005FB8"); track = ColorTranslator.FromHtml("#DCDCDC"); }

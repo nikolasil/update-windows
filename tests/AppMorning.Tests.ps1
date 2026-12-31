@@ -2,7 +2,7 @@
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
-    Initialize-Ui
+    Add-WindowTypes
     Add-AppCode
     $Ui = [UpdateWindowsApp.Ui]; $Morning = [UpdateWindowsApp.MorningSummary]
     $Ui::OffScreen = $true

@@ -64,7 +64,7 @@ namespace UpdateWindowsApp
 
         static void OpenPage(string path, string missing) { if (path != null && File.Exists(path)) App.Open(path); else Tip(missing); }
 
-        // The words of 'Stop' in Invoke-MenuItem (lib\Menu.ps1).
+        // The words of Stop in MenuActions.cs.
         static void StopRun()
         {
             if (!Going()) { Tip("No run is going on."); return; }

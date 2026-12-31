@@ -1,5 +1,5 @@
 # Checking, describing and saving settings: used by Read-Settings (lib\Session.ps1), the settings
-# window (lib\SettingsWindow.ps1, settings.cmd) and the tests.
+# page (launcher\SettingsPage.cs) and the tests.
 
 # Settings that take one of a few words.
 $SettingChoices = @{

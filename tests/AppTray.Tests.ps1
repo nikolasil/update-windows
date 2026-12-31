@@ -67,14 +67,8 @@ Describe 'What the buttons of the icon by the clock do' {
         $status.Progress = $p
         $tray::Ask = [Func[string, string, bool]]{ param($Text) $asked.App = $Text; $true }.GetNewClosure()
         $tray::Do('stop')
-        Mock Update-RunSettings { }
-        Mock Test-RunInProgress { $true }
-        Mock Get-RunProgress { [pscustomobject]@{ Step = 'winget apps'; Number = 5; Total = 26; StepStarted = (Get-Date).ToString('s') } }
-        Mock Request-RunStop { }
-        $item = Get-MenuItems $false | Where-Object { $_.Key -eq 'stop' }
-        $answer = Invoke-MenuItem $item $RepoRoot @() { param($Question) $asked.Menu = $Question; $true }
-        $asked.App | Should -Be $asked.Menu
-        $did | Should -Be @('stopped', "tip $answer")
+        $asked.App | Should -BeLike "Stop the run?`n`nIt's on step 5 of 26, winget apps (just started). That step is stopped where it is, so what it was installing may be half done, and the steps after it are not run. What is already updated stays. Run it again later for the rest."
+        $did | Should -Be @('stopped', "tip Stopping the run. Its window says when it's done; the report lists what was stopped.")
     }
     It 'has a plain menu for when the panel cannot be made' {
         $menu = $tray::MakeMenu()

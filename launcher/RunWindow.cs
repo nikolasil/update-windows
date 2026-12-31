@@ -278,7 +278,7 @@ namespace UpdateWindowsApp
 
         // ----- Its buttons -----
 
-        // The words of 'Stop' in Invoke-MenuItem (lib\Menu.ps1).
+        // The words of Stop in MenuActions.cs.
         async Task Stop()
         {
             if (!Runs.Going()) return;

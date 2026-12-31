@@ -141,7 +141,7 @@ button to stop it.
 **Update**
 - Update everything, check what would update, run only the ticked steps (or all but them), stop
   the run going on (the step running now stops, the rest are skipped). Each step says in a few words
-  what it does (`$StepHelp` in `lib\Menu.ps1`); point at one for when it last ran and how it went.
+  what it does (`$StepHelp` in `lib\WindowData.ps1`); point at one for when it last ran and how it went.
 - **Extra steps**, **Programs to update yourself** and **Steps of your own**: see [Extra steps](#extra-steps).
 
 **Clean up**
@@ -378,15 +378,12 @@ Setup 6.7).
 | `lib\Runner.ps1` | Loads step files and runs each step (own runspace, time limit, log, result). |
 | `lib\StepHelpers.ps1`, `lib\helpers\` | Functions the steps use (`Set-StepNote`, `Test-Tool`, ...); the ones for one step or the menu are in `lib\helpers\` by topic (the tool itself, apps, browsers, cleanup, drivers, files, system). |
 | `lib\Session.ps1` | Admin rights, settings, lock, keep-awake, checks before the run, scheduling, restarts, notifications. |
-| `lib\Settings.ps1`, `lib\SettingsWindow.ps1` | Checking and saving settings; the settings page (or window, opened by itself). |
-| `lib\Menu.ps1`, `lib\MenuWindows.ps1` | The menu, and its windows. |
-| `lib\RunWindow.ps1` | The window that shows a run, and the one that shows a command's output. |
-| `launcher\` | `Update Windows.exe` (C#): starts it without a terminal and shows a spinner at once (`Launcher.cs`), and is the tray icon with its panel (the other files). `installer\Build-Launcher.ps1` builds it; a git copy works without it, but a terminal then shows for a moment, and the tray icon builds it. |
-| `lib\Ui.ps1` | The windows' look: colours, control styles, messages, and helpers to build a window with (how to use them is at its top). |
-| `lib\WarmUp.ps1` | Two threads that read scripts and load WPF ahead of `update.ps1`, so windows open sooner. |
-| `lib\Theme.ps1` | Whether Windows uses the dark theme. |
+| `lib\Settings.ps1` | Checking and saving settings. |
+| `launcher\` | `Update Windows.exe` (C#), everything you see: the main window and its pages (`Shell*.cs`, `Menu*.cs`, `Home*.cs`, `Pages*.cs`, `Settings*.cs`), a run's window (`Run*.cs`), the icon by the clock (`Tray.cs`, `Panel.cs`) and the morning summary. How to make a page is at the top of `Page.cs` and `Ui.cs`. `installer\Build-Launcher.ps1` builds it; a git copy builds it by itself when needed, with the compiler that Windows has. |
+| `lib\Engine.ps1`, `launcher\Engine.cs` | How the program calls PowerShell: in itself, loaded only when a page needs it. |
+| `lib\WindowData.ps1` | What the windows list, look up and change. |
+| `lib\Colors.csv`, `lib\Styles.xaml` | The windows' look. |
 | `lib\Tray.ps1` | Starting the tray icon, and the desktop and sign-in shortcuts. |
-| `lib\FirstStart.ps1` | The page shown the first time. |
 | `VERSION`, `CHANGELOG.md`, `installer\` | The version, what changed, and the installer: its script, building, testing and publishing it. |
 | `lib\Logging.ps1` | Log files and the end-of-run summary. |
 | `lib\Report.ps1`, `lib\report\` | Run history and the run report; in `lib\report\`: what changed and release notes, `History.html` and comparing runs, the support bundle, the monthly summary. |

@@ -37,33 +37,22 @@ param(
     [string]$Link,            # an update-windows: link (the report's Go back links)
     [switch]$Quiet,           # with -Uninstall: don't ask, and leave the logs (the installer's uninstaller)
     [string]$Window,          # the main window at one of its tools (Biggest, Duplicates, Logs, ...), or Run or Progress
-    [switch]$Windowed,        # a window shows this run (lib\RunWindow.ps1): ask nothing in the terminal
+    [switch]$Windowed,        # a window shows this run (launcher\RunWindow.cs): ask nothing in the terminal
     [switch]$AfterInstall,    # from the installer: Update-OwnSetup
-    [string]$Splash           # from Update Windows.exe: what tells it a window is on the screen
+    [string]$Splash           # not used any more: programs before 1.9.0 give it
 )
 
 . "$PSScriptRoot\lib\Paths.ps1"
 # The windows are "Update Windows.exe" itself.
 if ($Window -or $Menu -or $EditSettings -or $Link -or $MorningSummary) {
     . "$PSScriptRoot\lib\StepHelpers.ps1"
-    foreach ($lib in 'Session', 'Theme', 'Ui', 'Tray', 'WindowData') { . (Get-ScriptFile "$PSScriptRoot\lib\$lib.ps1") }
+    foreach ($lib in 'Session', 'Tray', 'WindowData') { . (Get-ScriptFile "$PSScriptRoot\lib\$lib.ps1") }
     Start-AppWindow $PSScriptRoot $PSBoundParameters
     exit
 }
-$libs = 'Session', 'Theme', 'Ui', 'Settings', 'WindowData', 'SettingsWindow', 'Menu', 'MenuWindows', 'RunWindow', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray', 'FirstStart'
-$WarmUp = $null
-# (With fewer than four processors there is nothing to gain: they would be in its way.)
-if (($Window -or $Menu -or $EditSettings -or $Link) -and [Environment]::ProcessorCount -ge 4) {
-    . "$PSScriptRoot\lib\WarmUp.ps1"
-    # (Those of helpers\ and report\ in the order that StepHelpers.ps1 and Report.ps1 load them.)
-    $files = 'App', 'Apps', 'Browsers', 'Cleanup', 'Drivers', 'Files', 'More', 'System' | ForEach-Object { "helpers\$_" }
-    $files += foreach ($lib in $libs) { $lib; if ($lib -eq 'Report') { 'Changes', 'HistoryPage', 'SupportBundle', 'Monthly' | ForEach-Object { "report\$_" } } }
-    try { $WarmUp = Start-WarmUp $PSScriptRoot @($files | ForEach-Object { "$PSScriptRoot\lib\$_.ps1" }) } catch { }   # without it: only slower
-}
 . "$PSScriptRoot\lib\StepHelpers.ps1"
-foreach ($lib in $libs) { . (Get-ScriptFile "$PSScriptRoot\lib\$lib.ps1") }
+foreach ($lib in 'Session', 'Settings', 'WindowData', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray') { . (Get-ScriptFile "$PSScriptRoot\lib\$lib.ps1") }
 
-$SplashName = $Splash   # (from "Update Windows.exe" of before 2.0, which waits for a window or the end of this)
 $DataFolder = Get-DataFolder $PSScriptRoot   # settings.local.psd1 and update-logs
 
 if ($History) {
@@ -124,7 +113,7 @@ foreach ($p in $SettingProblems) { Write-Host $p -ForegroundColor Yellow }
 
 if ($Schedule) {
     if (Test-OtherAccount) {
-        if ($Windowed) { [void](Show-Message @((Get-OtherAccountText), 'Update Windows', 'OK', 'Warning')) } else { Write-Host (Get-OtherAccountText) -ForegroundColor Yellow; Wait-ForUser 'Press Enter to close' }
+        if ($Windowed) { Show-Message (Get-OtherAccountText) } else { Write-Host (Get-OtherAccountText) -ForegroundColor Yellow; Wait-ForUser 'Press Enter to close' }
         exit 1
     }
     Register-UpdateTask $PSCommandPath $Settings

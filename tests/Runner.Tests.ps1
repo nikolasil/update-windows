@@ -55,34 +55,6 @@ Describe 'Loading a script file' {
         @(& (Get-ScriptFile "$steps\where.ps1")) | Should -Be @($steps, "$steps\where.ps1")
         Remove-Item -LiteralPath "$steps\where.ps1"
     }
-    It 'takes one that was read ahead, once, and reads the others itself' {
-        . (Join-Path $RepoRoot 'lib\WarmUp.ps1')
-        Set-Script 'ahead.ps1' '$PSScriptRoot; "one"'; Set-Script 'wrong.ps1' 'function X {'
-        $files = "$steps\ahead.ps1", "$steps\wrong.ps1", "$RepoRoot\lib\Session.ps1"
-        $WarmUp = Start-WarmUp $RepoRoot $files
-        $until = (Get-Date).AddSeconds(60)
-        while (@($WarmUp.Shells | Where-Object { "$($_.InvocationStateInfo.State)" -eq 'Running' }).Count -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 20 }
-        try {
-            # Both threads finished, without an error.
-            foreach ($s in $WarmUp.Shells) { "$($s.InvocationStateInfo.State) $($s.Streams.Error)" | Should -Be 'Completed ' }
-            $WarmUp.Ready.Count | Should -BeGreaterThan 40   # with the steps
-            $script = Get-ScriptFile "$steps\ahead.ps1"
-            $script | Should -BeOfType [scriptblock]
-            @(& $script) | Should -Be @($steps, 'one')
-            # Changed after that (your own steps): what it says now.
-            Set-Script 'ahead.ps1' '"two"'
-            & (Get-ScriptFile "$steps\ahead.ps1") | Should -Be 'two'
-            # The path itself, to say what is wrong.
-            Get-ScriptFile "$steps\wrong.ps1" | Should -Be "$steps\wrong.ps1"
-        } finally {
-            foreach ($s in $WarmUp.Shells) { $s.Runspace.Dispose(); $s.Dispose() }
-            Remove-Item -LiteralPath "$steps\ahead.ps1", "$steps\wrong.ps1"
-        }
-    }
-    It 'update.ps1 has every file in lib\helpers and lib\report read ahead' {
-        $text = Get-Content (Join-Path $RepoRoot 'update.ps1') -Raw
-        foreach ($f in Get-ChildItem "$RepoRoot\lib\helpers", "$RepoRoot\lib\report" -Filter '*.ps1') { $text | Should -BeLike "*'$($f.BaseName)'*" }
-    }
     It 'reads your own steps as Windows PowerShell does, and names one with a mistake' {
         $e = [string][char]0xE9
         Set-Script '1.ps1' "@{ Name = 'Caf$e'; Run = { 1 } }" ([Text.Encoding]::UTF8)      # with a mark that says UTF-8

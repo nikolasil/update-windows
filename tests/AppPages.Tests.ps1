@@ -3,7 +3,7 @@
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
-    Initialize-Ui
+    Add-WindowTypes
     Add-AppCode
     $App = [UpdateWindowsApp.App]; $Engine = [UpdateWindowsApp.Engine]; $Message = [UpdateWindowsApp.Message]; $Tools = [UpdateWindowsApp.PageTools]
     [UpdateWindowsApp.Ui]::OffScreen = $true
@@ -430,6 +430,15 @@ Describe 'Pages with lists and tools' {
             Mock Get-StartupApps { foreach ($n in 'Steam', 'Alpha', 'OneDrive') { @{ Name = $n; Where = 'Run (you)'; Command = "$n.exe"; Enabled = $script:on[$n] } } }
             Mock Set-StartupAppEnabled { $script:did += "$($App.Name): $Enabled"; if ($script:refuse -eq $App.Name) { throw 'no rights' }; $script:on[$App.Name] = $Enabled }
             $script:refuse = $null
+        }
+        It 'says what failed, also when the list cannot be read again' {
+            $p = New-Page StartupApps
+            [void](Show-Page $p)
+            $script:refuse = 'Alpha'
+            Mock Get-StartupApps { throw 'no list' }
+            $p.Rows[0].Ticked = $false
+            Invoke-Click $p.ApplyButton
+            $script:did[-1] | Should -Be "says: Nothing was switched.`n`nCouldn't switch:`nAlpha: no rights`n(looking again) no list"
         }
         It 'switches only what was changed' {
             $p = New-Page StartupApps

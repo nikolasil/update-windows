@@ -3,6 +3,14 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.9.0
+
+- **The windows open much faster**: the main window shows in about a third of a second, and settings, the tools and a
+  run's window sooner too. They are a program of their own now, no longer PowerShell. They look and work the same.
+- **Less memory** while a window is open, and a waiting morning summary takes about 15 MB.
+- A run shows its progress on its icon in the taskbar.
+- The question before something is deleted for good no longer opens behind the window.
+
 ## 1.8.0
 
 - **The icon by the clock takes about 26 MB of memory instead of 160 MB**: it's a small program of its own now, no

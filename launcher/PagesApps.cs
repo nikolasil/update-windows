@@ -213,6 +213,7 @@ namespace UpdateWindowsApp
             List<Row> changes = Changes;
             var failed = new List<string>();
             int tried = 0;
+            bool looked = true;
             await Act(async delegate
             {
                 foreach (Row r in changes)
@@ -222,9 +223,11 @@ namespace UpdateWindowsApp
                     try { await Engine.Call("Set-StartupAppEnabled", "App", r.Data, "Enabled", r.Ticked); }
                     catch (Exception e) { failed.Add(Engine.Text(r.Data, "Name") + ": " + e.Message); }
                 }
-                Fill(await Engine.Call("Get-StartupApps"));
+                try { Fill(await Engine.Call("Get-StartupApps")); }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception e) { failed.Add("(looking again) " + e.Message); looked = false; }
             });
-            int done = tried - failed.Count;
+            int done = tried - failed.Count + (looked ? 0 : 1);
             await Say((done > 0 ? "Switched " + Ui.Count(done, "app") + ". It counts from the next sign-in." : "Nothing was switched.") + (failed.Count > 0 ? "\n\nCouldn't switch:\n" + string.Join("\n", failed) : ""));
             return failed.Count == 0;
         }

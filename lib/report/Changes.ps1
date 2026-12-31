@@ -57,24 +57,6 @@ function Get-UndoLink([string]$RunId, [string]$Name) {
     "update-windows:undo?run=$([Uri]::EscapeDataString($RunId))&name=$([Uri]::EscapeDataString($Name))"
 }
 
-# What an update-windows: link asks for: @{ Action = 'undo'; Run; Name }, @{ Action = 'dashboard' }
-# (the health alert's), or $null for anything else. Links can come from any web page, so only these
-# two windows can be asked for, the undo one only with a run and a name that look right; neither
-# changes anything until you press a button in it.
-function ConvertFrom-UpdateLink([string]$Url) {
-    if ($Url -match '^update-windows:(//)?dashboard/?$') { return @{ Action = 'dashboard' } }
-    if ($Url -notmatch '^update-windows:(//)?undo/?\?(.+)$') { return $null }
-    $values = @{}
-    foreach ($pair in $Matches[2] -split '&') {
-        $k, $v = $pair -split '=', 2
-        if ($k -and $null -ne $v) { $values[$k.ToLower()] = [Uri]::UnescapeDataString(($v -replace '\+', ' ')) }
-    }
-    $run = "$($values['run'])"; $name = "$($values['name'])"
-    if ($run -notmatch '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$') { return $null }
-    if (-not $name -or $name.Length -gt 200 -or $name -match '[\x00-\x1f]') { return $null }
-    @{ Action = 'undo'; Run = $run; Name = $name }
-}
-
 function Get-UndoCommand($Change) {
     $n = "$($Change.Name)"; $v = "$($Change.Before)"
     if (-not $v -or $v -eq 'Unknown') { return $null }

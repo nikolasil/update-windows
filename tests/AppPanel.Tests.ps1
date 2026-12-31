@@ -2,7 +2,7 @@
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
-    Initialize-Ui
+    Add-WindowTypes
     Add-Type -AssemblyName WindowsFormsIntegration
     Add-AppCode
     function New-Status([hashtable]$With = @{}) {
@@ -33,9 +33,9 @@ Describe 'Panel of the C# icon' {
 
     It 'has its rows in order, with the names and icons of the main window' {
         @($panel.Buttons.Keys) -join ' ' | Should -Be 'update check progress stop home report history AllReports settings tools Biggest Duplicates UnusedApps Startup OldDrivers Logs RestorePoints close'
-        $items = @(Get-MenuItems $false)
+        $items = @([UpdateWindowsApp.Menu]::Make($false, $false, $false, ''))
         foreach ($r in @([UpdateWindowsApp.Panel]::Rows | Where-Object { $_.Key -in 'report', 'history', 'AllReports' }) + [UpdateWindowsApp.Panel]::Tools) {
-            $item = $items | Where-Object { $_.Action -eq $r.Key } | Select-Object -First 1
+            $item = $items | Where-Object { "$($_.Action)" -eq $r.Key } | Select-Object -First 1
             $item | Should -Not -BeNullOrEmpty -Because $r.Key
             $Automation::GetName($panel.Buttons[$r.Key]) | Should -Be $item.Title
             "$($r.Title) $([int]$r.Icon)" | Should -Be "$($item.Title) $([int]$item.Icon)"
@@ -64,7 +64,7 @@ Describe 'Panel of the C# icon' {
         if ($with.Problems) { $with.Problems = New-Problems $with.Problems }
         $panel.Fill((New-Status $with))
         [int][char]$panel.Mark.Text | Should -Be $Icon
-        "$($panel.Mark.Foreground.Color)" | Should -Be "#FF$((Get-UiColor $Color -Dark:$false).Substring(1))"
+        "$($panel.Mark.Foreground.Color)" | Should -Be "#FF$((Get-TestColor $Color -Dark:$false).Substring(1))"
     }
     It 'explains each row, and says what asks for admin rights only when it does' {
         foreach ($k in $panel.Helps.Keys) { $panel.Helps[$k].Text | Should -Not -BeNullOrEmpty; $Automation::GetHelpText($panel.Buttons[$k]) | Should -Be $panel.Helps[$k].Text }
@@ -122,7 +122,7 @@ Describe 'Panel of the C# icon' {
     It 'follows the theme' {
         $panel.Window.Tag = $true
         $panel.Refresh()
-        "$($panel.Root.Background.Color)" | Should -Be "#FF$((Get-UiColor 'Card' -Dark).Substring(1))"
+        "$($panel.Root.Background.Color)" | Should -Be "#FF$((Get-TestColor 'Card' -Dark).Substring(1))"
         $panel.IsOpen | Should -BeFalse
     }
 }
@@ -174,13 +174,14 @@ Describe 'Question of the C# icon' {
 }
 
 Describe 'Theme of the C# parts' {
-    It 'has the colours of the windows, <Theme>' -ForEach @(@{ Theme = 'light'; Dark = $false }, @{ Theme = 'dark'; Dark = $true }) {
+    It 'has every colour of lib\Colors.csv, <Theme>' -ForEach @(@{ Theme = 'light'; Dark = $false }, @{ Theme = 'dark'; Dark = $true }) {
         $set = [UpdateWindowsApp.Theme]::Colors($Dark, $false)
-        $set.Count | Should -Be $UiPalette[$Theme].Count
-        foreach ($k in $UiPalette[$Theme].Keys) { "$($set[$k].Color)" | Should -Be "#FF$($UiPalette[$Theme][$k].Substring(1))"; $set[$k].IsFrozen | Should -BeTrue }
+        $rows = @(Import-Csv (Join-Path $RepoRoot 'lib\Colors.csv'))
+        $set.Count | Should -Be $rows.Count
+        foreach ($r in $rows) { "$($set[$r.Name].Color)" | Should -Be "#FF$((Get-TestColor $r.Name -Dark:$Dark).Substring(1))"; $set[$r.Name].IsFrozen | Should -BeTrue }
     }
     It 'has Windows'' own colours with high contrast' {
         $set = [UpdateWindowsApp.Theme]::Colors($false, $true)
-        foreach ($k in $UiContrast.Keys) { $name = "$($UiContrast[$k])Color"; $set[$k].Color | Should -Be ([Windows.SystemColors]::$name) }
+        foreach ($r in Import-Csv (Join-Path $RepoRoot 'lib\Colors.csv')) { $name = "$($r.Contrast)Color"; $set[$r.Name].Color | Should -Be ([Windows.SystemColors]::$name) -Because $r.Name }
     }
 }

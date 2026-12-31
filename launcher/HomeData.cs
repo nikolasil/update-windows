@@ -1,5 +1,5 @@
 // What Home shows, read from the runs' files without PowerShell, so that it's there with the window. The same as Get-MenuData
-// and Get-DashboardData give (lib\Menu.ps1, lib\WindowData.ps1).
+// and Get-DashboardData give (lib\WindowData.ps1).
 
 using System;
 using System.Collections.Generic;

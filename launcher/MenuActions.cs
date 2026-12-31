@@ -1,4 +1,4 @@
-// What the main window's entries do, with their questions and messages (Invoke-MenuItem in lib\Menu.ps1 did it). The work itself
+// What the main window's entries do, with their questions and messages. The work itself
 // is lib\'s, through Engine.
 
 using System;
@@ -220,6 +220,7 @@ namespace UpdateWindowsApp
                 list = "This removes what Update Windows set up on this PC:\n";
                 foreach (PSObject i in items) list += "\n- " + Engine.Text(i, "Label");
                 if (!await Ask(item, list + "\n\nIts folder, your settings and the reports stay.")) return null;
+                if (Runs.Going()) return "A run is going on. Remove it once the run has finished.";
             }
             string left = "", rest = "To finish, delete its folder: " + App.Root + "\nThe settings and reports are in there too.";
             if (items.Count > 0) foreach (PSObject p in await Change(Engine.Script("param($Items) foreach ($i in $Items) { $problem = Remove-UninstallItem $i; if ($problem) { \"- $($i.Label): $problem\" } }", new object[] { items.ToArray() }))) left += (left == "" ? "" : "\n") + Engine.Text(p);
@@ -249,6 +250,7 @@ namespace UpdateWindowsApp
             string size = First(await Waiting(Engine.Script("$items = @(Get-RunDataItems $Run.LogRoot); if ($items.Count) { Format-Size (Get-RunDataSize $items) }")));
             if (size == null) return "There are no runs to clear.";
             if (!await Ask(item, "Move every run's report and logs, the history and its charts (" + size + ") to the Recycle Bin?\n\nYou can restore them from there until it is emptied. The driver backups are kept, and so is what the checks compare with next time.")) return null;
+            if (Runs.Going()) return "A run is going on. Clear the runs once it has finished.";   // one that began meanwhile
             // (The mark: not as on a new PC.)
             string failed = First(await Change(Engine.Script("param($Root) $failed = Clear-RunData @(Get-RunDataItems $Run.LogRoot); Save-FirstStartMark $Root; $failed", App.Root)));
             return failed != null && failed != "0" ? "Moved to the Recycle Bin, except " + failed + " item(s) in use." : "All runs and the history are in the Recycle Bin; restore them from there if you need them.";

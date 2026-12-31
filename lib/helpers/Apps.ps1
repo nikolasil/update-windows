@@ -177,13 +177,6 @@ function Get-StepLogs([string]$LogRoot) {
     })
 }
 
-# The lines of a log that contain $Filter (case ignored; all of them without one).
-function Select-LogLines([string[]]$Lines, [string]$Filter) {
-    if (-not "$Filter".Trim()) { return @($Lines) }
-    $f = $Filter.Trim()
-    @($Lines | Where-Object { "$_".IndexOf($f, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
-}
-
 # ----- Leftovers of uninstalled apps (steps\846-leftovers.ps1) -----
 
 # A program's name with the version in it as #: "7-Zip # (x64)".

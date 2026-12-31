@@ -62,6 +62,17 @@ UninstallAppRunningError=Update Windows is updating this PC right now.%n%nWait u
 ConfirmUninstall=Remove the app Update Windows from this PC?%n%nIts scheduled runs and the icon by the clock go too. Windows' own updates are not affected.
 UninstalledAll=Update Windows is removed from this PC.
 
+[InstallDelete]
+; The windows until 1.8.0, in PowerShell.
+Type: files; Name: "{app}\lib\Ui.ps1"
+Type: files; Name: "{app}\lib\Menu.ps1"
+Type: files; Name: "{app}\lib\MenuWindows.ps1"
+Type: files; Name: "{app}\lib\SettingsWindow.ps1"
+Type: files; Name: "{app}\lib\RunWindow.ps1"
+Type: files; Name: "{app}\lib\FirstStart.ps1"
+Type: files; Name: "{app}\lib\WarmUp.ps1"
+Type: files; Name: "{app}\lib\Theme.ps1"
+
 [Files]
 Source: "..\lib\*"; DestDir: "{app}\lib"; Flags: recursesubdirs ignoreversion
 Source: "..\steps\*"; DestDir: "{app}\steps"; Flags: recursesubdirs ignoreversion

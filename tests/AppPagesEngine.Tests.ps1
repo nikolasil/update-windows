@@ -3,7 +3,7 @@
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
-    Initialize-Ui
+    Add-WindowTypes
     Add-AppCode
     $App = [UpdateWindowsApp.App]; $Engine = [UpdateWindowsApp.Engine]; $Message = [UpdateWindowsApp.Message]; $Tools = [UpdateWindowsApp.PageTools]
     [UpdateWindowsApp.Ui]::OffScreen = $true

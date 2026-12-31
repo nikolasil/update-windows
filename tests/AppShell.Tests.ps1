@@ -6,7 +6,7 @@ param()
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
-    Initialize-Ui
+    Add-WindowTypes
     Add-AppCode
     $SavedLocal = $env:LOCALAPPDATA; $env:LOCALAPPDATA = Join-Path $TestTemp 'local'   # never this PC's own data
     $Root = Join-Path $TestTemp 'program'
@@ -100,40 +100,87 @@ AfterAll {
 Describe 'The entries of the program''s main window' {
     BeforeEach { Start-Case }
     AfterEach { Stop-Case }
-    It 'are the same as before, in each state' {
+    It 'are these, in this order' {
+        # Key, page, heading, title, button, the yes of its question, what it does, options of update.ps1, a switch, opens a page or file.
+        $want = @'
+update|Update||Update everything|Update everything||||False
+check|Update||Check what would update|Check|||-Check|False
+stop|Update||||Stop the run|Stop||False
+progress|Update|||||Progress||False
+only|Update|||||Only||False
+skip|Update|||||Skip||False
+list|Update|||||List||False
+extra|Update|Update more|Extra steps|||ExtraSteps||False opens
+unmanaged|Update|Update more|Programs to update yourself|||Unmanaged||False opens
+ownsteps|Update|Update more|Steps of your own|Open the folder||OwnSteps||False
+cleanup|Clean up||Clean up now|Clean up now...|Clean up||-Only Disk cleanup|False
+unused|Clean up|Find things you don't need|Unused apps|||UnusedApps||False opens
+duplicates|Clean up|Find things you don't need|Duplicate files|||Duplicates||False opens
+biggest|Clean up|Find things you don't need|Biggest files|||Biggest||False opens
+olddrivers|Clean up|Find things you don't need|Old driver versions|||OldDrivers||False opens
+startup|Clean up|Make the PC start faster|What starts with Windows|||Startup||False opens
+cleanups|Clean up|Afterwards|What cleanup removed|||CleanupRecords||False opens
+dashboard|Home||Home|||Dashboard||False
+report|Reports||The last report|||Report||False opens
+history|Reports||History|||History||False opens
+month|Reports||This month|||Month||False opens
+reports|Reports||All reports|||AllReports||False opens
+compare|Reports|Look closer|Compare two runs|||Compare||False opens
+logs|Reports|Look closer|Step logs|||Logs||False opens
+support|Reports|Get help|Support bundle|Make a bundle||Support||False
+clear|Reports|Clear|Clear all runs and history|Clear...|Move to the Recycle Bin|ClearHistory||False
+undo|Fix and go back||Go back to an older version|||Undo||False opens
+restore|Fix and go back||Restore points|||RestorePoints||False opens
+reinstall|Fix and go back||Install apps from a run's lists|||Reinstall||False opens
+gaming|Fix and go back|Repair|Gaming Services|Repair...|Reinstall|RepairGaming||False
+schedule|This tool|Update Windows|Scheduled runs|||Schedule||True
+desktop|This tool|Update Windows|Desktop shortcut|||Desktop||True
+tray|This tool|Update Windows|Tray icon at sign-in|||Tray||True
+newversion|This tool|Update Windows|Check for a new version|Check|Install|NewVersion||False
+whatsnew|This tool|Update Windows|What's new|||WhatsNew||False opens
+doctor|This tool|Update Windows|Check this setup|Check||Doctor||False
+uninstall|This tool|Remove|Remove Update Windows from this PC|Remove...|Remove|Uninstall||False
+settings|Settings||||||-Settings|False opens
+'@ -split "`r?`n"
         foreach ($on in $false, $true) {
-            $new = $Menu::Make($on, $on, $on, 'So much.'); $old = @(Get-MenuItems $on $on $on 'So much.')
-            $new.Count | Should -Be $old.Count
-            foreach ($i in 0..($old.Count - 1)) {
-                foreach ($k in 'Key', 'Page', 'Group', 'Title', 'Label', 'Button', 'Yes', 'Action') {
-                    if ($k -eq 'Action' -and $old[$i].Key -eq 'settings') { continue }   # the old window opened it itself
-                    "$($new[$i].$k)" | Should -BeExactly "$($old[$i].$k)" -Because "$($old[$i].Key) $k" }
-                $new[$i].Help.Replace($App::Version(), (Get-AppVersion)) | Should -BeExactly $old[$i].Help
-                [int]$new[$i].Icon | Should -Be ([int]$old[$i].Icon)
-                "$($new[$i].Accent) $($new[$i].Switch) $($new[$i].Opens)" | Should -Be "$([bool]$old[$i].Accent) $([bool]$old[$i].Switch) $(Test-MenuOpens $old[$i])"
-                if ($old[$i].Key -ne 'settings') { $new[$i].Args -join ' ' | Should -BeExactly ($old[$i].Args -join ' ') }
-            }
+            $items = $Menu::Make($on, $on, $on, 'So much.')
+            $now = if ($on) { $want -replace '\|Schedule\|', '|Unschedule|' -replace '\|Desktop\|', '|NoDesktop|' -replace '\|Tray\|', '|NoTray|' } else { $want }
+            @($items | ForEach-Object { "$($_.Key)|$($_.Page)|$($_.Group)|$($_.Title)|$($_.Button)|$($_.Yes)|$(if ($_.Key -ne 'settings') { $_.Action })|$(if ($_.Key -eq 'settings') { '-Settings' } else { $_.Args -join ' ' })|$($_.Switch)$(if ($_.Opens) { ' opens' })" }) | Should -Be $now
+            foreach ($i in $items | Where-Object { $_.Page -notin 'Home', 'Settings' -and $_.Title }) { $i.Help | Should -Not -BeNullOrEmpty -Because $i.Key; [int]$i.Icon | Should -BeGreaterThan 0xE000 -Because $i.Key }
+            ($items | Where-Object Key -eq 'cleanup').Help | Should -BeLike '*So much.*'
         }
     }
-    It 'are on the same pages' {
-        $new = $Menu::Pages(); $old = @(Get-MenuPages)
-        ($new | ForEach-Object { "$($_.Name) $([int]$_.Icon) $($_.Lead)" }) -join "`n" | Should -BeExactly (($old | ForEach-Object { "$($_.Name) $($_.Icon) $($_.Lead)" }) -join "`n").Replace((Get-AppVersion), $App::Version())
+    It 'are on these pages' {
+        $pages = $Menu::Pages()
+        @($pages | ForEach-Object Name) | Should -Be @('Home', 'Update', 'Clean up', 'Reports', 'Fix and go back', 'This tool')
+        foreach ($p in $pages | Select-Object -Skip 1) { $p.Lead | Should -Not -BeNullOrEmpty -Because $p.Name }
+        $pages[5].Lead | Should -BeLike "*This is version $($App::Version())."
     }
-    It 'are found by the same words: <_>' -ForEach 'driver', 'uninstall', 'xbox', ' slow  boot ', 'APPS remove', 'qwerty', '', '.*' { ($Menu::Find($_) | ForEach-Object Key) -join ' ' | Should -BeExactly (@(Find-MenuItems $_ | ForEach-Object Key) -join ' ') }
+    It 'are found by their words: "<Words>"' -ForEach @(
+        @{ Words = 'driver'; Keys = 'update extra olddrivers clear' }, @{ Words = 'uninstall'; Keys = 'unused' }, @{ Words = 'xbox'; Keys = 'gaming' }, @{ Words = ' slow  boot '; Keys = 'startup' }
+        @{ Words = 'APPS remove'; Keys = 'unused month' }, @{ Words = 'qwerty'; Keys = '' }, @{ Words = ''; Keys = '' }, @{ Words = '.*'; Keys = '' }
+    ) { ($Menu::Find($Words) | ForEach-Object Key) -join ' ' | Should -BeExactly $Keys }
     It 'that open a page all have one, and only those may be asked for from outside' {
-        @($Menu::FromOutside | Sort-Object) | Should -Be @($MenuPageKeys | Sort-Object)
-        @([UpdateWindowsApp.MenuActions]::Pages.Keys | Sort-Object) | Should -Be @($MenuPageKeys | Sort-Object)
+        $pages = 'settings', 'extra', 'unmanaged', 'unused', 'duplicates', 'biggest', 'olddrivers', 'startup', 'reports', 'compare', 'logs', 'undo', 'restore', 'reinstall'
+        @($Menu::FromOutside | Sort-Object) | Should -Be @($pages | Sort-Object)
+        @([UpdateWindowsApp.MenuActions]::Pages.Keys | Sort-Object) | Should -Be @($pages | Sort-Object)
     }
 }
 
 Describe 'What the program may be asked from outside' {
     BeforeEach { Start-Case }
     AfterEach { Stop-Case }
-    It 'is read as before: <_>' -ForEach 'logs', 'settings', 'LOGS', 'logs ', 'cleanup', 'stop', 'uninstall', '', 'update-windows:dashboard', 'UPDATE-WINDOWS://Dashboard/', 'update-windows:undo?run=2026-12-01+03%3A00&name=Name%20%26%20more', 'update-windows://undo/?name=git&run=2026-12-01%2003:00', 'update-windows:undo?run=x&name=y', 'update-windows:undo?run=2026-12-01 03:00&name=', 'update-windows:undo?run=2026-12-01 03:00&name=a%0Ab', 'update-windows:cleanup', 'http://x' {
+    It 'is read, or refused: <Text>' -ForEach @(
+        @{ Text = 'logs'; Is = 'logs||' }, @{ Text = 'settings'; Is = 'settings||' }, @{ Text = 'update-windows:dashboard'; Is = 'dashboard||' }, @{ Text = 'UPDATE-WINDOWS://Dashboard/'; Is = 'dashboard||' }
+        @{ Text = 'update-windows:undo?run=2026-12-01+03%3A00&name=Name%20%26%20more'; Is = 'undo|2026-12-01 03:00|Name & more' }
+        @{ Text = 'update-windows://undo/?name=git&run=2026-12-01%2003:00'; Is = 'undo|2026-12-01 03:00|git' }
+        @{ Text = 'LOGS'; Is = '||' }, @{ Text = 'logs '; Is = '||' }, @{ Text = 'cleanup'; Is = '||' }, @{ Text = 'stop'; Is = '||' }, @{ Text = 'uninstall'; Is = '||' }, @{ Text = ''; Is = '||' }
+        @{ Text = 'update-windows:undo?run=x&name=y'; Is = '||' }, @{ Text = 'update-windows:undo?run=2026-12-01 03:00&name='; Is = '||' }, @{ Text = 'update-windows:undo?run=2026-12-01 03:00&name=a%0Ab'; Is = '||' }
+        @{ Text = 'update-windows:cleanup'; Is = '||' }, @{ Text = 'http://x'; Is = '||' }
+    ) {
         $pick = $null
-        $key = $Menu::Asked($_, [ref]$pick)
-        $old = ConvertFrom-MenuRequest $_
-        "$key|$($pick.Run)|$($pick.Name)" | Should -BeExactly "$($old.Key)|$($old.Pick.Run)|$($old.Pick.Name)"
+        $key = $Menu::Asked($Text, [ref]$pick)
+        "$key|$($pick.Run)|$($pick.Name)" | Should -BeExactly $Is
     }
     It 'refuses a link with a line break at its end' { $pick = $null; $Menu::Asked("update-windows:dashboard`n", [ref]$pick) | Should -BeNullOrEmpty }
     It 'opens <Kind> <Key> for: <Typed>' -ForEach @(
@@ -466,17 +513,17 @@ Describe 'What the program''s entries do' {
 Describe 'Only one main window of the program' {
     BeforeEach { Start-Case }
     AfterEach { Stop-Case }
-    It 'has the names and rights that others look for' {
-        $script:MainWindowVersion = $App::Version()
-        foreach ($n in 'Main', 'Open') { $One::Name($n) | Should -Be (Get-MainWindowName $n) }
+    It 'lets only administrators and you signal it' {
         $signal = $One::NewSignal("Local\UpdateWindowsTest-$PID", 'AutoReset')
         try {
-            $rights = { param($x) @($x.GetAccessControl().GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | ForEach-Object { "$($_.IdentityReference) $($_.EventWaitHandleRights)" } | Sort-Object) -join '; ' }
-            $old = New-MainWindowSignal
-            try { & $rights $signal | Should -Be (& $rights $old) } finally { $old.Dispose() }
+            $rules = @($signal.GetAccessControl().GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]))
+            @($rules | ForEach-Object { "$($_.IdentityReference)" } | Sort-Object) | Should -Be @(@('S-1-5-32-544', "$([Security.Principal.WindowsIdentity]::GetCurrent().User)") | Sort-Object)
+            foreach ($r in $rules) { "$($r.EventWaitHandleRights) $($r.AccessControlType)" | Should -Be 'Modify, ReadPermissions, Synchronize Allow' }
         } finally { $signal.Dispose() }
+    }
+    It 'stays the same window when the version changes under it' {
         $was = $One::Name('Main')
-        Set-Content (Join-Path $Root 'VERSION') '2.0.0'; $One::Name('Main') | Should -Be $was   # the window that's open stays the same one
+        Set-Content (Join-Path $Root 'VERSION') '2.0.0'; $One::Name('Main') | Should -Be $was
         $One::Forget(); $One::Name('Main') | Should -Not -Be $was
     }
     It 'takes what the launcher asks, and shows it' {

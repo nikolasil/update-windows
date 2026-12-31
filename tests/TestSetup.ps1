@@ -9,9 +9,11 @@
 param()
 
 $RepoRoot = Split-Path $PSScriptRoot -Parent
-foreach ($lib in 'StepHelpers', 'Session', 'Theme', 'Ui', 'Settings', 'WindowData', 'SettingsWindow', 'Menu', 'MenuWindows', 'RunWindow', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray', 'FirstStart') {
+foreach ($lib in 'StepHelpers', 'Session', 'Settings', 'WindowData', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray') {
     . (Join-Path $RepoRoot "lib\$lib.ps1")
 }
+
+. (Join-Path $PSScriptRoot 'Reference.ps1')
 
 $TestTemp = Join-Path ([IO.Path]::GetTempPath()) "update-windows-tests-$PID-$(Get-Random)"
 New-Item -ItemType Directory -Force -Path $TestTemp | Out-Null
@@ -71,6 +73,12 @@ function Invoke-StepBody([hashtable]$Step, [hashtable]$Vars = @{}, [switch]$Chec
         ExitCode = $global:LASTEXITCODE
     }
 }
+
+# Loads WPF and Windows Forms, for the windows' code.
+function Add-WindowTypes { Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing }
+
+# A colour of lib\Colors.csv, as '#RRGGBB'.
+function Get-TestColor([string]$Name, [switch]$Dark) { Import-Csv (Join-Path $RepoRoot 'lib\Colors.csv') | Where-Object Name -eq $Name | ForEach-Object { if ($Dark) { $_.Dark } else { $_.Light } } }
 
 # The code of "Update Windows.exe" (launcher\*.cs) as types: [UpdateWindowsApp.Words] and so on, with the tests' logs.
 function Add-AppCode {

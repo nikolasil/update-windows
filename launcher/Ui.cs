@@ -444,7 +444,7 @@ namespace UpdateWindowsApp
             return true;
         }
 
-        // The taskbar shows this app's windows as one button. The same name is in launcher\Launcher.cs, lib\Ui.ps1 and installer\setup.iss.
+        // The taskbar shows this app's windows as one button. The same name is in launcher\Launcher.cs and installer\setup.iss.
         public const string Taskbar = "nikolasil.UpdateWindows";
         static bool named;
         static void TaskbarName()

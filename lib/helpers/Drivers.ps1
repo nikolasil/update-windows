@@ -37,13 +37,6 @@ function Save-DriverBackupsState([string]$LogRoot, $Backups) {
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dir 'driver-backups.json') -Encoding UTF8
 }
 
-# "Driver backups: 3, 9.3 GB (the newest from 2026-11-30)." from that file; $null when there are none.
-function Get-DriverBackupsText([string]$LogRoot) {
-    try { $s = Get-Content -LiteralPath (Join-Path $LogRoot 'state\driver-backups.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return $null }
-    if (-not $s.Count) { return $null }
-    "Driver backups: $($s.Count), $(Format-Size $s.Bytes) (the newest from $("$($s.Newest)".Substring(0, [math]::Min(10, "$($s.Newest)".Length))))."
-}
-
 # ----- Old driver versions (steps\817-old-drivers.ps1) -----
 
 # The third-party drivers in Windows' driver store (Get-WindowsDriver -Online objects) of which

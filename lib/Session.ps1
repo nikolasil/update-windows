@@ -71,10 +71,6 @@ function Open-AsUser([string]$Path) {
     if (Test-IsAdmin) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$Path`"" } else { Start-Process $Path }
 }
 
-# Opens a page this tool wrote. Only a page: where it is comes from files that any program of yours can change, and
-# this window may be running as administrator.
-function Open-Report([string]$Path) { if ($Path -match '\.html?$' -and (Test-Path -LiteralPath $Path)) { Open-AsUser $Path } }
-
 # After an update (the installer runs update.ps1 -AfterInstall): what an older version set up for this copy starts
 # it the way this version does. Only what is there; nothing new is added.
 function Update-OwnSetup([string]$Root) {
@@ -109,17 +105,6 @@ function Send-TrayLook([string]$Root) {
             [void]$signal.Set(); $signal.Dispose()
         } catch { Write-Host "The icon by the clock (process $($p.ProcessId)) wasn't told: $_" }
     }
-}
-
-# For the windows' and the tray icon's timers: an error there would show .NET's error box and stop
-# the window (or the tray icon) from working. They catch it and write it here instead:
-# update-logs\window-errors.log, with where it happened. Never fails itself.
-function Write-WindowError([string]$Where, $ErrorRecord) {
-    try {
-        $text = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Where`: $ErrorRecord`r`n$($ErrorRecord.ScriptStackTrace)`r`n$($ErrorRecord.InvocationInfo.PositionMessage)`r`n`r`n"
-        [void][IO.Directory]::CreateDirectory($Run.LogRoot)
-        [IO.File]::AppendAllText([IO.Path]::Combine($Run.LogRoot, 'window-errors.log'), $text, [Text.Encoding]::UTF8)
-    } catch { }
 }
 
 # "-Only a,b" can arrive as one string through update.cmd, so split on commas.

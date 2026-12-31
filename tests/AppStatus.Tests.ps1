@@ -138,7 +138,6 @@ Describe 'The words of the windows' {
                 "$($s.LastRun) - $($s.LastResult)" | Should -BeExactly "$($d.LastRun) - $($d.LastResult)" -Because $name
                 & $show $s | Should -BeExactly (& $show $d) -Because $name
                 $s.SecurityUnchecked | Should -Be ($d.NotChecked -contains 'Security') -Because $name
-                [UpdateWindowsApp.Words]::Headline($s) | Should -BeExactly (Get-MenuHeadline $d) -Because $name
                 $s.Health | Should -Be $d.Health.Score
             }
         }
@@ -450,7 +449,7 @@ Describe 'The picture of the icon' {
         @{ Color = 'green'; Name = 'Good' }, @{ Color = 'yellow'; Name = 'Warning' }, @{ Color = 'red'; Name = 'Bad' }, @{ Color = 'blue'; Name = 'Accent' }, @{ Color = 'gray'; Name = 'Text2' }
     ) {
         foreach ($dark in $true, $false) {
-            $of = { param($n) [Drawing.ColorTranslator]::FromHtml((Get-UiColor $n -Dark:$dark)) }
+            $of = { param($n) [Drawing.ColorTranslator]::FromHtml((Get-TestColor $n -Dark:$dark)) }
             $fill = & $of $Name; $mark = & $of 'OnAccent'
             $p = Get-Pixels ([UpdateWindowsApp.StatusIcon]::Draw($Color, 16, $dark))
             $rows = for ($y = 0; $y -lt 16; $y++) {
