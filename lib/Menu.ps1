@@ -149,29 +149,6 @@ function Get-LastRunText($History) {
     "Last run: $last - $result."
 }
 
-# The newest run report, or $null.
-function Get-LastReportPath([string]$LogRoot) {
-    $dir = Join-Path $LogRoot 'Report'
-    if (-not (Test-Path -LiteralPath $dir)) { return $null }
-    Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.html' -File | Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName
-}
-
-# What the cleanup deletes with these settings, to ask before it does.
-function Get-CleanupQuestion([hashtable]$Settings) {
-    $what = @("temporary files, update downloads and crash reports older than $($Settings.TempFileAgeDays) days")
-    if ($Settings.RecycleBinAgeDays -gt 0) { $what += "what has been in the Recycle Bin for more than $($Settings.RecycleBinAgeDays) days" }
-    if ($Settings.ClearPackageCaches) { $what += 'installers that developer tools downloaded' }
-    $what += 'old copies of Windows'' own files'
-    "Clean up now?`n`nThis deletes for good:`n$(($what | ForEach-Object { "- $_" }) -join "`n")`n`nYour documents, pictures and apps are not touched. The settings, under Cleanup, say what to delete."
-}
-
-# The settings as they are saved now: another window of this program may have saved some. While the file can't be
-# read, the ones from before stay.
-function Update-RunSettings([string]$Root) {
-    $now = Read-Settings (Join-Path $Root 'settings.psd1') (Get-LocalSettingsPath $Root)
-    if (-not $SettingsUnreadable) { $Run.Settings = $now }
-}
-
 # Does what a menu entry says. $Steps: the steps ticked for "Update only the ticked steps".
 # $AskYesNo: asks a yes/no question (the window shows a message box), true for yes; without it,
 # nothing that asks first is done. $Pick: a run and an app in it (Run, Name), for going back to an older version.
@@ -330,93 +307,6 @@ function Get-MenuPages {
         @{ Name = 'Fix and go back'; Icon = 0xE90F; Lead = 'When something stopped working, or an update did harm.' }
         @{ Name = 'This tool'; Icon = 0xE7F8; Lead = "When it runs and where it shows. This is version $(Get-AppVersion)." }
     )
-}
-
-# What each step does, in a few words, for someone who doesn't know its name (the Update page). The pip
-# steps, one per Python, are under 'pip'. A step of your own gets its file's name.
-$StepHelp = @{
-    'Self-update'                   = 'Looks for a newer version of this tool'
-    'Restore point'                 = 'A point Windows can go back to if an update does harm'
-    'PowerShell modules'            = "Add-ons for PowerShell, Windows' command line"
-    'Driver backup'                 = 'Copies the drivers first, in case a new one is bad'
-    'Windows Update'                = "Windows' own updates, and the drivers it offers"
-    'Defender definitions'          = "The list of viruses Windows' antivirus knows"
-    'winget apps'                   = "Your installed apps, with winget, Microsoft's app installer"
-    'Microsoft Store apps'          = 'Apps from the Microsoft Store'
-    'Chocolatey packages'           = 'Apps installed with Chocolatey'
-    'WSL'                           = 'The part of Windows that runs Linux'
-    'Node.js'                       = 'Moves it to the version with long-term support'
-    'npm global packages'           = 'Command-line tools installed with npm'
-    'VS Code extensions'            = 'Add-ons of the Visual Studio Code editor'
-    'pip'                           = 'The packages of this Python'
-    '.NET tools'                    = 'Command-line tools installed with .NET'
-    'GitHub CLI extensions'         = "Add-ons of GitHub's command-line tool"
-    'Docker cleanup'                = 'Deletes leftover Docker images and build files'
-    'Flutter'                       = 'The kit for building Flutter apps'
-    'Security status'               = 'Whether antivirus, firewall and the like are on'
-    'Certificates and passwords'    = 'Whether one of yours expires soon'
-    'Defender scan'                 = 'A quick virus scan (not at every run)'
-    'Disk and battery health'       = 'Wear and errors, before something breaks'
-    'Temperatures'                  = 'Whether the PC gets too hot'
-    'Graphics driver and BIOS'      = 'Whether they are old, and where to get newer ones'
-    'Old driver versions'           = 'Lists them, or removes them if the settings say so'
-    'System file check'             = "Repairs Windows' own files (not at every run)"
-    'Windows status'                = 'Crashes, the last restart, activation'
-    'Optional updates'              = 'Updates Windows only installs when you ask'
-    'Sleep and wake'                = 'What wakes the PC, or keeps it awake'
-    'Network'                       = 'Speed, Wi-Fi signal and lost connections'
-    'Startup apps'                  = 'What is new among what starts with Windows'
-    'Scheduled tasks and services'  = 'What is new among what runs in the background'
-    'Hosts file and DNS'            = 'Whether something redirects your web traffic'
-    'Backups'                       = 'Whether your files are backed up'
-    'Windows features'              = 'Parts that are on but most PCs never need'
-    'Disk space report'             = 'Which folders grew'
-    'Downloads folder'              = 'Installers and big old files that could go'
-    'Unused apps'                   = "Apps you haven't opened in a long time"
-    'Leftovers of uninstalled apps' = 'Folders that apps left behind'
-    'Duplicate files'               = 'Big files stored twice (not at every run)'
-    'Browsers'                      = 'Whether they are current; can update Chrome and Edge'
-    'Browser extensions'            = 'New add-ons in your browsers'
-    'Store apps, second look'       = 'Asks the Store again for apps still waiting'
-    'Disk cleanup'                  = 'Deletes old temp files, caches and old Recycle Bin items for good'
-}
-function Get-StepHelp([string]$Name, [string]$File, [string]$Own) {
-    if ($StepHelp[$Name]) { $StepHelp[$Name] } elseif ($Name -like 'pip (*') { $StepHelp['pip'] } elseif ($Own) { "A step of your own ($Own)" }
-    elseif ($File -eq '700-extra') { 'An extra step you switched on' } elseif ($File) { "A step of your own (steps\$File)" } else { '' }
-}
-
-# The steps in groups, by the number their file's name starts with: 800-899 are checks, later ones
-# cleanup, and the rest updates. Returns @{ Name; Steps }.
-function Get-StepGroups($Definitions) {
-    $groups = [ordered]@{ Updates = @(); Checks = @(); Cleanup = @() }
-    foreach ($d in $Definitions) {
-        $n = if ("$($d.File)" -match '^(\d+)') { [int]$Matches[1] } else { 0 }
-        $groups[$(if ($n -lt 800) { 'Updates' } elseif ($n -lt 900) { 'Checks' } else { 'Cleanup' })] += $d.Name
-    }
-    $about = @{ Updates = 'Bring things up to date, after making it possible to go back.'; Checks = 'Look for problems and tell you. The few that can change something say so.'; Cleanup = 'Frees space, last.' }
-    @(foreach ($g in $groups.Keys) { if ($groups[$g].Count) { @{ Name = $g; Steps = $groups[$g]; About = $about[$g] } } })
-}
-
-# A moment in words: 'today at 17:27', 'on Sunday at 03:00' (within a week), 'on 28 December at 17:27'.
-function Format-When([datetime]$When, [datetime]$Now = (Get-Date)) {
-    $en = [Globalization.CultureInfo]::InvariantCulture
-    $days = ($When.Date - $Now.Date).Days
-    $day = if ($days -eq 0) { 'today' } elseif ($days -eq -1) { 'yesterday' } elseif ($days -eq 1) { 'tomorrow' }
-           elseif ([math]::Abs($days) -lt 7) { "on $($When.ToString('dddd', $en))" }
-           elseif ($When.Year -eq $Now.Year) { "on $($When.ToString('d MMMM', $en))" } else { "on $($When.ToString('d MMMM yyyy', $en))" }
-    "$day at $($When.ToString('HH:mm', $en))"
-}
-
-# When a run was, in words; what can't be read as a time stays as it is.
-function Format-RunWhen([string]$Text) {
-    $time = ConvertTo-RunTime $Text
-    if ($time) { Format-When $time } else { $Text }
-}
-
-# Whether the last run is more than 30 days ago.
-function Test-LongSinceRun([string]$LastRun) {
-    $time = ConvertTo-RunTime $LastRun
-    [bool]($time -and $time -lt (Get-Date).AddDays(-30))
 }
 
 # The window: @{ Window; Page (the one shown); Pages (name -> panel); Nav (name -> button); Buttons (key
@@ -750,12 +640,6 @@ function Add-MenuStepGroup($Ui, $With) {
     foreach ($c in $name, $about, $grid) { [void]$With.Panel.Children.Add($c) }
 }
 
-# Changes when the steps may have: the settings (ExtraSteps) or the files in my-steps.
-function Get-StepStamp([string]$Root) {
-    $files = @(Get-Item -LiteralPath (Get-LocalSettingsPath $Root) -ErrorAction SilentlyContinue) + @(Get-ChildItem -LiteralPath (Join-Path $Root $OwnStepsName) -Filter '*.ps1' -File -ErrorAction SilentlyContinue)
-    ($files | ForEach-Object { "$($_.Name) $($_.LastWriteTimeUtc.Ticks)" }) -join '|'
-}
-
 # Lists the steps again when they changed; what was ticked stays ticked. True when they did. (While the Update page
 # isn't made yet, it's made with the new ones.)
 function Update-MenuSteps($Ui) {
@@ -945,43 +829,6 @@ function Open-MenuResult($Ui, [string]$Key) {
 }
 
 # ----- What the window shows -----
-
-# What Clean up's cards say at the right, from what runs saved: key -> text (none when not known).
-function Get-MenuFacts([string]$LogRoot) {
-    $facts = @{}
-    try {
-        $s = Read-UnusedAppsState $LogRoot
-        $apps = @(if ($s) { (Select-StillInstalledApps $s).Apps })
-        if ($apps.Count) { $facts.unused = "$($apps.Count) app$(if ($apps.Count -ne 1) { 's' }), $(Format-Size ($apps | Measure-Object Bytes -Sum).Sum)" }
-    } catch { }
-    try {
-        $groups = @((Get-StepState 'duplicate-files').Groups | Where-Object { $_ })
-        $extra = ($groups | ForEach-Object { @($_.Paths).Count - 1 } | Measure-Object -Sum).Sum
-        if ($extra) { $facts.duplicates = "$extra extra cop$(if ($extra -eq 1) { 'y' } else { 'ies' }), $(Format-Size ($groups | Measure-Object Wasted -Sum).Sum)" }
-    } catch { }
-    try {
-        $last = @(Get-CleanupRecords $LogRoot)[0]
-        if ($last) { $facts.cleanups = $last.When.ToString($(if ($last.When.Year -eq (Get-Date).Year) { 'd MMMM' } else { 'd MMMM yyyy' }), [Globalization.CultureInfo]::InvariantCulture) }
-    } catch { }
-    $facts
-}
-
-# What a step's newest log says to do about its warnings: the first one, and how many more there are.
-# '' when it has none.
-function Get-StepAdvice([string]$LogRoot, [string]$Step) {
-    try {
-        $log = Get-ChildItem -LiteralPath (Join-Path $LogRoot $Step) -Recurse -Filter '*.log' -File -ErrorAction Stop | Sort-Object Name | Select-Object -Last 1
-        if (-not $log) { return '' }
-        $warnings = @()
-        foreach ($line in Get-Content -LiteralPath $log.FullName -Tail 1000 -Encoding UTF8) {
-            if ($line -like '===== Run started*') { $warnings = @() } elseif ($line -match '^WARNING: (.+)$') { $warnings += $Matches[1].Trim() }
-        }
-        if (-not $warnings.Count) { return '' }
-        $first = $warnings[0]
-        if ($first.Length -gt 220) { $first = $first.Substring(0, 220) -replace '\s+\S*$', '...' }
-        "$first$(if ($warnings.Count -gt 1) { " (And $($warnings.Count - 1) more, in its log.)" })"
-    } catch { '' }
-}
 
 # The schedule in words, for its switch. $Status: Get-UpdateTaskStatus.
 function Get-ScheduleText([bool]$Scheduled, $NextRun, [string]$Status) {
@@ -1548,31 +1395,6 @@ function Read-MenuRequest {
 
 # ----- Restore points -----
 
-# System Restore's restore points, newest first: Created, Description, Type. Needs admin rights (the
-# menu has them).
-function Get-RestorePoints {
-    $types = @{ 0 = 'App installed'; 1 = 'App removed'; 10 = 'Driver installed'; 12 = 'Settings changed'; 13 = 'Cancelled' }
-    @(Get-ComputerRestorePoint -ErrorAction Stop | ForEach-Object {
-        [pscustomobject]@{
-            Created     = [Management.ManagementDateTimeConverter]::ToDateTime($_.CreationTime)
-            Description = $_.Description
-            Type        = $(if ($types.ContainsKey([int]$_.RestorePointType)) { $types[[int]$_.RestorePointType] } else { 'Other' })
-        }
-    } | Sort-Object Created -Descending)
-}
-
-# How much space restore points use on the Windows drive and may use: "1.2 GB of at most 5 GB", or
-# $null when Windows doesn't say. (From vssadmin; its "(1%)" parts are left out.)
-function Get-RestorePointSpace([string[]]$VssadminOutput = @(vssadmin list shadowstorage "/for=$env:SystemDrive" 2>$null)) {
-    $used = $null; $max = $null
-    foreach ($line in $VssadminOutput) {
-        if ($line -match 'Used Shadow Copy Storage space:\s*(.+?)\s*(\(.*\))?\s*$') { $used = $Matches[1] }
-        elseif ($line -match 'Maximum Shadow Copy Storage space:\s*(.+?)\s*(\(.*\))?\s*$') { $max = $Matches[1] }
-    }
-    if (-not $used) { return $null }
-    "$used$(if ($max) { " of at most $max" })"
-}
-
 # The restore points window: a New-UiListWindow with OpenButton and CreateButton.
 function New-RestorePointsForm($Points, [string]$Space) {
     $ui = New-UiListWindow -Title 'Restore points' -Columns @(
@@ -1595,44 +1417,6 @@ function Set-RestorePointsView($Ui, $Points, [string]$Space) {
     Set-UiRows $Ui @(foreach ($p in $points) { New-UiRow @($p.Created.ToString('d MMMM yyyy, HH:mm', $en), "$($p.Type)", "$($p.Description)") -Data $p -Sort @($p.Created) -Tip "$($p.Description)" })
 }
 
-# Makes a restore point now (turning System Restore on for the Windows drive, as the Restore point
-# step does) and says how it went. Windows makes at most one a day and declines with a warning.
-function New-RestorePointNow {
-    try {
-        Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction Stop
-        Checkpoint-Computer -Description "Made by hand (Update Windows) $(Get-Date -Format 'yyyy-MM-dd HH:mm')" -RestorePointType MODIFY_SETTINGS `
-            -WarningVariable declined -WarningAction SilentlyContinue -ErrorAction Stop
-    } catch { return "Couldn't make a restore point: $_" }
-    if ($declined) { return 'Windows makes at most one restore point a day, and there is one from the last 24 hours already.' }
-    'Made a restore point.'
-}
-
-# Before the menu changes something hard to undo (removing drivers, uninstalling, going back to an
-# older version): a restore point, with RestorePointBeforeChanges. Windows makes at most one a day,
-# so there may already be one from today's run instead. Returns what happened, for the log only.
-function New-SafetyRestorePoint([string]$What) {
-    if (-not $Run.Settings.RestorePointBeforeChanges) { return 'off' }
-    try {
-        Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction Stop
-        Checkpoint-Computer -Description "Before $What (Update Windows)" -RestorePointType MODIFY_SETTINGS -WarningVariable declined -WarningAction SilentlyContinue -ErrorAction Stop
-        if ($declined) { 'one from the last 24 hours already' } else { 'made' }
-    } catch { "couldn't: $_" }
-}
-
-# The command that reinstalls Microsoft Gaming Services (Xbox app games, Game Pass): removing the
-# package and installing it again from the Store is the usual fix when it keeps crashing.
-# Nothing is removed before the Store has answered. -Install: only the installing.
-function Get-GamingServicesRepairCommand([switch]$Install) {
-    $lines = @("if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw 'winget is missing, so nothing was changed. Update App Installer in the Microsoft Store first.' }")
-    if (-not $Install) {
-        $lines += 'winget show --id 9MWPM2CQNLHN --source msstore --accept-source-agreements | Out-Null'
-        $lines += "if (`$LASTEXITCODE) { throw 'The Microsoft Store does not answer now, so nothing was removed. Try again later.' }"
-        $lines += 'Get-AppxPackage -AllUsers Microsoft.GamingServices | Remove-AppxPackage -AllUsers'
-    }
-    $lines += 'winget install --id 9MWPM2CQNLHN --source msstore --accept-package-agreements --accept-source-agreements'
-    $lines -join "`n"
-}
-
 function Show-RestorePoints {
     try { $points = Get-RestorePoints }
     catch { [void](Show-Message @("Couldn't read the restore points: $_", 'Update Windows', 'OK', 'Warning')); return }
@@ -1645,27 +1429,6 @@ function Show-RestorePoints {
         [void](Show-Message @($ui, $message, 'Update Windows', 'OK', 'Information'))
     } 'Restore points'
     [void](Show-UiWindow $ui)
-}
-
-# What the menu shows when you point at a step to tick, from history.csv rows: step name ->
-# when it last ran, how it went, its note, and how long it usually takes.
-function Get-StepTips($History) {
-    $tips = @{}
-    $steps = @{}   # name -> its newest row, how many there are, and the minutes of the good ones
-    foreach ($r in $History) {
-        $name = [string]$r.Step; $s = $steps[$name]
-        if (-not $s) { $s = $steps[$name] = @{ Last = $r; Count = 0; Ok = New-Object 'Collections.Generic.List[double]' } }
-        $s.Count++
-        if ([string]::CompareOrdinal($r.Run, $s.Last.Run) -ge 0) { $s.Last = $r }
-        if ($r.Status -like 'OK*') { $m = $r.Minutes -as [double]; if ($null -ne $m) { $s.Ok.Add($m) } }
-    }
-    foreach ($name in $steps.Keys) {
-        $s = $steps[$name]; $last = $s.Last
-        $usual = if ($s.Ok.Count) { "usually $([math]::Round((Get-Median $s.Ok), 1)) min" } else { 'no successful run yet' }
-        $tips[$name] = "Last run $($last.Run): $($last.Status)$(if ($last.Note) { " - $($last.Note)" })`n" +
-                       "$($s.Ok.Count) of $($s.Count) runs OK; $usual."
-    }
-    $tips
 }
 
 # This PowerShell's console window (0: it has none).

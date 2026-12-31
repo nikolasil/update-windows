@@ -43,7 +43,7 @@ param(
 )
 
 . "$PSScriptRoot\lib\Paths.ps1"
-$libs = 'Session', 'Theme', 'Ui', 'Settings', 'SettingsWindow', 'Menu', 'MenuWindows', 'RunWindow', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray', 'FirstStart'
+$libs = 'Session', 'Theme', 'Ui', 'Settings', 'WindowData', 'SettingsWindow', 'Menu', 'MenuWindows', 'RunWindow', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray', 'FirstStart'
 $WarmUp = $null
 # (With fewer than four processors there is nothing to gain: they would be in its way.)
 if (($Window -or $Menu -or $EditSettings -or $Link) -and [Environment]::ProcessorCount -ge 4) {

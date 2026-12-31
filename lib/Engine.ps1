@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Root)
 
 . "$Root\lib\Paths.ps1"
 . "$Root\lib\StepHelpers.ps1"
-foreach ($lib in 'Session', 'Settings', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Tray') { . (Get-ScriptFile "$Root\lib\$lib.ps1") }
+foreach ($lib in 'Session', 'Settings', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Tray', 'WindowData') { . (Get-ScriptFile "$Root\lib\$lib.ps1") }
 $DataFolder = Get-DataFolder $Root   # settings.local.psd1 and update-logs
 $Run = @{
     LogRoot  = Join-Path $DataFolder 'update-logs'

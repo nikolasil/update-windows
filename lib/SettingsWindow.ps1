@@ -8,120 +8,6 @@
 # value is what its control holds. Read-SettingEditor and Set-SettingEditor work either way. What only a card, the
 # search or a list of steps needs (reading the steps' files takes a while) is also worked out when it's first needed.
 
-# How a setting looks on its card: icon, title, unit (numbers) and help: what it does, what the value
-# means, and what 0 or off does. (The comments in settings.psd1 say the same for people who edit the
-# file.) All of it is optional: a setting that isn't here gets its name in words and its comment.
-$SettingCards = @{
-    ScheduleDays              = 0xE787, 'Days', '', 'The days updates run by themselves. If the PC was off, they run as soon as possible afterwards.'
-    ScheduleTime              = 0xE823, 'Time', '', 'You have to be signed in (a locked PC is fine), and a laptop has to be plugged in.'
-    ScheduleWakePC            = 0xE7E8, 'Wake the PC', '', 'Wake the PC from sleep for the scheduled run. Off: a run missed in sleep starts once the PC is awake.'
-    WaitWhileInUse            = 0xE7F4, 'Wait while the PC is in use', '', 'A scheduled run waits while you use the keyboard or mouse (the last 10 minutes), a full-screen app, a game, the microphone or the camera.'
-    WaitWhileInUseMinutes     = 0xE916, 'Wait at most', 'minutes', "After this long, the scheduled run starts even if you're using the PC. 0 = don't wait."
-    MorningSummary            = 0xE706, 'Morning summary', '', 'When a scheduled run finished while you were away, show its results the next time you use the PC. "Something changed" means updates or problems.'
-    QuietHours                = 0xE708, 'Quiet hours', '', "Scheduled runs don't notify you of their results between these times, on the PC or your phone. You see them when you're back, unless Morning summary is Never."
-
-    RestartWhenNeeded         = 0xE777, 'When updates need a restart', '', '"Ask at the end" only asks after runs you start; scheduled runs just say so. "Restart by itself" waits for the delay below first: save your work.'
-    RestartDelayMinutes       = 0xE916, 'Delay before restarting', 'minutes', 'Only for "Restart by itself": the time you have to save your work. At least 1 minute.'
-
-    MinFreeSpaceGB            = 0xEDA2, 'Free space needed on C:', 'GB', 'The run is cancelled when C: has less free than this. 0 = never cancel for space.'
-    RequireACPower            = 0xE83E, 'Only when plugged in', '', 'Laptops: On cancels every run on battery. Off cancels only below the battery level further down.'
-    LightRunOnBattery         = 0xE945, 'Lighter run on battery', '', 'Laptops on battery: leave out the heavy checks (Defender scan, duplicate files, system file check) until a run on the charger.'
-    RestorePointBeforeChanges = 0xE81C, 'Restore point before changes', '', 'Before the menu removes drivers, uninstalls an app, goes back to an older version or repairs Gaming Services, so you can undo it with System Restore. Windows makes at most one a day.'
-    MinBatteryPercent         = 0xE83F, 'Battery needed', '%', 'Laptops on battery: the run is cancelled below this level. 0 = never. Not used when "Only when plugged in" is on.'
-    AllowMeteredConnection    = 0xE701, 'Run on a metered connection', '', 'One where data is limited, like a phone hotspot. Updates can download several GB. Off: the run is cancelled.'
-    CancelIfRestartPending    = 0xE777, 'Cancel when a restart is waiting', '', 'On: no run until you restart to finish earlier updates. Off: it warns and runs anyway.'
-
-    DisabledSteps             = 0xE8FD, 'Steps to never run', '', 'A run goes through these steps one by one. Tick the ones to leave out of every run.'
-    ExtraSteps                = 0xE710, 'Extra steps', '', 'Names of the extra steps that are switched on. Easier: the Update page, Extra steps, shows the ones for what this PC has, each with a switch.'
-    WindowsUpdateSkipDrivers  = 0xE950, 'Leave out driver updates', '', 'Windows Update then installs no drivers. Useful when it keeps offering an old graphics driver.'
-    WindowsUpdateSkipKBs      = 0xE711, 'Leave out particular updates', '', "Windows Update skips these. Use the number in the update's name, e.g. KB5034441."
-    DriverBackupsToKeep       = 0xE74E, 'Driver backups to keep', '', 'The installed drivers are copied before Windows Update, when they changed since the last backup. 0 = no backups.'
-    DriverBackupsMaxGB        = 0xEDA2, 'Space for driver backups', 'GB', 'Over this, the oldest are deleted; the newest is always kept. 0 = no limit.'
-    DriverBackupsCompress     = 0xF012, 'Zip the driver backups', '', 'About half the size. You unzip one before putting its drivers back.'
-    DriverBackupsSkipGraphics = 0xE7F4, 'Leave graphics drivers out of the backups', '', "They're often most of the size, and easy to download again from the maker."
-    RemoveOldDrivers          = 0xE74D, 'Remove old driver versions', '', 'Windows keeps old drivers after installing newer ones. On: each run removes them for good, except the two newest of each. Off: it only lists them, and "Old driver versions" in the menu removes the ones you pick.'
-    WingetExclude             = 0xE718, 'winget apps to leave alone', '', 'winget is Windows'' own app installer, and it updates most of your apps. The apps with these IDs keep their version, e.g. Microsoft.VisualStudio.2022.Community. The log of the step "winget apps" shows the ID of each app it updated, in brackets.'
-    CheckInstallerSigners     = 0xEA18, 'Check who signed new installers', '', "A safety check before a winget app updates: if its installer isn't signed by the same company as last time, the update waits one run, with a warning. Each installer is downloaded twice for this."
-    WingetFailStreak          = 0xE7BA, 'Warn after failed updates', 'runs', 'When a winget app failed to update this many runs in a row, say so and what to do. 0 = never.'
-    KeepPackages              = 0xE718, 'Packages to keep on their version', '', 'Like "winget apps to leave alone", but for any kind: also npm, pip, Chocolatey and PowerShell packages and VS Code extensions, e.g. typescript. "Go back to an older version" can add to it.'
-    UpdateBrowsers            = 0xE774, 'Update Chrome and Edge', '', "When one is out of date, start its own updater in the background. The new version is there once you restart the browser. Off: only say it's out of date."
-    UpgradeAllPipPackages     = 0xE7B8, 'Update all Python packages', '', "Every outdated package installed with pip (Python's installer), for each Python on this PC. Off: only pip itself."
-    DockerPruneAll            = 0xE7BA, 'Docker: also remove stopped containers', '', 'And unused networks. Data saved inside a stopped container is lost for good; data in volumes stays. Off: only unused leftovers (untagged images, build cache).'
-    UpgradeNodeToLts          = 0xE74A, 'Move Node.js to the newest LTS', '', 'LTS is the version meant for everyday use, supported for years. Off: stay on the major version you have, with its smaller updates.'
-    SelfUpdate                = 0xE896, 'Newer versions of this tool', '', "Looks on GitHub at each run. A newer version is downloaded, checked and put in place when the run is over; your settings and reports stay. A copy made with git isn't touched if you changed its files."
-
-    TempFileAgeDays           = 0xE7C3, 'Temp files older than', 'days', '"Disk cleanup" deletes temp files, Windows Update downloads and crash reports older than this. 0 = all that aren''t in use.'
-    RecycleBinAgeDays         = 0xE74D, 'Recycle Bin items older than', 'days', '"Disk cleanup" deletes items you threw away longer ago than this, for good. 0 = leave the Recycle Bin alone.'
-    ClearPackageCaches        = 0xE7B8, 'Clear package caches', '', "Installers that pip, npm, Yarn, Chocolatey and NuGet kept after using them. They're downloaded again if needed."
-    RestorePointMaxGB         = 0xE81C, 'Space for System Restore', 'GB', "Each run makes a restore point to go back to. This is the most they may use on C:; when it's full, Windows deletes the oldest. A PC that already allows more than 5 keeps that until you choose another number here. 0 = no restore point at each run."
-
-    SystemFileCheckEveryDays  = 0xE9D9, 'System file check every', 'days', 'Finds damaged Windows files and repairs them. Takes 10-30 minutes. 0 = never.'
-    MaxDaysWithoutRestart     = 0xE777, 'Warn without a restart for', 'days', "When Windows hasn't restarted for this long. 0 = don't check."
-    LargeFolderReportBelowGB  = 0xE8B7, 'List the biggest folders below', 'GB', 'When C: has less than this free, the report lists its biggest folders. 0 = never.'
-    TrackFolderGrowth         = 0xE8B7, 'Track how folders grow', '', 'Measure the folders on every drive at each run (a minute or two), and list the ones that grew. It then also says where lost free space went.'
-    FolderGrowthMinGB         = 0xE8B7, 'Folder growth to list', 'GB', 'With the tracking above: list folders that grew by at least this since the last run.'
-    DiskDropWarnGB            = 0xEDA2, 'Warn when free space drops by', 'GB', "On any drive, since the last run. 0 = don't check."
-    DiskForecastDays          = 0xE9D2, 'Warn when a drive fills up within', 'days', 'Worked out from the last 30 days. "Full" is when less is free than a run needs (Checks before the run). 0 = don''t check.'
-    UnusedAppDays             = 0xE71D, 'Apps not used for', 'days', 'List apps that Windows hasn''t started for this long, biggest first. "Unused apps" in the menu can uninstall them. 0 = don''t check.'
-    UnusedAppsIgnore          = 0xE71D, 'Unused apps to leave out', '', 'Apps never to list as unused: names or parts of them, e.g. 7-Zip. "Unused apps" in the menu can add to it.'
-    DownloadsOldDays          = 0xE896, 'Old downloads after', 'days', "List big files (100 MB or more) in Downloads not changed for this long, and installers of apps you already have. Deletes nothing. 0 = don't check."
-    DuplicateFilesEveryDays   = 0xE8C8, 'Look for duplicate files every', 'days', 'Files of 100 MB or more stored more than once. Deletes nothing: "Duplicate files" in the menu shows them. 0 = never.'
-    BackupMaxAgeDays          = 0xE753, 'Backups: system image no older than', 'days', "Warn when nothing backs up your documents: no OneDrive folder backup, no File History and no system image (a copy of the whole PC) this recent. 0 = don't check."
-    ListOptionalUpdates       = 0xE895, 'List optional updates', '', 'Updates Windows Update has but only installs when you ask, such as some drivers and previews.'
-    DefenderScanEveryDays     = 0xE83D, 'Defender quick scan every', 'days', "Windows' own virus scan. Left out when you use another antivirus. 0 = never."
-    CheckTasksAndServices     = 0xE713, 'New scheduled tasks and services', '', 'Programs that apps set to run in the background. New ones since the last run are listed, with a warning if the program has no valid signature.'
-    CheckHostsAndDns          = 0xE774, 'Hosts file, DNS and proxy', '', "These decide where your internet traffic goes, and malware may change them. Warns when the hosts file or proxy changed, or a DNS server became one it doesn't know."
-    CheckWindowsFeatures      = 0xE782, 'Windows features', '', "List optional parts of Windows that are on but most PCs don't need. Changes nothing."
-    LeftoversMinMB            = 0xE74D, 'Leftovers of uninstalled apps', 'MB', 'List folders of at least this size that uninstalled apps left behind. Deletes nothing. Needs "Save lists of installed apps". 0 = don''t look.'
-    CheckBrowserExtensions    = 0xEA86, 'Browser extensions', '', 'List the extensions in Chrome, Edge, Brave and Firefox, and warn about new ones.'
-    CheckNetwork              = 0xE701, 'Network', '', 'Cable speed, Wi-Fi signal and lost connections, and how fast the router and the internet answer.'
-    CheckTemperatures         = 0xE9CA, 'Temperatures', '', 'How hot the drives and the PC are, if it reports that, and whether heat slowed the processor down.'
-    CheckSleepWake            = 0xE708, 'Sleep and waking up', '', 'What woke the PC up, what can wake it, and what keeps it from sleeping.'
-    CertificateWarnDays       = 0xEB95, 'Certificates and password that expire within', 'days', "Warn before your Windows password or a certificate (a digital ID, e.g. for work or VPN) expires. 0 = don't check either."
-    GraphicsDriverMaxAgeDays  = 0xE7F4, 'Graphics driver older than', 'days', "Warn, and say where to get a new one. 0 = don't check."
-    BiosMaxAgeDays            = 0xE950, 'BIOS older than', 'days', "The motherboard's built-in software. Warn, and say where to look for a newer one. 0 = don't check."
-    BoardDriverMaxAgeDays     = 0xE950, 'Motherboard drivers older than', 'days', "Chipset, network and sound. Warn, with the maker's download page. 0 = don't check."
-    StoreWaitWarnDays         = 0xE719, 'Store apps waiting for', 'days', 'Warn when a Microsoft Store app has had an update waiting this long. 0 = never.'
-
-    StepTimeoutMinutes        = 0xE916, 'Limit for a step', 'minutes', "A step that runs longer is stopped, and the run goes on. Some have their own limit (Windows Update and winget apps 180, Disk cleanup 90)."
-    StepTimeouts              = 0xE8FD, 'Your own limits for particular steps', '', "Used instead of the limit above and of a step's own limit."
-    RetryOnNetworkError       = 0xE72C, 'Try again after a network problem', '', 'A step that fails because of the connection is tried once more, unless it failed the same way in its last 3 runs.'
-    NetworkRetryDelaySeconds  = 0xE916, 'Wait before trying again', 'seconds', 'Gives the network time to recover. 0 = try again at once.'
-    ParallelChecks            = 0xE8A9, 'Checks at the same time', '', 'Checks that change nothing can run side by side, which makes a run shorter. 0 or 1 = one after another.'
-
-    LogRetentionMonths        = 0xE81C, 'Keep logs for', 'months', 'Older logs, reports, app lists and run history are deleted. 0 = keep only this month.'
-    CompressLogsAfterMonths   = 0xF012, 'Zip logs after', 'months', 'Saves about nine tenths of the space, but "Step logs" in the menu no longer shows those months. 0 = never zip.'
-    SaveAppLists              = 0xE8FD, 'Save lists of installed apps', '', 'Before and after each run. Off: reports can''t say what changed, and "Go back to an older version" and "Install apps from a run''s lists" get nothing new.'
-    Notifications             = 0xEA8F, 'Windows notification', '', 'When a run finishes; click it for the report. Off also stops the weekly summary on the PC, but not the health score warning.'
-    WriteEventLog             = 0xE7C3, 'Windows Event Log', '', "Also write each run's result to Windows' own log, for tools that read it (Application log, source UpdateWindows: 1000 OK, 1001 warnings, 1002 a step failed, 1003 cancelled)."
-    PushNotifyUrl             = 0xE8EA, 'Push notifications to your phone', '', "The address of one of these services. Empty = none. Keep it private: anyone who has it can send to it.`nntfy (a free app): https://ntfy.sh/<a long random topic name>, then subscribe to that topic in the app`nDiscord: a channel webhook URL`nSlack: an incoming webhook URL`nTelegram: https://api.telegram.org/bot<token>/sendMessage?chat_id=<your chat id>"
-    PushNotifyWhen            = 0xE8BD, 'When to send a push notification', '', "For a run's results. A problem is a step that failed or a run that was cancelled. Results of a scheduled run that ends in the quiet hours are not sent: change those, or the schedule, to get them. The weekly summary is always sent."
-    WeeklyDigest              = 0xE787, 'Weekly summary', '', 'Runs, updated apps, free space, crashes and startup time of the past week, after the first run on or after this day. On the PC (not in quiet hours), and on your phone when an address is set.'
-    HealthDropAlert           = 0xE95E, 'Warn when the health score drops by', 'points', "The score (0-100) says how the PC is doing. When it falls this much since the last run, you're told why, on the PC and on your phone when an address is set (not in quiet hours). 0 = never."
-
-    SuggestNewSteps           = 0xEA80, 'Suggest extra steps', '', 'When this PC has a tool that an extra step could update too (e.g. Scoop), the notification and the report say so. Nothing is switched on by itself: that is up to you, on the Update page under Extra steps.'
-    IgnoredSuggestions        = 0xE711, "Suggestions you don't want", '', 'Names of tools, or parts of them, e.g. Azure CLI.'
-}
-
-# What the choices are called (else the word itself).
-$SettingChoiceTexts = @{
-    RestartWhenNeeded = @{ never = 'Just say so'; ask = 'Ask at the end'; auto = 'Restart by itself' }
-    PushNotifyWhen    = @{ problems = 'When there is a problem'; always = 'Always'; never = 'Never' }
-    MorningSummary    = @{ changes = 'When something changed'; always = 'Always'; never = 'Never' }
-    WeeklyDigest      = @{ never = 'Never' }
-    SelfUpdate        = @{ pull = 'Get them at each run'; tell = 'Only say there is one'; never = "Don't check" }
-}
-
-# "MinFreeSpaceGB" -> "Min free space GB"
-function Get-SettingLabel([string]$Name) {
-    $words = [regex]::Matches($Name, '[A-Z]{2,}s(?![a-z])|[A-Z]+(?![a-z])|[A-Z][a-z]+|[a-z]+|\d+') | ForEach-Object { $_.Value }
-    $text = ($words | ForEach-Object { if ($_ -cmatch '^[A-Z][a-z]') { $_.ToLower() } else { $_ } }) -join ' '
-    $text.Substring(0, 1).ToUpper() + $text.Substring(1)
-}
-
-# What a setting is called in the window.
-function Get-SettingTitle([string]$Name) { if ($SettingCards[$Name]) { $SettingCards[$Name][1] } else { Get-SettingLabel $Name } }
-
 # ----- Values -----
 
 # A value the way its control gives it back: days from Monday on, times as HH:mm, lists as string
@@ -244,13 +130,6 @@ function Get-SettingsFormValues($Editors) {
         elseif ($name -eq 'WingetExclude' -and ($bad = @($values[$name] | Where-Object { "$_".Trim() -match '\s' })).Count) { $problems[$name] = "needs the app's ID, like Mozilla.Firefox, not its name: $($bad[0])" }
     }
     @{ Values = $values; Problems = $problems }
-}
-
-# Reads an exported settings file over settings.psd1 ($MainPath): @{ Values; Problems } (Problems:
-# what in the file was ignored and why).
-function Import-SettingsFile([string]$Path, [string]$MainPath) {
-    $values = Read-Settings $MainPath $Path
-    @{ Values = $values; Problems = @($script:SettingProblems) }
 }
 
 # ----- Controls -----

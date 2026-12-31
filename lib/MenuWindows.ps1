@@ -19,23 +19,6 @@ function Show-MenuMessage($Owner, [string]$Text, [string]$Icon = 'Information') 
 
 # ----- What the windows share -----
 
-# A date in a table: '14 August 2026'; what isn't a date stays as it is.
-function Format-ListDate($Date) {
-    if (-not $Date) { return '' }
-    $en = [Globalization.CultureInfo]::InvariantCulture
-    try { ([datetime]$Date).ToString('d MMMM yyyy', $en) } catch { "$Date" }
-}
-
-# When a run was, in words: 'on 4 December at 03:00'.
-function Format-RunDate($Run) { try { Format-When ([datetime]$Run) } catch { "on $Run" } }
-
-# The Bytes of the items together.
-function Get-TotalBytes($Items) {
-    $sum = 0.0
-    foreach ($i in @($Items)) { if ($i) { $sum += [double]$i.Bytes } }
-    $sum
-}
-
 # Beside the buttons: '2 apps ticked, 70.7 GB' ($Rows: the ticked ones); nothing for an empty table.
 function Get-TickedText($Ui, $Rows, [string]$One, [string]$Many = "${One}s") {
     if (-not $Ui.Rows.Count) { return '' }
@@ -63,13 +46,6 @@ function Set-ButtonTip($Button, [string]$Text) {
     $Button.ToolTip = $Text
     [Windows.Controls.ToolTipService]::SetShowOnDisabled($Button, $true)
     [Windows.Automation.AutomationProperties]::SetHelpText($Button, $Text)
-}
-
-# Saves what a window lists ($Save does it): '' when that worked, else a sentence that says it didn't.
-# The window shows the new list first, so it's right even when this fails.
-function Save-WindowList([scriptblock]$Save) {
-    $ErrorActionPreference = 'Stop'
-    try { [void](& $Save); '' } catch { "Couldn't save the changed list, so it may show them again next time: $($_.Exception.Message)" }
 }
 
 # Where the keyboard starts when the window opens.
@@ -130,20 +106,6 @@ function Confirm-ListClose($Ui, [int]$Changes, [scriptblock]$Apply) {
 }
 
 # ----- Unused apps -----
-
-# The unused apps state (Read-UnusedAppsState) without the apps named in $Names.
-function Remove-AppsFromUnusedState([hashtable]$State, [string[]]$Names) {
-    $copy = @{}
-    foreach ($k in $State.Keys) { $copy[$k] = $State[$k] }
-    $copy.Apps = @($State.Apps | Where-Object { $Names -notcontains $_.Name })
-    $copy
-}
-
-# The unused apps state without the apps uninstalled since (their registry key is gone).
-function Select-StillInstalledApps([hashtable]$State) {
-    $gone = @($State.Apps | Where-Object { $_.Key -and -not (Test-Path -LiteralPath $_.Key) } | ForEach-Object Name)
-    if ($gone.Count) { Remove-AppsFromUnusedState $State $gone } else { $State }
-}
 
 # The unused apps window: a New-UiListWindow with UninstallButton and IgnoreButton; each row's Data is
 # the app.
@@ -440,36 +402,6 @@ function Show-CompareRuns {
 
 # ----- All reports -----
 
-# Every HTML page in the logs folder, newest first in each group: @{ Path; Group; Title; Result; Sort }.
-# $History: history.csv rows, for how each run went. A page of a kind not known here is listed too.
-function Get-ReportPages([string]$LogRoot, $History) {
-    $en = [Globalization.CultureInfo]::InvariantCulture
-    $byRun = @{}
-    foreach ($r in @($History)) { if ($r) { if (-not $byRun["$($r.Run)"]) { $byRun["$($r.Run)"] = New-Object Collections.ArrayList }; [void]$byRun["$($r.Run)"].Add($r) } }
-    $order = 'Overview', 'Months', 'Runs', 'Others'
-    $root = (Get-Item -LiteralPath $LogRoot -ErrorAction SilentlyContinue).FullName
-    if (-not $root) { return }
-    $pages = foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -Filter '*.html' -File -ErrorAction SilentlyContinue) {
-        $rel = $f.FullName.Substring($root.Length).TrimStart('\')
-        $page = @{ Path = $f.FullName; Group = 'Others'; Title = $rel; Result = ''; Sort = $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm') }
-        if ($rel -eq 'History.html') { $page.Group = 'Overview'; $page.Title = 'History'; $page.Result = 'Every run, with charts' }
-        elseif ($rel -eq 'Compare.html') { $page.Group = 'Overview'; $page.Title = 'The last comparison of two runs'; $page.Result = "Made $(Format-When $f.LastWriteTime)" }
-        elseif ($rel -match '^Monthly\\(\d{4}-\d\d)\.html$') {
-            $page.Group = 'Months'; $page.Sort = $Matches[1]
-            $page.Title = [datetime]::ParseExact($Matches[1], 'yyyy-MM', $en).ToString('MMMM yyyy', $en); $page.Result = 'All its runs together'
-        } elseif ($rel -match '^Report\\.*?(\d{4}-\d\d-\d\d)_(\d\d)(\d\d)\d*\.html$') {
-            $page.Group = 'Runs'; $page.Sort = "$($Matches[1]) $($Matches[2]):$($Matches[3])"
-            $page.Title = "$(Format-ListDate $Matches[1]), $($page.Sort.Substring(11))"
-            $steps = @($byRun[$page.Sort] | Where-Object { $_ })
-            $failed = @($steps | Where-Object { "$($_.Status)" -like 'FAILED*' }).Count
-            $warned = @($steps | Where-Object { "$($_.Status)" -like '*warnings*' }).Count
-            $page.Result = if (-not $steps.Count) { '' } elseif ($failed) { "$failed failed$(if ($warned) { ", $warned with warnings" })" } elseif ($warned) { "$warned with warnings" } else { 'All OK' }
-        }
-        [pscustomobject]$page
-    }
-    foreach ($g in $order) { $pages | Where-Object { $_.Group -eq $g } | Sort-Object Sort -Descending }
-}
-
 # The window with $Pages (Get-ReportPages): a New-UiListWindow with OpenButton; each row's Data is the page. Without
 # $Pages, Set-AllReportsView fills it later.
 function New-AllReportsForm($Pages) {
@@ -513,12 +445,6 @@ function Show-AllReports {
 }
 
 # ----- What starts with Windows -----
-
-# Where a startup app is set, in words (Get-StartupApps' Where).
-function Format-StartupWhere([string]$Where) {
-    $who = if ($Where -like '*all users*') { 'Everyone' } elseif ($Where -like '*(you)*') { 'Only you' } else { return $Where }
-    if ($Where -like 'Startup folder*') { "$who (Startup folder)" } else { $who }
-}
 
 # The startup apps window: a New-UiListWindow with ApplyButton (on once a switch was changed) - each
 # row's switch on when the app is; its Data is the app (from Get-StartupApps). Without $Apps, Set-StartupAppsView
@@ -717,17 +643,6 @@ function New-ReinstallForm($Runs) {
     $ui
 }
 
-# A list's name with what's in it ($Source from Get-ReinstallCommands).
-function Format-ListSource([string]$Source) {
-    switch -Regex ($Source) {
-        '^winget$'     { 'Apps (winget)' }
-        '^Chocolatey$' { 'Apps (Chocolatey)' }
-        '^npm$'        { 'Node.js tools (npm)' }
-        '^pip \((.+)\)$' { "$($Matches[1]) packages (pip)" }
-        default        { $Source }
-    }
-}
-
 # Fills the lists to tick from the run $Entry (Get-AppListRuns: its after lists, or else its before
 # ones), all ticked, and the commands they'd run.
 function Set-ReinstallView($Ui, $Entry) {
@@ -802,15 +717,6 @@ function New-LogForm($Logs) {
     $ui
 }
 
-# Where in Windows to do something about what a step warns of: @(button, address).
-$StepFixes = @{
-    'Backups'                 = 'Open backup settings', 'ms-settings:backup'
-    'Security status'         = 'Open Windows Security', 'windowsdefender:'
-    'Microsoft Store apps'    = "Open the Store's updates", 'ms-windows-store://downloadsandupdates'
-    'Store apps, second look' = "Open the Store's updates", 'ms-windows-store://downloadsandupdates'
-    'Optional updates'        = 'Open Windows Update', 'ms-settings:windowsupdate-optionalupdates'
-}
-
 # The buttons for the step picked. (Disk cleanup deletes: it starts from its own page, which asks.)
 function Set-LogButtons($Ui) {
     $step = "$($Ui.Steps.SelectedItem)"
@@ -873,12 +779,6 @@ function Show-LogWindow([string]$PickStep) {
 }
 
 # ----- Old driver versions -----
-
-# The kind of device in words (Windows' own names of driver classes); others as they are.
-function Format-DriverClass([string]$Class) {
-    $words = @{ Display = 'Graphics'; Net = 'Network'; MEDIA = 'Sound'; HIDClass = 'Input'; USB = 'USB'; System = 'Motherboard' }
-    if ($words[$Class]) { $words[$Class] } else { $Class }
-}
 
 # The old drivers window: a New-UiListWindow with RemoveButton; each row's Data is the driver. Without $Drivers,
 # Set-OldDriversView fills it later.
@@ -1045,15 +945,6 @@ function Set-DuplicatesView($Ui, $State) {
     })
 }
 
-# The first ticked copy of each file that would have no copy left on disk: none of its unticked ones exist.
-function Select-GroupsWithoutCopy($Groups, [string[]]$Ticked) {
-    @(foreach ($g in @($Groups)) {
-        $going = @($g.Paths | Where-Object { @($Ticked) -contains $_ })
-        if (-not $going.Count) { continue }
-        if (-not @($g.Paths | Where-Object { @($Ticked) -notcontains $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }).Count) { $going[0] }
-    })
-}
-
 function Show-DuplicateFiles {
     $state = Get-StepState 'duplicate-files'
     if (-not $state) { return "No search for duplicate files yet: a run looks for them every few days (`"$(Get-SettingTitle 'DuplicateFilesEveryDays')`" in the settings)." }
@@ -1109,29 +1000,6 @@ function Show-MenuWindow([string]$Root, [string]$Action, [string]$Link) {
 }
 
 # ----- Dashboard (the PC's state at a glance) -----
-
-# What the dashboard shows: Health (the saved score, or $null), Fresh (a score worked out now from
-# the history and today's free space), LastRun ('yyyy-MM-dd HH:mm' or $null), LastResult ("all
-# OK", "2 with warnings", ...), Problems (@{ Step; Status; Note } of steps whose last result wasn't OK),
-# Drives (Get-DiskSpace), NotChecked (Get-UncheckedAreas).
-function Get-DashboardData([string]$LogRoot, $History, $Drives, [hashtable]$Settings) {
-    $mine = @(Get-LastRunRows $History)
-    $last = if ($mine.Count) { $mine[0].Run }
-    $failed = 0; $warned = 0
-    foreach ($r in $mine) { if ("$($r.Status)" -like 'FAILED*') { $failed++ }; if ("$($r.Status)" -like '*warnings*') { $warned++ } }
-    $newest = Get-NewestStepRows $History
-    $latest = Get-LatestStatuses $newest.Values
-    @{
-        Health     = Get-SavedHealthScore $LogRoot
-        Fresh      = Get-HealthScore $latest @($Drives) $Settings
-        LastRun    = $last
-        LastResult = if (-not $last) { 'no runs yet' } elseif ($failed) { "$failed failed$(if ($warned) { ", $warned with warnings" })" } elseif ($warned) { "$warned with warnings" } else { 'all OK' }
-        Problems   = @(foreach ($step in @($latest.Keys | Sort-Object)) {
-                         if ($latest[$step] -ne 'OK') { [pscustomobject]@{ Step = $step; Status = $latest[$step]; Note = "$($newest[$step].Note)" } } })
-        Drives     = @($Drives)
-        NotChecked = @(Get-UncheckedAreas $latest $Settings)
-    }
-}
 
 # The dashboard is the menu's Home page (lib\Menu.ps1).
 function Show-Dashboard([string]$Root) {

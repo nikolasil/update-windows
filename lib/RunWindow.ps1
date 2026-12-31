@@ -190,13 +190,6 @@ function Update-RunText($Ui, [string]$Path) {
 
 # ----- A run -----
 
-# Starts update.ps1 with $Options in a hidden PowerShell; returns the process.
-function Start-HiddenRun([string]$Root, [string[]]$Options) {
-    $p = Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Root 'update.ps1')`" -Windowed $(ConvertTo-OptionText $Options)".TrimEnd()
-    [void]$p.Handle   # keeps its exit code readable
-    $p
-}
-
 # One look at the run: what it wrote since the last one, and whether it ended.
 function Update-RunWindow($Ui) {
     if ($Ui.Ended) { return }
@@ -216,12 +209,6 @@ function Update-RunWindow($Ui) {
         $view | Add-Member -Force -NotePropertyMembers @{ Done = $true; Outcome = 'broken'; Messages = @($(if ($Ui.Worker) { 'It was ended from outside, or something went wrong before it could finish.' } else { 'There is no run going on now.' })); Report = ''; Restart = $false; Health = $null }
     }
     Set-RunWindowView $Ui $view
-}
-
-# Windows' shutdown command; returns its exit code (0: it worked).
-function Invoke-Shutdown([string]$Options) {
-    cmd.exe /c "shutdown.exe $Options >nul 2>&1"
-    $LASTEXITCODE
 }
 
 # Starts a run with $Options (such as '-Only', 'Disk cleanup') and shows it. $null, or a run going on: shows that one.
@@ -273,35 +260,6 @@ function Show-RunWindow([string]$Root, $Options) {
 }
 
 # ----- One command -----
-
-# The script a command runs in: what it prints goes to $Log as it comes, and errors count (exit code 1).
-function New-CommandScript([string]$Command, [string]$Log) {
-    @"
-`$ProgressPreference = 'SilentlyContinue'
-try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
-`$log = New-Object IO.StreamWriter '$($Log -replace "'", "''")', `$false, (New-Object Text.UTF8Encoding `$false)
-`$log.AutoFlush = `$true
-`$bad = `$false; `$part = ''; `$global:LASTEXITCODE = 0
-try {
-    & {
-$Command
-    } *>&1 | ForEach-Object {
-        if (`$_ -is [Management.Automation.ErrorRecord]) {
-            if ("`$(`$_.FullyQualifiedErrorId)" -notlike 'NativeCommandError*') { `$bad = `$true }
-            "`$(`$_.Exception.Message)"
-        } elseif (`$_ -is [Management.Automation.InformationRecord] -and `$_.MessageData -is [Management.Automation.HostInformationMessage]) {
-            # Write-Host -NoNewline: what comes next is on the same line.
-            `$part += "`$(`$_.MessageData.Message)"
-            if (-not `$_.MessageData.NoNewLine) { `$part; `$part = '' }
-        } else { `$_ }
-    } | Out-String -Stream -Width 220 | ForEach-Object { `$log.WriteLine("`$_".TrimEnd()) }
-} catch { `$bad = `$true; `$log.WriteLine("`$_") }
-if (`$part) { `$log.WriteLine(`$part) }
-if (`$LASTEXITCODE) { `$bad = `$true; `$log.WriteLine("(It ended with code `$LASTEXITCODE.)") }
-`$log.Dispose()
-exit [int]`$bad
-"@
-}
 
 # Runs $Command without a terminal and shows what it prints. $Lead: a line about it. $Done: what to say when it went
 # well. Nobody can answer a question it asks, so it gets none: the command must not need any. True when it went well;
