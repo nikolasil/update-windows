@@ -95,6 +95,9 @@ function Update-OwnSetup([string]$Root) {
         $path = (Get-ShortcutPaths)[$which]
         if (Test-OwnShortcut $path $Root) { Set-Shortcut $which $Root -NoStart }
     }
+    # The window kept ready is still the version from before.
+    Stop-StandbyWindow
+    [void](Start-StandbyWindow $Root)
 }
 
 # For the windows' and the tray icon's timers: an error there would show .NET's error box and stop
@@ -321,6 +324,46 @@ function Get-UpdateTaskStatus {
     if ($task.Next.Year -gt 2000) { $line += ", next run $($task.Next.ToString('ddd yyyy-MM-dd HH:mm'))" }
     if ($task.Last.Year -gt 2000) { $line += ", last run $($task.Last.ToString('yyyy-MM-dd HH:mm')) (result $($task.Result))" }
     $line
+}
+
+# ----- The window kept ready -----
+#
+# Loading PowerShell and WPF takes seconds, and Windows asks for admin rights each time. So a hidden main window can
+# wait, loaded (Show-StandbyWindow in lib\Menu.ps1): a task starts it at sign-in, as administrator, and again after the
+# window was closed. The task being there is what switches this on.
+
+$StandbyTaskName = 'Update Windows ready window (update-windows)'
+
+# This copy's task (as Task Scheduler's own object), or $null.
+function Get-StandbyTask([string]$Root) {
+    try {
+        $service = New-Object -ComObject Schedule.Service
+        $service.Connect()
+        $task = $service.GetFolder('\').GetTask($StandbyTaskName)
+        $does = $task.Definition.Actions.Item(1)
+        if (Test-AppCommand "$($does.Path) $($does.Arguments)" $Root) { $task }
+    } catch { $null }
+}
+function Register-StandbyTask([string]$Root) {
+    $command = Get-AppCommand $Root '-Standby'
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
+    $trigger.Delay = 'PT30S'   # signing in is busy enough
+    # (Priority: a task's own is below normal, and the window would stay that slow.)
+    $options = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 5 -ExecutionTimeLimit ([timespan]::Zero) -MultipleInstances Parallel
+    Register-ScheduledTask -TaskName $StandbyTaskName -Trigger $trigger -Settings $options `
+        -Action (New-ScheduledTaskAction -Execute $command.File -WorkingDirectory $Root -Argument $command.Arguments) `
+        -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) `
+        -Description 'Keeps the window of Update Windows loaded and hidden, so that it opens at once.' -Force -ErrorAction Stop | Out-Null
+}
+function Unregister-StandbyTask([string]$Root) {
+    if (Get-StandbyTask $Root) { Unregister-ScheduledTask -TaskName $StandbyTaskName -Confirm:$false -ErrorAction Stop }
+    Stop-StandbyWindow
+}
+# Starts it in a moment, when it's switched on ($true). One that finds another main window ends by itself.
+function Start-StandbyWindow([string]$Root) {
+    $task = Get-StandbyTask $Root
+    if ($task) { try { [void]$task.Run($null); return $true } catch { Write-WindowError 'Window kept ready' $_ } }
 }
 
 # ----- Restarting after the run (RestartWhenNeeded) -----
@@ -584,7 +627,7 @@ function Test-EventSource([string]$Source) {
 # The running copies of this script that stay open: the tray icon and the morning summary's waiter, and with
 # -Windows its windows.
 function Get-ScriptProcesses([string]$ScriptPath, [switch]$Windows) {
-    $which = if ($Windows) { ' -(Tray|MorningSummary|Window|Menu|Settings|EditSettings)\b' } else { ' -(Tray|MorningSummary)\b' }
+    $which = if ($Windows) { ' -(Tray|MorningSummary|Standby|Window|Menu|Settings|EditSettings)\b' } else { ' -(Tray|MorningSummary)\b' }
     @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
         $_.ProcessId -ne $PID -and "$($_.CommandLine)".IndexOf($ScriptPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and "$($_.CommandLine)" -match $which
     })
@@ -599,6 +642,7 @@ function Get-UninstallItems([string]$Root) {
     if ($task -and (Test-AppCommand "$(@($task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' ')" $Root)) {
         [pscustomobject]@{ Kind = 'Task'; Label = "The scheduled runs (Task Scheduler: $TaskName)"; Target = $TaskName }
     }
+    if (Get-StandbyTask $Root) { [pscustomobject]@{ Kind = 'Standby'; Label = "The window kept ready (Task Scheduler: $StandbyTaskName)"; Target = $Root } }
     foreach ($p in Get-ScriptProcesses $script) {
         $what = if ("$($p.CommandLine)" -match ' -Tray\b') { 'The tray icon' } else { 'The morning summary, waiting for someone to be back' }
         [pscustomobject]@{ Kind = 'Process'; Label = "$what (running now)"; Target = $p.ProcessId }
@@ -621,6 +665,7 @@ function Remove-UninstallItem($Item) {
     try {
         switch ($Item.Kind) {
             'Task' { [void](Unregister-UpdateTask) }
+            'Standby' { Unregister-StandbyTask $Item.Target }
             'Process' { Stop-Process -Id $Item.Target -Force -ErrorAction Stop }
             'Shortcut' { Remove-Item -LiteralPath $Item.Target -Force -ErrorAction Stop }
             'Link' { Remove-Item -LiteralPath $Item.Target -Recurse -Force -ErrorAction Stop }

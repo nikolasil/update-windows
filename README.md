@@ -183,6 +183,9 @@ button to stop it.
 
 **This tool**
 - Settings, the scheduled runs, the desktop shortcut, the tray icon.
+- **Open at once**: keeps the main window loaded and hidden from when you sign in (a second scheduled task, as
+  administrator), so it opens in a moment and Windows doesn't ask each time. It takes about 200 MB of memory. While it's
+  on, any program of yours can bring that window up, but not click in it: Windows keeps ordinary programs out of it.
 - **Check this setup** (`update.cmd -Doctor`): quick checks of what runs need - winget and its
   sources, the internet, the schedule and how its last run ended, the settings files, free space,
   the logs folder, a pending restart - with what to do about each one that isn't OK.

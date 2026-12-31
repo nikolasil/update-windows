@@ -32,6 +32,7 @@ Describe 'What another start may ask for' {
         foreach ($key in $MenuPageKeys) {
             $item = @($items | Where-Object { $_.Key -eq $key })
             $item.Count | Should -Be 1 -Because $key
+            if ($key -eq 'settings') { continue }   # its Args only open it on its own; there, Save is a click of yours
             foreach ($no in 'Args', 'Yes', 'Switch', 'Button') { $item[0].ContainsKey($no) | Should -BeFalse -Because "$key does more than showing a page ($no)" }
             (ConvertFrom-MenuRequest $key).Key | Should -Be $key
         }
@@ -43,6 +44,26 @@ Describe 'What another start may ask for' {
         $what = ConvertFrom-MenuRequest (Get-UndoLink '2026-12-01 03:00' 'Name & more')
         $what.Key | Should -Be 'undo'; $what.Pick.Run | Should -Be '2026-12-01 03:00'; $what.Pick.Name | Should -Be 'Name & more'
         (ConvertFrom-MenuRequest 'update-windows:dashboard').Key | Should -Be 'dashboard'
+    }
+    It 'is asked for by Update Windows.exe in the same words' {
+        $code = [IO.File]::ReadAllText((Join-Path $RepoRoot 'launcher\Launcher.cs'))
+        $list = [regex]::Match($code, '(?s)Pages = \{(.+?)\};').Groups[1].Value
+        $pairs = @([regex]::Matches($list, '\{ "(\w+)", "(\w*)" \}'))
+        $items = @(Get-MenuItems $false)
+        foreach ($p in $pairs) {
+            $key = ($items | Where-Object { $_.Action -eq $p.Groups[1].Value }).Key
+            $p.Groups[2].Value | Should -Be $(if ($key -eq 'dashboard') { '' } else { $key })
+        }
+        @($pairs | ForEach-Object { $_.Groups[2].Value } | Where-Object { $_ }) + 'settings' | Sort-Object | Should -Be @($MenuPageKeys | Sort-Object)
+    }
+    It 'can be set by programs that are not administrator' {
+        $signal = New-MainWindowSignal
+        try {
+            $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            $mine = @($signal.GetAccessControl().GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | Where-Object { $_.IdentityReference -eq $me })
+            "$($mine.EventWaitHandleRights)" | Should -Match 'Modify'
+            "$($mine.EventWaitHandleRights)" | Should -Not -Match 'FullControl|ChangePermissions'
+        } finally { $signal.Dispose() }
     }
     It 'has names of its own per copy' {
         $one = Get-MainWindowName 'Main'

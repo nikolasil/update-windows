@@ -15,7 +15,10 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -29,8 +32,8 @@ static class Launcher
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
     [DllImport("shell32.dll")] static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);
 
-    static readonly string[] NoAdmin = { "-List", "-Settings", "-EditSettings", "-MorningSummary", "-Tray", "-Doctor" };
-    static readonly string[] NoWindow = { "-Unattended", "-Tray", "-MorningSummary", "-Quiet", "-AfterInstall" };
+    static readonly string[] NoAdmin = { "-List", "-Settings", "-EditSettings", "-MorningSummary", "-Tray", "-Doctor", "-Standby" };
+    static readonly string[] NoWindow = { "-Unattended", "-Tray", "-MorningSummary", "-Quiet", "-AfterInstall", "-Standby" };
 
     static bool Has(string[] args, string[] names)
     {
@@ -51,6 +54,11 @@ static class Launcher
         foreach (string a in args) if (a.IndexOf('"') >= 0) return 1;
         // A link comes from outside (a web page can open one): it is one value, never more options.
         if (string.Equals(args[0], "-Link", StringComparison.OrdinalIgnoreCase) && args.Length != 2) return 1;
+
+        // A main window that is there already, open or kept ready, shows it at once: no question from Windows, and nothing
+        // to load.
+        Request request = Request.For(args);
+        if (request != null && request.Give(700)) return 0;
 
         bool admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
         bool elevate = !admin && !Has(args, NoAdmin);
@@ -86,14 +94,15 @@ static class Launcher
         }
 
         // Without Windows' question it starts right away, while the spinner's window is made. The question waits for that
-        // window, which says why it comes.
+        // window, which says why it comes. (And a main window that is just loading or closing gets a little longer.)
+        bool soon = request != null && request.Expected;
         Func<Process> open = delegate { return Process.Start(start); };
-        IAsyncResult opening = elevate ? null : open.BeginInvoke(null, null);
+        IAsyncResult opening = elevate || soon ? null : open.BeginInvoke(null, null);
 
         SetCurrentProcessExplicitAppUserModelID("nikolasil.UpdateWindows");   // one taskbar button with the windows of lib\Ui.ps1
         Application.EnableVisualStyles();
         using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\" + signal))
-        using (var window = new Splash(SizeFor(args), elevate))
+        using (var window = new Splash(SizeFor(args), elevate && !soon))
         {
             string problem = null;
             var worker = new Thread(delegate()
@@ -101,6 +110,11 @@ static class Launcher
                 try
                 {
                     window.WaitUntilShown();
+                    if (soon)
+                    {
+                        if (request.Give(8000)) { window.Finish(); return; }
+                        if (elevate) window.Ask();
+                    }
                     using (Process p = opening == null ? open() : open.EndInvoke(opening))
                     {
                         window.Say("Opening...");
@@ -146,6 +160,99 @@ static class Launcher
     }
 }
 
+// What a main window that is there already is asked for, the way update.ps1 does it: see "Only one main window" in
+// lib\Menu.ps1, which also decides what may be asked for.
+class Request
+{
+    // -Window's names for the pages, and what the window calls them ("": only come to the front).
+    static readonly string[,] Pages = {
+        { "Dashboard", "" }, { "ExtraSteps", "extra" }, { "Unmanaged", "unmanaged" }, { "UnusedApps", "unused" }, { "Duplicates", "duplicates" },
+        { "Biggest", "biggest" }, { "OldDrivers", "olddrivers" }, { "Startup", "startup" }, { "AllReports", "reports" }, { "Compare", "compare" },
+        { "Logs", "logs" }, { "Undo", "undo" }, { "RestorePoints", "restore" }, { "Reinstall", "reinstall" } };
+
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
+
+    readonly string what, file, id;
+
+    public static Request For(string[] args)
+    {
+        string what = null;
+        if (args.Length == 1 && Is(args[0], "-Menu")) what = "";
+        if (args.Length == 1 && (Is(args[0], "-Settings") || Is(args[0], "-EditSettings"))) what = "settings";
+        if (args.Length == 2 && Is(args[0], "-Link")) what = args[1];
+        if (args.Length == 2 && Is(args[0], "-Window"))
+            for (int i = 0; i < Pages.GetLength(0); i++) if (Is(args[1], Pages[i, 0])) what = Pages[i, 1];
+        if (what == null) return null;
+        try { return new Request(what); } catch (Exception) { return null; }   // without it: a start like any other
+    }
+
+    static bool Is(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
+    Request(string what)
+    {
+        this.what = what;
+        string root = AppDomain.CurrentDomain.BaseDirectory, version = "";
+        string data = File.Exists(Path.Combine(root, "installed.txt")) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Update Windows") : root;
+        string logs = Path.Combine(data, "update-logs");
+        if (File.Exists(Path.Combine(root, "VERSION"))) using (var r = new StreamReader(Path.Combine(root, "VERSION"))) version = (r.ReadLine() ?? "").Trim();
+        using (var sha = SHA256.Create())
+            id = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(Path.GetFullPath(logs).TrimEnd('\\').ToLowerInvariant() + "|" + version)), 0, 8).Replace("-", "");
+        file = Path.Combine(logs, @"state\open-" + Process.GetCurrentProcess().Id + ".txt");
+    }
+
+    EventWaitHandle Signal()
+    {
+        EventWaitHandle signal;
+        try { return EventWaitHandle.TryOpenExisting(@"Local\UpdateWindows-Open-" + id, EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize, out signal) ? signal : null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    // Whether there is one, maybe not on the screen yet.
+    public bool Expected
+    {
+        get
+        {
+            Mutex main;
+            try { if (!Mutex.TryOpenExisting(@"Local\UpdateWindows-Main-" + id, MutexRights.Synchronize, out main)) return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            main.Dispose();
+            return true;
+        }
+    }
+
+    // True: it has taken the request. limit: milliseconds.
+    public bool Give(int limit)
+    {
+        Stopwatch clock = Stopwatch.StartNew(), gone = new Stopwatch();
+        bool given = false;
+        try
+        {
+            do
+            {
+                using (EventWaitHandle signal = Signal())
+                {
+                    if (signal != null && !given)
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(file));
+                        File.WriteAllText(file, what);
+                        AllowSetForegroundWindow(-1);   // Windows lets only the program in use bring a window to the front
+                        signal.Set();
+                        given = true;
+                    }
+                    if (signal == null) given = false;   // it closed meanwhile: the next one is asked anew
+                }
+                if (given && !File.Exists(file)) return true;
+                // Between one that closed and the next that gets ready there is none for a moment.
+                if (Expected) gone.Reset(); else { if (limit < 1000) return false; gone.Start(); if (gone.ElapsedMilliseconds > 2000) return false; }
+                Thread.Sleep(15);
+            } while (clock.ElapsedMilliseconds < limit);
+            return given && !File.Exists(file);
+        }
+        catch (Exception) { return false; }
+        finally { try { File.Delete(file); } catch (Exception) { } }
+    }
+}
+
 class Splash : Form
 {
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
@@ -158,6 +265,8 @@ class Splash : Form
     string line;
     bool over;
 
+    const string Asking = "Windows asks if Update Windows may make changes: choose Yes.";
+
     public Splash(Size size, bool asks)
     {
         dark = !SystemInformation.HighContrast && IsDark();
@@ -165,7 +274,7 @@ class Splash : Form
         if (SystemInformation.HighContrast) { BackColor = SystemColors.Window; text = soft = SystemColors.WindowText; accent = SystemColors.Highlight; track = SystemColors.Window; }
         else if (dark) { BackColor = ColorTranslator.FromHtml("#202020"); text = Color.White; soft = ColorTranslator.FromHtml("#C8C8C8"); accent = ColorTranslator.FromHtml("#60CDFF"); track = ColorTranslator.FromHtml("#4A4A4A"); }
         else { BackColor = ColorTranslator.FromHtml("#F3F3F3"); text = ColorTranslator.FromHtml("#1A1A1A"); soft = ColorTranslator.FromHtml("#5D5D5D"); accent = ColorTranslator.FromHtml("#005FB8"); track = ColorTranslator.FromHtml("#DCDCDC"); }
-        line = asks ? "Windows asks if Update Windows may make changes: choose Yes." : "Opening...";
+        line = asks ? Asking : "Opening...";
 
         Text = "Update Windows";
         AccessibleName = "Update Windows is opening";
@@ -204,6 +313,7 @@ class Splash : Form
 
     void Later(MethodInvoker what) { try { if (IsHandleCreated && !IsDisposed) BeginInvoke(what); } catch (InvalidOperationException) { } }
     public void Say(string words) { Later(delegate { line = words; Invalidate(); }); }
+    public void Ask() { Say(Asking); }
     public void Finish() { over = true; Later(Close); }
 
     protected override void OnPaint(PaintEventArgs e)

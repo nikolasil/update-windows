@@ -39,6 +39,7 @@ param(
     [string]$Window,          # the main window at one of its tools (Biggest, Duplicates, Logs, ...), or Run or Progress
     [switch]$Windowed,        # a window shows this run (lib\RunWindow.ps1): ask nothing in the terminal
     [switch]$AfterInstall,    # from the installer: Update-OwnSetup
+    [switch]$Standby,         # a hidden main window, loaded and waiting to be asked for (lib\Menu.ps1)
     [string]$Splash           # from Update Windows.exe: what tells it a window is on the screen
 )
 
@@ -83,6 +84,7 @@ if ($History) {
 
 # Relaunch as administrator once, so installers don't each ask for admin rights. Listing the steps
 # showing a run going on, and changing settings don't need it (the settings window asks only to apply a new schedule).
+if ($Standby -and -not (Test-IsAdmin)) { exit }   # Windows would ask out of nowhere
 if (-not $List -and -not $EditSettings -and -not $MorningSummary -and -not $Tray -and -not $Doctor -and $Window -ne 'Progress' -and -not (Test-IsAdmin)) {
     Restart-Elevated $PSCommandPath $PSBoundParameters
     exit
@@ -126,6 +128,11 @@ if ($Tray) {
 
 if ($AfterInstall) {
     Update-OwnSetup $PSScriptRoot
+    exit
+}
+
+if ($Standby) {
+    Show-StandbyWindow $PSScriptRoot
     exit
 }
 

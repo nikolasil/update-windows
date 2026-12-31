@@ -3,6 +3,14 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.7.0
+
+- **Opens at once**: with **Open at once** on the This tool page, the main window is kept loaded in the background from
+  when you sign in, and is there about 0.2 seconds after your click, without Windows' question each time. It takes about
+  200 MB of memory, and no processor time while it waits. Off until you switch it on.
+- **Settings from the tray icon** open in the main window that is open already, not in a second one.
+- **An open main window comes to the front at once** when you start the app again: nothing is loaded and Windows asks nothing.
+
 ## 1.6.0
 
 - **One window**: the settings, step logs, unused apps, startup apps and all other tools open as pages of the main
