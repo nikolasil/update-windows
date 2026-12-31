@@ -27,14 +27,6 @@ namespace UpdateWindows {
         [DllImport("shell32.dll")] public static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);
         [DllImport("shell32.dll")] public static extern int GetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] out string id);
     }
-    // Waits for one of these on a thread of its own, taking no processor time, and then says no to Continue (the setter of
-    // a DispatcherFrame's Continue, as a script can't run on that thread). which[0]: the one that was set.
-    public static class Waiting {
-        public static void Start(System.Threading.WaitHandle[] handles, int[] which, Action<bool> setContinue) {
-            var thread = new System.Threading.Thread(delegate() { which[0] = System.Threading.WaitHandle.WaitAny(handles); setContinue(false); });
-            thread.IsBackground = true; thread.Start();
-        }
-    }
     // What WPF needs to notice a tick set in code.
     public class UiRow : INotifyPropertyChanged {
         bool ticked;

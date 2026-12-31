@@ -254,33 +254,12 @@ $known = @([Test.Windows]::Visible() | Where-Object { $_ -match '^HwndWrapper.*\
 [void](Start-Process "$app\Update Windows.exe")
 foreach ($i in 1..60) { if (@([Test.Windows]::Visible() | Where-Object { $_ -match '^HwndWrapper.*\|Update Windows$' }).Count -gt $known) { break }; Start-Sleep 1 }
 Save-Picture '9-main-window'
-
-# The window kept ready: loaded and hidden, there at once, and the next one after it was closed.
-function Get-Apps { @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -match ' -(Window|Standby)\b' }) }
-function Get-Mains { @([Test.Windows]::Visible() | Where-Object { $_ -match '^HwndWrapper.*\|Update Windows$' }).Count }
-Get-Apps | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-$tool = {
-    param([string]$App, [string]$Do)
-    . "$App\lib\StepHelpers.ps1"
-    foreach ($lib in 'Session', 'Theme', 'Ui', 'Menu') { . "$App\lib\$lib.ps1" }
-    $Run = @{ LogRoot = Join-Path (Get-DataFolder $App) 'update-logs' }
-    if ($Do -eq 'on') { Register-StandbyTask $App; [void](Start-StandbyWindow $App); return }
-    $signal = $null; $there = [Threading.EventWaitHandle]::TryOpenExisting((Get-MainWindowName 'Open'), [ref]$signal)
-    if ($there) { $signal.Dispose() }
-    $there
-}
-function Wait-Ready { foreach ($i in 1..120) { if (& $tool $app 'look') { return $true }; Start-Sleep -Milliseconds 500 }; $false }
-& $tool $app 'on'
-Assert-That 'a window can be kept ready, unseen' ((Wait-Ready) -and (Get-Mains) -eq 0)
-$clock = [Diagnostics.Stopwatch]::StartNew(); $splash = $false
+# Started again: the open window comes to the front, without the spinner and a second window.
+$open = @([Test.Windows]::Visible() | Where-Object { $_ -match '^HwndWrapper.*\|Update Windows$' }).Count; $splash = $false
 $exe = Start-Process "$app\Update Windows.exe" -PassThru
-while ($clock.Elapsed.TotalSeconds -lt 20 -and -not (Get-Mains)) { if (@([Test.Windows]::Visible() | Where-Object { $_ -match '^WindowsForms.*\|Update Windows$' }).Count) { $splash = $true }; Start-Sleep -Milliseconds 10 }
-Write-Host "       (window after $($clock.ElapsedMilliseconds) ms)"
-Assert-That 'it is there at once, without the spinner' ((Get-Mains) -eq 1 -and -not $splash -and $exe.WaitForExit(5000))
-foreach ($p in Get-Apps) { [void](Get-Process -Id $p.ProcessId).CloseMainWindow() }
-foreach ($i in 1..100) { if (-not (Get-Mains)) { break }; Start-Sleep -Milliseconds 100 }
-Start-Sleep 1
-Assert-That 'and after it was closed the next one gets ready' ((Wait-Ready) -and (Get-Mains) -eq 0)
+$clock = [Diagnostics.Stopwatch]::StartNew()
+while ($clock.Elapsed.TotalSeconds -lt 20 -and -not $exe.HasExited) { if (@([Test.Windows]::Visible() | Where-Object { $_ -match '^WindowsForms.*\|Update Windows$' }).Count) { $splash = $true }; Start-Sleep -Milliseconds 10 }
+Assert-That 'started again, the window that is open comes to the front at once' ($exe.HasExited -and -not $splash -and @([Test.Windows]::Visible() | Where-Object { $_ -match '^HwndWrapper.*\|Update Windows$' }).Count -eq $open)
 $code = Invoke-Setup "$app\unins000.exe" "$env:RUNNER_TEMP\uninstall.log"
 foreach ($i in 1..60) { if (-not (Test-Path "$app\unins000.exe")) { break }; Start-Sleep 1 }   # it finishes in a copy of itself
 Assert-That 'uninstalls' ($code -eq 0)

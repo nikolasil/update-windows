@@ -9,7 +9,7 @@
 # at its right Button (that text; Accent: the page's main one), Switch, or else an arrow. The ones without
 # an icon have places of their own (New-MenuForm). Yes: the button that says yes to its question.
 # $CleanupTotal: how much space what the cleanup cleans takes up (Format-CleanupTotal).
-function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$CleanupTotal = 'Measuring how much space they take up...', [bool]$Ready) {
+function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$CleanupTotal = 'Measuring how much space they take up...') {
     @(
         @{ Key = 'update'; Page = 'Update'; Icon = 0xE895; Title = 'Update everything'; Button = 'Update everything'; Accent = $true
            Label = 'Update everything'; Args = @()
@@ -118,11 +118,6 @@ function Get-MenuItems([bool]$Scheduled, [bool]$Desktop, [bool]$Tray, [string]$C
                             Help = "The tray icon no longer starts when you sign in (close the running one with ""Close the tray icon"" in its panel)." } }
             else { @{ Label = 'Show the tray icon'; Action = 'Tray'
                       Help = 'A mark by the clock that shows how the last run went, now and whenever you sign in. Click it for a small panel.' } })
-        @{ Key = 'ready'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE945; Title = 'Open at once'; Switch = $true } + $(
-            if ($Ready) { @{ Label = 'Stop keeping this window ready'; Action = 'NoReady'
-                             Help = "This window is loaded and Windows asks for permission each time it's opened, as before." } }
-            else { @{ Label = 'Keep this window ready'; Action = 'Ready'
-                      Help = "Keeps this window loaded in the background, from when you sign in, so it opens without waiting and without Windows' question. Takes about 200 MB of memory." } })
         @{ Key = 'newversion'; Page = 'This tool'; Group = 'Update Windows'; Icon = 0xE896; Title = 'Check for a new version'; Button = 'Check'; Yes = 'Install'
            Label = 'Check for a new version'; Action = 'NewVersion'
            Help = "Looks for a newer Update Windows, and asks before installing it. This is version $(Get-AppVersion). Full runs look for one too." }
@@ -317,8 +312,6 @@ function Invoke-MenuItem([hashtable]$Item, [string]$Root, [string[]]$Steps, [scr
         'NoDesktop' { Set-Shortcut 'Desktop' $Root -Remove }
         'Tray' { if (Test-OtherAccount) { return Get-OtherAccountText }; Set-Shortcut 'Tray' $Root }
         'NoTray' { Set-Shortcut 'Tray' $Root -Remove }
-        'Ready' { if (Test-OtherAccount) { return Get-OtherAccountText }; Register-StandbyTask $Root }
-        'NoReady' { Unregister-StandbyTask $Root }
     }
     $null
 }
@@ -1052,7 +1045,7 @@ function Get-MenuData($Ui, [switch]$HomeOnly) {
     @{
         HomeOnly = [bool]$HomeOnly
         Scheduled = [bool](Get-UpdateTask)
-        Desktop = Test-Shortcut 'Desktop'; Tray = Test-Shortcut 'Tray'; Ready = [bool](Get-StandbyTask $Ui.Root)
+        Desktop = Test-Shortcut 'Desktop'; Tray = Test-Shortcut 'Tray'
         Status = $status
         NextRun = $(if ($status -match 'next run \S+ (\d{4}-\d\d-\d\d \d\d\D\d\d)') { ConvertTo-RunTime $Matches[1] })
         Backups = $(if (-not $HomeOnly) { "$(Get-DriverBackupsText $Run.LogRoot)" })
@@ -1090,8 +1083,8 @@ function Get-MenuHeadline($Dashboard) {
 function Set-MenuPagesView($Ui, [hashtable]$Data) {
     # The switches: on or off, and as tooltip what a click will do. One just clicked waits for its
     # window to do the work, instead of jumping back meanwhile.
-    foreach ($i in $(if ($Ui.Status) { Get-MenuItems $Data.Scheduled $Data.Desktop $Data.Tray -Ready $Data.Ready | Where-Object { $_.Switch } })) {
-        $on = switch ($i.Key) { 'schedule' { $Data.Scheduled } 'desktop' { $Data.Desktop } 'tray' { $Data.Tray } 'ready' { $Data.Ready } }
+    foreach ($i in $(if ($Ui.Status) { Get-MenuItems $Data.Scheduled $Data.Desktop $Data.Tray | Where-Object { $_.Switch } })) {
+        $on = switch ($i.Key) { 'schedule' { $Data.Scheduled } 'desktop' { $Data.Desktop } 'tray' { $Data.Tray } }
         $wait = $Ui.Pending[$i.Key]
         if ($wait -and ($wait.On -eq $on -or (Get-Date) -ge $wait.Until)) { $Ui.Pending.Remove($i.Key); $wait = $null }
         $Ui.Showing = $true
@@ -1427,7 +1420,7 @@ function Invoke-MenuEntry($Ui, [string]$Key, [hashtable]$Pick, [switch]$AtPage) 
     if ($Key -eq 'dashboard') { Set-MenuPage $Ui 'Home'; return }
     $scheduled = [bool](Get-UpdateTask)
     $desktop = Test-Shortcut 'Desktop'; $tray = Test-Shortcut 'Tray'
-    $item = Get-MenuItems $scheduled $desktop $tray -Ready ([bool](Get-StandbyTask $Ui.Root)) | Where-Object { $_.Key -eq $Key }
+    $item = Get-MenuItems $scheduled $desktop $tray | Where-Object { $_.Key -eq $Key }
     if ($AtPage -and $Key -ne 'settings' -and ($Ui.Page -ne $item.Page -or $Ui.Found.Visibility -eq 'Visible')) { $Ui.Search.Text = ''; Set-MenuPage $Ui $item.Page }
     if ($Key -eq 'schedule') { $Ui.Pending[$Key] = @{ On = -not $scheduled; Until = (Get-Date).AddSeconds(15) } }
     $ask = { param($Question) (Show-Message @($Ui.Window, $Question, 'Update Windows', 'YesNo', 'Warning') -Labels @{ Yes = $item.Yes }) -eq 'Yes' }
@@ -1468,10 +1461,10 @@ function ConvertFrom-MenuRequest([string]$Text) {
 # (And per version: a window from before an update still runs the old one, and must not stand in for the new one. The
 # version is kept from the first look, as an update changes the file under an open window.)
 $script:MainWindowVersion = $null
-function Get-MainWindowName([string]$What, [switch]$AnyVersion) {
+function Get-MainWindowName([string]$What) {
     if (-not $script:MainWindowVersion) { $script:MainWindowVersion = Get-AppVersion }
     $sha = [Security.Cryptography.SHA256]::Create()
-    try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("$([IO.Path]::GetFullPath($Run.LogRoot).TrimEnd('\').ToLowerInvariant())|$(if (-not $AnyVersion) { $script:MainWindowVersion })")) } finally { $sha.Dispose() }
+    try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("$([IO.Path]::GetFullPath($Run.LogRoot).TrimEnd('\').ToLowerInvariant())|$script:MainWindowVersion")) } finally { $sha.Dispose() }
     "Local\UpdateWindows-$What-$([BitConverter]::ToString($hash, 0, 8) -replace '-')"
 }
 # Lets your other programs find and set what this window makes as administrator: "Update Windows.exe" isn't one.
@@ -1551,42 +1544,6 @@ function Read-MenuRequest {
         Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
     }
     ConvertFrom-MenuRequest $text
-}
-
-# ----- The window kept ready (the task: lib\Session.ps1) -----
-
-# Ends the one that waits, of this copy in any version. (One that was opened is a window like any other by then.)
-function Get-StandbyStopName { (Get-MainWindowName 'Stop' -AnyVersion) }
-function Stop-StandbyWindow {
-    $stop = $null
-    try { if ([Threading.EventWaitHandle]::TryOpenExisting((Get-StandbyStopName), [ref]$stop)) { [void]$stop.Set(); $stop.Dispose() } } catch { }
-}
-
-# update.ps1 -Standby: loads the main window, and shows it once it's asked for.
-function Show-StandbyWindow([string]$Root) {
-    Add-Type -AssemblyName System.Windows.Forms
-    if ((Test-FirstStart $Root) -or -not (Get-StandbyTask $Root)) { return }
-    if (-not (Enter-MainWindow 5000)) { return }   # one is open: the next comes when that is closed
-    try { Show-Menu $Root -Standby } finally { Exit-MainWindow }
-}
-
-# Waits, hidden and without taking processor time, until the window is asked for. False: it isn't needed any more.
-function Wait-MenuRequest($Ui) {
-    $stop = New-Object Threading.EventWaitHandle $false, 'AutoReset', (Get-StandbyStopName)
-    try {
-        # As far as it can be made without being seen.
-        Initialize-MenuPage $Ui
-        [void](New-Object Windows.Interop.WindowInteropHelper $Ui.Window).EnsureHandle()
-        $size = New-Object Windows.Size $Ui.Window.Width, $Ui.Window.Height
-        $Ui.Window.Content.Measure($size); $Ui.Window.Content.Arrange((New-Object Windows.Rect $size)); $Ui.Window.Content.UpdateLayout()
-        [GC]::Collect()
-        $Ui.Signal = New-MainWindowSignal
-        $frame = New-Object Windows.Threading.DispatcherFrame
-        $which = [int[]]@(-1)
-        [UpdateWindows.Waiting]::Start([Threading.WaitHandle[]]@($Ui.Signal, $stop), $which, [Delegate]::CreateDelegate([Action[bool]], $frame, 'set_Continue'))
-        [Windows.Threading.Dispatcher]::PushFrame($frame)
-        $which[0] -eq 0
-    } finally { $stop.Dispose() }
 }
 
 # ----- Restore points -----
@@ -1727,23 +1684,11 @@ function Set-ConsoleVisible([bool]$Visible) {
 }
 
 # Shows the menu until it's closed. $Page: the page it opens at. $Open: a menu entry that shows a page, to open at once,
-# on the page it's on; $Pick: see Invoke-MenuItem. -Standby: only once it's asked for (Wait-MenuRequest).
-function Show-Menu([string]$Root, [string]$Page = 'Home', [string]$Open, [hashtable]$Pick, [switch]$Standby) {
+# on the page it's on; $Pick: see Invoke-MenuItem.
+function Show-Menu([string]$Root, [string]$Page = 'Home', [string]$Open, [hashtable]$Pick) {
     Initialize-Ui
     [Windows.Forms.Application]::EnableVisualStyles()
     $ui = New-MenuForm $Root
-    if ($Standby) {
-        Add-ThemeType
-        Set-MenuPage $ui 'Home'
-        Update-MenuForm $ui -HomeOnly   # the rest, like the space that the cleanup would free, once someone looks
-        if (-not (Wait-MenuRequest $ui)) { $ui.Signal.Dispose(); $ui.Leaving = $true; $ui.Window.Close(); return }
-        $asks = Read-MenuRequest
-        if ($asks.Key -ne 'dashboard') { $Open = $asks.Key; $Pick = $asks.Pick }
-        Update-RunSettings $Root
-        # The screen and Windows' theme may be others by now.
-        $ui.Window.Width = [math]::Min($ui.Window.Width, [Windows.SystemParameters]::WorkArea.Width); $ui.Window.Height = [math]::Min($ui.Window.Height, [Windows.SystemParameters]::WorkArea.Height)
-        Update-UiTheme $ui
-    }
     if ($Open -and $Open -ne 'settings') { $Page = (Get-MenuItems $false | Where-Object { $_.Key -eq $Open }).Page }
     Set-MenuPage $ui $Page
     if ($Open) { Show-MenuWait $ui }
@@ -1784,10 +1729,4 @@ function Show-Menu([string]$Root, [string]$Page = 'Home', [string]$Open, [hashta
     if ($console) { Set-ConsoleVisible $false }
     try { [void](Enter-MainWindow) } catch { }
     try { [void](Show-UiWindow $ui) } finally { $timer.Stop(); $soon.Stop(); $rest.Stop(); $asked.Stop(); if ($ui.Signal) { $ui.Signal.Dispose() }; Exit-MainWindow; if ($console) { Set-ConsoleVisible $true } }
-    # The next one, unless a new version is being installed: that starts its own.
-    if (-not $script:MenuCloses) {
-        # Its mutex stays there (free) until the next one has it: "Update Windows.exe" then waits for that one.
-        $place = New-Object Threading.Mutex $false, (Get-MainWindowName 'Main'), ([ref]$false), (Get-MainWindowAccess 'Mutex')
-        try { if (Start-StandbyWindow $Root) { Start-Sleep -Seconds 5 } } finally { $place.Dispose() }
-    }
 }

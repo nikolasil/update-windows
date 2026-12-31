@@ -32,8 +32,8 @@ static class Launcher
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
     [DllImport("shell32.dll")] static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);
 
-    static readonly string[] NoAdmin = { "-List", "-Settings", "-EditSettings", "-MorningSummary", "-Tray", "-Doctor", "-Standby" };
-    static readonly string[] NoWindow = { "-Unattended", "-Tray", "-MorningSummary", "-Quiet", "-AfterInstall", "-Standby" };
+    static readonly string[] NoAdmin = { "-List", "-Settings", "-EditSettings", "-MorningSummary", "-Tray", "-Doctor" };
+    static readonly string[] NoWindow = { "-Unattended", "-Tray", "-MorningSummary", "-Quiet", "-AfterInstall" };
 
     static bool Has(string[] args, string[] names)
     {
@@ -55,8 +55,7 @@ static class Launcher
         // A link comes from outside (a web page can open one): it is one value, never more options.
         if (string.Equals(args[0], "-Link", StringComparison.OrdinalIgnoreCase) && args.Length != 2) return 1;
 
-        // A main window that is there already, open or kept ready, shows it at once: no question from Windows, and nothing
-        // to load.
+        // A main window that is open already shows it at once: no question from Windows, and nothing to load.
         Request request = Request.For(args);
         if (request != null && request.Give(700)) return 0;
 
@@ -94,7 +93,7 @@ static class Launcher
         }
 
         // Without Windows' question it starts right away, while the spinner's window is made. The question waits for that
-        // window, which says why it comes. (And a main window that is just loading or closing gets a little longer.)
+        // window, which says why it comes. (And a main window that is just loading gets a little longer.)
         bool soon = request != null && request.Expected;
         Func<Process> open = delegate { return Process.Start(start); };
         IAsyncResult opening = elevate || soon ? null : open.BeginInvoke(null, null);
@@ -223,7 +222,7 @@ class Request
     // True: it has taken the request. limit: milliseconds.
     public bool Give(int limit)
     {
-        Stopwatch clock = Stopwatch.StartNew(), gone = new Stopwatch();
+        Stopwatch clock = Stopwatch.StartNew();
         bool given = false;
         try
         {
@@ -239,11 +238,10 @@ class Request
                         signal.Set();
                         given = true;
                     }
-                    if (signal == null) given = false;   // it closed meanwhile: the next one is asked anew
+                    if (signal == null) given = false;   // it closed meanwhile: a next one is asked anew
                 }
                 if (given && !File.Exists(file)) return true;
-                // Between one that closed and the next that gets ready there is none for a moment.
-                if (Expected) gone.Reset(); else { if (limit < 1000) return false; gone.Start(); if (gone.ElapsedMilliseconds > 2000) return false; }
+                if (!Expected) return false;   // there is none (any more)
                 Thread.Sleep(15);
             } while (clock.ElapsedMilliseconds < limit);
             return given && !File.Exists(file);
