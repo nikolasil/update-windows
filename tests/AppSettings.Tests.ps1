@@ -616,6 +616,7 @@ Describe 'The settings page with the program''s own PowerShell' {
             $asked[-1] | Should -BeLike 'Please fix these first:*'
             (Get-Editor 'WaitWhileInUseMinutes').Control.Text = '90'
             Invoke-Click $p.SaveButton
+            $end = (Get-Date).AddSeconds(10)
             while ($p.Unsaved.Text -ne 'Saved' -and (Get-Date) -lt $end) { Wait-Idle }
             Get-Saved 'WaitWhileInUseMinutes' | Should -Be 90
             Get-Saved 'KeepPackages' | Should -Be @('one')

@@ -15,6 +15,9 @@ function Invoke-Setup([string]$File, [string]$Log, [string[]]$More) {
 }
 function Get-Entry { Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { "$($_.DisplayName)" -eq 'Update Windows' } }
 function Get-Icons { @(Get-CimInstance Win32_Process -Filter "Name = 'Update Windows.exe' OR Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like "*$app\*" -and "$($_.CommandLine)" -match ' -Tray\b' }) }
+# The program's windows: its processes but the icon.
+function Get-AppWindows { @(Get-CimInstance Win32_Process -Filter "Name = 'Update Windows.exe'" | Where-Object { "$($_.CommandLine)" -notmatch ' -Tray\b' }) }
+function Stop-AppWindows { Get-AppWindows | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Seconds 1 }
 function Invoke-App([string[]]$Options) { (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$app\update.ps1" @Options *>&1 | Out-String) }
 
 Add-Type -Namespace Test -Name Windows -MemberDefinition @'
@@ -166,7 +169,8 @@ $others = @((Get-Acl "$app\update.ps1").Access | Where-Object {
 Assert-That 'only administrators can change the program' ($others.Count -eq 0)
 Assert-That 'sets up no scheduled run by itself' (-not (Get-ScheduledTask -TaskName 'Update Windows*' -ErrorAction SilentlyContinue))
 
-# The program itself: a window at once, and no terminal.
+# The program itself: a window, and no terminal. (This one is administrator already, so there is no question to wait for with a
+# spinner: the window is the same process.)
 function Get-Terminals { @([Test.Windows]::Visible() | Where-Object { $_ -match '^(ConsoleWindowClass|CASCADIA)' }) }
 $before = @(Get-Terminals).Count
 $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -180,10 +184,10 @@ while ($clock.Elapsed.TotalSeconds -lt 60 -and -not $windowAt) {
     Start-Sleep -Milliseconds 20
 }
 Write-Host "       (spinner after $splashAt ms, window after $windowAt ms)"
-Assert-That 'opening it shows a spinner first, then the window' ($splashAt -and $windowAt -gt $splashAt)
+Assert-That 'opening it shows the window' ($windowAt -gt 0)
 Assert-That 'and no terminal' ($terminals -eq 0)
-Assert-That 'the spinner goes away' ($exe.WaitForExit(15000))
-Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*-Window*Dashboard*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Assert-That 'in the program itself, and nothing else' (-not $exe.HasExited -and @(Get-AppWindows).Count -eq 1 -and -not @([Test.Windows]::Visible() | Where-Object { $_ -match '^WindowsForms.*\|Update Windows$' }).Count)
+Stop-AppWindows
 
 $list = Invoke-App '-List'
 Assert-That 'the installed copy lists its steps' ($list -like '*Self-update*' -and $list -like '*Disk cleanup*' -and $list -notlike '*Exception*')
@@ -202,7 +206,7 @@ while ($clock.Elapsed.TotalSeconds -lt 300 -and -not ($view -and $view.Done -and
 Assert-That 'a run in a window goes well' ($seenWindow -and $view.Done -and -not $view.Outcome -and @($view.Steps).Count -eq 1)
 Assert-That 'and shows no terminal' ($terminals -eq 0)
 Start-Sleep -Seconds 3
-Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*-Window*Run*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Stop-AppWindows
 
 # A real run, of one step that changes nothing, the way the schedule starts it. (Not waiting until nobody has used
 # the PC for a while: the clicks above count as someone.)
@@ -247,10 +251,10 @@ foreach ($i in 1..60) { if (@([Test.Windows]::Visible() | Where-Object { $_ -mat
 Assert-That 'installs over an older version' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\again.log" '/OPENAFTER=1') -eq 0)   # as Check for a new version does
 foreach ($i in 1..60) { $open = @([Test.Windows]::Visible() | Where-Object { $_ -match '^HwndWrapper.*\|Update Windows$' }).Count; if ($open -ge 2) { break }; Start-Sleep 1 }
 Assert-That 'and opens again when asked to' ($open -ge 2)   # the one from before, and the new one
-Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*-Window*Dashboard*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-[void]$running.WaitForExit(15000)
+Assert-That 'and the window from before is left alone' (-not $running.HasExited)
+Stop-AppWindows
 $last = @(Get-Icons)
-Assert-That 'the icon by the clock is the new one again, and nothing of the version before stays' ($last.Count -eq 1 -and $last[0].Name -eq 'Update Windows.exe' -and $last[0].ProcessId -ne $new[0].ProcessId -and -not (Test-Path "$app\previous*"))
+Assert-That 'the icon by the clock is the new one again, and of the version before only the program of the open window stays' ($last.Count -eq 1 -and $last[0].Name -eq 'Update Windows.exe' -and $last[0].ProcessId -ne $new[0].ProcessId -and -not @(Get-ChildItem "$app\previous*" -Recurse -File | Where-Object { $_.Name -ne 'Update Windows.exe' }).Count)
 Assert-That 'the version is the new one' ((Get-Content "$app\VERSION" -TotalCount 1).Trim() -eq $version)
 Assert-That 'steps of your own stay' (Test-Path "$app\my-steps\145-asks.ps1")
 Assert-That 'files the new version lacks are gone' (-not (Test-Path "$app\lib\Gone.ps1"))
@@ -275,7 +279,7 @@ Assert-That 'started again, the window that is open comes to the front at once' 
 $code = Invoke-Setup "$app\unins000.exe" "$env:RUNNER_TEMP\uninstall.log"
 foreach ($i in 1..60) { if (-not (Test-Path "$app\unins000.exe")) { break }; Start-Sleep 1 }   # it finishes in a copy of itself
 Assert-That 'uninstalls' ($code -eq 0)
-Assert-That 'and closes its windows' (-not @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like "*$app\update.ps1*" }).Count)
+Assert-That 'and closes its windows' (-not @(Get-AppWindows).Count -and -not @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like "*$app\update.ps1*" }).Count)
 Assert-That 'and the icon by the clock' (-not @(Get-Icons).Count)
 Assert-That 'the program is gone, and steps of your own stay' (-not (Test-Path "$app\update.ps1") -and -not (Test-Path "$app\Update Windows.exe") -and (Test-Path "$app\my-steps\145-asks.ps1"))
 Assert-That 'and so are the schedule and the Start menu entry' (-not (Get-ScheduledTask -TaskName 'Update Windows*' -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Update Windows.lnk") -and -not (Get-Entry))

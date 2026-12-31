@@ -526,8 +526,8 @@ namespace UpdateWindowsApp
             justSaved = true;
             UpdateBar();
             await AskSchedule();
-            await Engine.Call("Update-RunSettings", "Root", App.Root);
-            if (Host != null) Host.ChangedSomething();
+            // Not waited for: Save would do nothing on another click meanwhile.
+            Task rest = Ui.Run("Settings (saved)", async delegate { await Engine.Call("Update-RunSettings", "Root", App.Root); if (Host != null) Host.ChangedSomething(); });
             return true;
         }
 
