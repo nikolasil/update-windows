@@ -122,8 +122,8 @@ function Test-MorningSummaryWanted([string]$Mode, [hashtable]$Summary) {
     switch ($Mode) { 'always' { $true } 'changes' { [bool]$Summary.News } default { $false } }
 }
 
-# After a scheduled run: if nobody is at the PC and the summary is wanted, saves it and starts a
-# hidden "update.ps1 -MorningSummary" that shows it once someone is back.
+# After a scheduled run: if nobody is at the PC and the summary is wanted, saves it and starts what shows it once
+# someone is back: "Update Windows.exe" -MorningSummary, or without that program a hidden update.ps1 -MorningSummary.
 function Request-MorningSummary([hashtable]$Summary, [string]$ReportPath, [string]$ScriptPath) {
     if (-not $Run.Unattended -or -not (Test-MorningSummaryWanted "$($Run.Settings.MorningSummary)" $Summary)) { return }
     # Someone is here and saw the notification - unless it was held back for the quiet hours.
@@ -133,7 +133,12 @@ function Request-MorningSummary([hashtable]$Summary, [string]$ReportPath, [strin
     New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
     @{ Run = $Run.Started.ToString('o'); Title = $Summary.Title; Lines = @($Summary.Lines); ReportPath = $ReportPath } |
         ConvertTo-Json | Set-Content -LiteralPath $path -Encoding UTF8
-    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -MorningSummary"
+    # "Update Windows.exe" waits with little memory (launcher\MorningSummary.cs). Started from here it's the same account, and
+    # administrator as the run is.
+    $root = Split-Path $ScriptPath
+    $exe = Join-Path $root $LauncherName
+    if (Test-TrayProgram $exe) { Start-Process $exe -ArgumentList '-MorningSummary' -WorkingDirectory $root }
+    else { Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -MorningSummary" }
     Write-Host 'The results will be shown again when someone is back at the PC.'
 }
 
