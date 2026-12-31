@@ -216,6 +216,20 @@ Describe 'Checks side by side' {
         $Run.Results['G-Net'] | Should -Be 'OK'
         $Run.Notes['G-Net'] | Should -Be 'net ok'
     }
+    It 'ends the programs of one that ran out of time' {
+        $before = @(Get-Process ping -ErrorAction SilentlyContinue | ForEach-Object Id)
+        $Run.Settings.StepTimeouts = @{ 'G-Ping' = 0.03 }
+        Invoke-StepGroup @(@{ Name = 'G-Ping'; Run = { ping -n 60 127.0.0.1 | Out-Null } }, @{ Name = 'G-Other'; Run = { } }) 2 6>&1 | Out-Null
+        @(Get-Process ping -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id }) | Should -BeNullOrEmpty
+    }
+    It 'passes over a step whose When has a mistake' {
+        Get-StepSkipReason @{ Name = 'Mine'; When = { throw 'no such thing' } } | Should -BeLike "its When can't be worked out: no such thing"
+    }
+    It 'writes the log of a step with brackets in its name' {
+        Write-Log (Join-Path $TestTemp 'pip (3.14[-64]).log') 'hello'
+        Get-Content -LiteralPath (Join-Path $TestTemp 'pip (3.14[-64]).log') | Should -Be 'hello'
+        { Write-Log (Join-Path $TestTemp 'no such folder\x.log') 'hello' } | Should -Not -Throw
+    }
     It 'says when each started, for the progress' { @($started) | Should -Be @('G-One', 'G-Two', 'G-Three', 'G-Hang', 'G-Net') }
     It 'gives each check its own time, not the time of the whole group' {
         Invoke-StepGroup @(
@@ -263,6 +277,11 @@ Describe 'A PC that slept' {
         Update-StepClock $clock @($x)
         ((Get-Date) - $x.TryStart).TotalMinutes | Should -BeLessThan 7
         Update-StepClock $clock @($x)
+        ((Get-Date) - $x.TryStart).TotalMinutes | Should -BeGreaterThan 5.9
+    }
+    It 'keeps the time limit when the clock goes back an hour' {
+        $x = @{ TryStart = (Get-Date).AddMinutes(54) }   # started six minutes ago, an hour later by the old clock
+        Update-StepClock @{ At = (Get-Date).AddMinutes(60) } @($x)
         ((Get-Date) - $x.TryStart).TotalMinutes | Should -BeGreaterThan 5.9
     }
 }

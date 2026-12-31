@@ -46,6 +46,10 @@ namespace UpdateWindowsApp
         // Shows this line at the top of the text (from 0).
         public void ScrollTo(int line)
         {
+            // (A long line may be drawn as several.)
+            int at = 0;
+            for (int i = 0; i < line && at >= 0; i++) { at = Text.Text.IndexOf('\n', at); if (at >= 0) at++; }
+            line = at <= 0 ? 0 : Text.GetLineIndexFromCharacterIndex(at);
             if (line <= 0 || line >= Text.LineCount) { Text.ScrollToHome(); return; }
             // From the end: it then stops with that line at the top.
             Text.ScrollToEnd(); Text.UpdateLayout(); Text.ScrollToLine(line);

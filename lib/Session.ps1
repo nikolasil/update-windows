@@ -23,7 +23,8 @@ function Test-HiddenStart([hashtable]$Options) { [bool]($Options.Window -or $Opt
 # Starts update.ps1 again as administrator with the same options.
 function Restart-Elevated([string]$ScriptPath, [hashtable]$Options) {
     $style = if (Test-HiddenStart $Options) { 'Hidden' } else { 'Normal' }
-    Start-Process powershell -Verb RunAs -WindowStyle $style -ArgumentList (Get-RelaunchArguments $ScriptPath $Options)
+    # (Its full path: a name alone may be looked up where any program can write, and this one becomes administrator.)
+    Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Verb RunAs -WindowStyle $style -ArgumentList (Get-RelaunchArguments $ScriptPath $Options)
 }
 
 # ----- Starting the tool without a terminal -----

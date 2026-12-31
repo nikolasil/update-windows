@@ -370,10 +370,7 @@ function Get-HealthDrop($Previous, $Health, [int]$MinDrop) {
 # The last health score, kept in update-logs\state\health.json: @{ When; Score; Parts } or $null.
 function Save-HealthScore($Health, [string]$LogRoot = $Run.LogRoot) {
     if (-not $Health) { return }
-    $dir = Join-Path $LogRoot 'state'
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    ConvertTo-Json -InputObject @{ When = Format-RunTime (Get-Date); Score = $Health.Score; Parts = @($Health.Parts) } -Depth 4 |
-        Set-Content -LiteralPath (Join-Path $dir 'health.json') -Encoding UTF8
+    Save-StateFile (Join-Path $LogRoot 'state\health.json') (ConvertTo-Json -InputObject @{ When = Format-RunTime (Get-Date); Score = $Health.Score; Parts = @($Health.Parts) } -Depth 4)
 }
 function Get-SavedHealthScore([string]$LogRoot = $Run.LogRoot) {
     $file = Join-Path $LogRoot 'state\health.json'

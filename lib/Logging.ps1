@@ -11,7 +11,8 @@ function Get-LogFile([string]$Name) {
 }
 
 function Write-Log([string]$Path, [string]$Text) {
-    Add-Content -Path $Path -Value $Text -Encoding UTF8
+    # (A step's name may have brackets in it. And a line that can't be written never ends a run.)
+    try { Add-Content -LiteralPath $Path -Value $Text -Encoding UTF8 -ErrorAction Stop } catch { Write-Verbose "Not logged: $_" }
 }
 
 # Deletes month folders older than LogRetentionMonths.
@@ -85,10 +86,7 @@ function Get-StopRequestPath([string]$LogRoot = $Run.LogRoot) { Join-Path $LogRo
 
 # Records the step that's running: its name, its number and how many steps the run has.
 function Set-RunProgress([string]$Step, [int]$Number, [int]$Total) {
-    $path = Get-ProgressPath
-    New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
-    [ordered]@{ Run = $Run.Started.ToString('s'); Step = $Step; Number = $Number; Total = $Total; StepStarted = (Get-Date).ToString('s') } |
-        ConvertTo-Json | Set-Content -LiteralPath $path -Encoding UTF8
+    Save-StateFile (Get-ProgressPath) (ConvertTo-Json ([ordered]@{ Run = $Run.Started.ToString('s'); Step = $Step; Number = $Number; Total = $Total; StepStarted = (Get-Date).ToString('s') }))
 }
 
 # At the start and the end of a run: no progress, and no request to stop left over.
@@ -124,7 +122,14 @@ function Set-RunView([hashtable]$Values) {
     foreach ($k in $Values.Keys) { $Run.View[$k] = $Values[$k] }
     Save-RunView
 }
-function Set-RunViewSteps([string[]]$Names) { Set-RunView @{ Steps = @(foreach ($n in $Names) { [ordered]@{ Name = $n; State = 'waiting'; Note = '' } }) } }
+# $Usual: the minutes a step usually takes, by name; its window works out from them how long the run still takes.
+function Set-RunViewSteps([string[]]$Names, [hashtable]$Usual = @{}) {
+    Set-RunView @{ Steps = @(foreach ($n in $Names) {
+        $s = [ordered]@{ Name = $n; State = 'waiting'; Note = '' }
+        if ($null -ne $Usual[$n]) { $s.Usual = [math]::Round($Usual[$n], 2) }
+        $s
+    }) }
+}
 function Set-RunViewStep([string]$Name, [string]$State, [string]$Note = '') {
     if (-not $Run.View) { return }
     $step = @($Run.View.Steps | Where-Object { $_.Name -eq $Name })[0]
@@ -134,17 +139,7 @@ function Set-RunViewStep([string]$Name, [string]$State, [string]$Note = '') {
     Save-RunView
 }
 
-# The window may be reading it: tried a few times. Never fails the run.
-function Save-RunView {
-    foreach ($try in 1..5) {
-        try {
-            $path = Get-RunViewPath
-            [void][IO.Directory]::CreateDirectory((Split-Path $path))
-            Write-FileSafely $path @(ConvertTo-Json $Run.View -Depth 4 -Compress)
-            return
-        } catch { Start-Sleep -Milliseconds 40 }
-    }
-}
+function Save-RunView { Save-StateFile (Get-RunViewPath) (ConvertTo-Json $Run.View -Depth 4 -Compress) }
 
 # What a run leaves behind when it's cut off: a run that ends in any normal way (finished, stopped
 # by you, failed, Ctrl+C) clears its progress, so progress found when the next run starts means the

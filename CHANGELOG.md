@@ -3,6 +3,25 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.10.0
+
+- **A run no longer ends halfway because a window was reading its progress** at that moment. If an error does end one, it
+  says so: in a notification, the morning summary and the history. Until now it just stopped.
+- **Home says when a restart is waiting**, with a button to restart.
+- **A run's window says about how many minutes are left.** At the end, what needs a look is on top, and it says what was
+  updated and how long it took.
+- **The morning summary no longer says "everything was already up to date"** when Windows was updated, a restart is
+  waiting or something needs a look.
+- Store apps that are ordinary programs, such as Viber, are no longer "waiting for the Store", which never updates those: it says
+  to update them from their own menu.
+- A warning when Windows threw away all restore points because they had too little space.
+- Windows updates are counted right: virus definitions are said apart, and one that wasn't installed isn't counted.
+- "Check for updates" no longer counts packages that a run leaves as they are.
+- Stop the run also counts while the report is written: the PC then doesn't restart by itself.
+- A check that ran out of time no longer leaves its programs running, and a changed clock no longer upsets the time limits.
+- Smaller things: long lines in the step logs wrap, common winget errors are in words, "failed N runs in a row" only counts
+  runs in a row, and apps that update themselves (such as Discord) are left to do so.
+
 ## 1.9.0
 
 - **The windows open much faster**: the main window shows in about a third of a second, and settings, the tools and a

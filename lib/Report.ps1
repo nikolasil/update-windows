@@ -405,7 +405,7 @@ function Write-RunReport([hashtable]$Info) {
         $b += "<h2 id=`"changes`">What changed ($($changes.Count))</h2>"
         if (-not $changes.Count) { $b += '<p>No installed app or package changed version.</p>' }
         else {
-            $b += '<p class="sub">If an update broke something, the last column puts back the version from before: <strong>Go back</strong> opens the menu''s window for it with the app picked (your browser asks first; nothing changes until you press Go back there), or run the command in a terminal.</p>'
+            $b += '<p class="sub">If an update broke something, the last column puts back the version from before: <strong>Go back</strong> opens Update Windows with the app picked (your browser asks first; nothing changes until you press Go back there), or run the command in a terminal.</p>'
             $runId = Format-RunTime $Run.Started
             $b += '<div class="card"><table class="t-changes"><thead><tr><th>Where</th><th>Name</th><th>Before</th><th>After</th><th>What''s new</th><th>To go back</th></tr></thead><tbody>'
             foreach ($c in $changes) {
@@ -487,8 +487,7 @@ function Write-RunReport([hashtable]$Info) {
         }
         $cleanTotal = ($cleanable | Measure-Object Bytes -Sum).Sum; $cleanFree = ($cleanable | Measure-Object Freeable -Sum).Sum
         $b += "<tr><th>Total</th><th class=`"num`">$(Format-Size $cleanTotal)</th><th class=`"num`">$(Format-Size $cleanFree)</th></tr></tbody></table></div>"
-        $b += '<p class="sub">Temp files, downloads and crash dumps go once they are older than TempFileAgeDays, Recycle Bin items once ' +
-              'deleted more than RecycleBinAgeDays ago. Old Windows components are cleaned too, but not counted here.</p>'
+        $b += '<p class="sub">Temp files, downloads, crash dumps and Recycle Bin items only go once they are some days old (the settings, Cleaning up, say how many). Old Windows components are cleaned too, but not counted here.</p>'
     }
 
     $skipped = if ($Run.Skipped) { $Run.Skipped } else { @{} }

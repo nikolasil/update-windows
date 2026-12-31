@@ -366,6 +366,7 @@ namespace UpdateWindowsApp
             Filter.Width = 280;
             AddFilter("", Filter);
             AutomationProperties.SetName(Text, "The log");
+            Text.TextWrapping = TextWrapping.Wrap; Text.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
             // What can be done about the step picked: where to fix it, and running it again.
             Fix = AddButton("Fix");
             Ui.On(Fix, Title, delegate { App.Open((string)Fix.Tag); });

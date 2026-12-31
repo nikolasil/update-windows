@@ -254,6 +254,14 @@ Describe 'Startup apps' {
         Push-Location $TestTemp
         try { Write-FileSafely 'relative.txt' @('r') } finally { Pop-Location }
         Get-Content -LiteralPath (Join-Path $TestTemp 'relative.txt') | Should -Be 'r'
+        # Read by a window meanwhile, and one that lets nobody else in: the old one stays.
+        $file = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite, Delete')
+        try { Write-FileSafely $f @('four') } finally { $file.Dispose() }
+        Get-Content -LiteralPath $f | Should -Be 'four'
+        $file = [IO.File]::Open($f, 'Open', 'Read', 'None')
+        try { { Write-FileSafely $f @('five') } | Should -Throw; { Save-StateFile $f 'five' } | Should -Not -Throw } finally { $file.Dispose() }
+        Get-Content -LiteralPath $f | Should -Be 'four'
+        @(Get-ChildItem -LiteralPath $TestTemp -Filter 'safe.txt.*.tmp') | Should -BeNullOrEmpty
         # A failure is reported, and no .tmp file is left behind.
         $gone = Join-Path $TestTemp 'no such folder\x.txt'
         { Write-FileSafely $gone @('x') } | Should -Throw
@@ -513,9 +521,9 @@ Describe 'Drivers, duplicates, backups, games, reinstalling and logs' {
         try { $env:TEMP = "$env:SystemDrive\"; @((Get-CleanupPaths)['Temp files']) | Should -Be @(Join-Path $env:SystemRoot 'Temp') } finally { $env:TEMP = $was }
     }
     It 'says whether the files are backed up: <Case>' -ForEach @(
-        @{ Case = 'nothing'; State = @{ OneDriveFolders = @(); FileHistory = $false; SystemImage = $null }; Warn = 'Your files are not backed up*' }
+        @{ Case = 'nothing'; State = @{ OneDriveFolders = @(); FileHistory = $false; SystemImage = $null }; Warn = 'No backup of your files was found*' }
         @{ Case = 'OneDrive Documents'; State = @{ OneDriveFolders = @('Desktop', 'Documents'); FileHistory = $false; SystemImage = $null }; Warn = $null }
-        @{ Case = 'only Desktop on OneDrive'; State = @{ OneDriveFolders = @('Desktop'); FileHistory = $false; SystemImage = $null }; Warn = 'Your files are not backed up*' }
+        @{ Case = 'only Desktop on OneDrive'; State = @{ OneDriveFolders = @('Desktop'); FileHistory = $false; SystemImage = $null }; Warn = 'No backup of your files was found*' }
         @{ Case = 'File History'; State = @{ OneDriveFolders = @(); FileHistory = $true; SystemImage = $null }; Warn = $null }
         @{ Case = 'a recent image'; State = @{ OneDriveFolders = @(); FileHistory = $false; SystemImage = (Get-Date '2026-11-20') }; Warn = $null }
         @{ Case = 'an old image'; State = @{ OneDriveFolders = @(); FileHistory = $false; SystemImage = (Get-Date '2026-01-20') }; Warn = 'The only backup is a system image from 2026-01-20*' }

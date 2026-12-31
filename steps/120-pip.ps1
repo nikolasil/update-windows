@@ -83,6 +83,8 @@ foreach ($version in $pythons.Keys) {
         Check     = {
             $outdated = @(& $Python -m pip list --outdated --format=json --disable-pip-version-check 2>$null | Out-String | ConvertFrom-Json | ForEach-Object { $_ })
             if ($LASTEXITCODE -ne 0) { return }
+            if (-not $Settings.UpgradeAllPipPackages) { $outdated = @($outdated | Where-Object { $_.name -eq 'pip' }) }
+            $outdated = @($outdated | Where-Object { -not (Test-KeptPackage $_.name) })
             $outdated | ForEach-Object { Write-Host "  $($_.name) $($_.version) -> $($_.latest_version)" }
             Set-StepNote $(if ($outdated.Count) { "$($outdated.Count) available" } else { 'up to date' })
         }

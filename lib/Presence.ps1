@@ -86,6 +86,17 @@ function Wait-WhilePCInUse([hashtable]$Settings) {
 
 function Get-MorningSummaryPath { Join-Path $Run.LogRoot 'state\morning-summary.json' }
 
+# How many of Windows' own updates this run installed: they are in none of the lists of apps.
+function Get-WindowsUpdateCount { if ("$($Run.Notes['Windows Update'])" -match '^(\d+) installed') { [int]$Matches[1] } else { 0 } }
+
+# What a run did, in a sentence: "3 apps and 2 Windows updates were installed, in 4 minutes."
+function Get-RunResultText([hashtable]$Info) {
+    $what = @(if (@($Info.Changes).Count) { Format-Count @($Info.Changes).Count 'app' }
+              if (Get-WindowsUpdateCount) { Format-Count (Get-WindowsUpdateCount) 'Windows update' })
+    $took = Format-Count ([math]::Max(1, [math]::Round(((Get-Date) - $Run.Started).TotalMinutes))) 'minute'
+    if ($what.Count) { "Updated in ${took}: $($what -join ' and ')." } else { "Nothing new to install; it took $took." }
+}
+
 # What to tell about this run: @{ Title; Lines; News } (News: something changed or went wrong).
 # $Problems: why the run was cancelled, for a run that didn't start.
 function New-MorningSummary([hashtable]$Info, [string[]]$Problems) {
@@ -109,9 +120,15 @@ function New-MorningSummary([hashtable]$Info, [string[]]$Problems) {
         }
         if ($changes.Count -gt 15) { $lines += "  ... and $($changes.Count - 15) more (see the report)." }
     }
+    $windows = Get-WindowsUpdateCount
+    if ($windows) { $lines += "Windows Update: $windows installed" }
+    $looks = $warned.Count + @($Info.Warnings | Where-Object { $_ }).Count
     $title = if ($Run.Stopped) { "Updates stopped ($when)" }
              elseif ($failed.Count) { "Updates ($when): $(Format-Count $failed.Count 'step') failed" }
              elseif ($changes.Count) { "Updates ($when): $(Format-Count $changes.Count 'app') updated" }
+             elseif ($windows) { "Updates ($when): $(Format-Count $windows 'Windows update') installed$(if ($Info.Restart) { ', restart to finish' })" }
+             elseif ($Info.Restart) { "Updates ($when): the PC needs a restart" }
+             elseif ($looks) { "Updates ($when): nothing new, $(if ($looks -eq 1) { '1 thing needs' } else { "$looks things need" }) a look" }
              else { "Updates ($when): everything was already up to date" }
     if (-not $lines.Count) { $lines = @("All $($Run.Results.Count) steps OK.") }
     @{ Title = $title; Lines = $lines; News = [bool]($failed.Count -or $warned.Count -or @($Info.Warnings).Count -or $Info.Restart -or $changes.Count) }
@@ -129,15 +146,12 @@ function Request-MorningSummary([hashtable]$Summary, [string]$ReportPath, [strin
     # Someone is here and saw the notification - unless it was held back for the quiet hours.
     $idle = Get-IdleMinutes
     if ($null -ne $idle -and $idle -lt 10 -and -not (Test-NotificationsQuiet)) { return }
-    $path = Get-MorningSummaryPath
-    New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
-    @{ Run = $Run.Started.ToString('o'); Title = $Summary.Title; Lines = @($Summary.Lines); ReportPath = $ReportPath } |
-        ConvertTo-Json | Set-Content -LiteralPath $path -Encoding UTF8
+    Save-StateFile (Get-MorningSummaryPath) (ConvertTo-Json @{ Run = $Run.Started.ToString('o'); Title = $Summary.Title; Lines = @($Summary.Lines); ReportPath = $ReportPath })
     # "Update Windows.exe" waits with little memory (launcher\MorningSummary.cs). Started from here it's the same account, and
     # administrator as the run is.
     $root = Split-Path $ScriptPath
     $exe = Join-Path $root $LauncherName
     if (Test-TrayProgram $exe) { Start-Process $exe -ArgumentList '-MorningSummary' -WorkingDirectory $root }
-    else { Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -MorningSummary" }
+    else { Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -MorningSummary" }
     Write-Host 'The results will be shown again when someone is back at the PC.'
 }

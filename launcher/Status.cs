@@ -92,7 +92,6 @@ namespace UpdateWindowsApp
             try
             {
                 if (File.Exists(path)) Load(path, rows, newest);
-                else if (File.Exists(path + ".tmp")) return;   // the run is putting the new one in its place
             }
             catch (IOException) { return; }   // what was known stays, and it's read again next time
             catch (UnauthorizedAccessException) { return; }

@@ -27,8 +27,18 @@
         $final = @($updates | Group-Object Title | ForEach-Object { $_.Group[-1] })
         $final | Format-Table -AutoSize -Wrap KB, Size, Result, Title
         $bad = @($final | Where-Object { $_.Result -eq 'Failed' })
+        # Stopped, refused, or only downloaded: not installed either.
+        $not = @($final | Where-Object { $_.Result -and $_.Result -notin 'Failed', 'Installed', 'InstalledWithErrors' })
         if ($bad.Count) { Write-Warning "Failed to install: $(($bad | ForEach-Object Title) -join '; ')" }
-        Set-StepNote "$($final.Count - $bad.Count) installed$(if ($bad.Count) { ", $($bad.Count) failed" })"
+        if ($not.Count) { Write-Warning "Not installed yet: $(($not | ForEach-Object { "$($_.Title) ($($_.Result))" }) -join '; '). The next run tries again." }
+        # Defender's virus definitions come almost every day: said apart, so that a real update stands out.
+        $well = @($final | Where-Object { $bad -notcontains $_ -and $not -notcontains $_ })
+        $virus = @($well | Where-Object { "$($_.KB) $($_.Title)" -match 'KB2267602' }).Count
+        $parts = @(if ($well.Count - $virus -or -not $virus) { "$($well.Count - $virus) installed" }
+                   if ($virus) { 'virus definitions updated' }
+                   if ($bad.Count) { "$($bad.Count) failed" }
+                   if ($not.Count) { "$($not.Count) not installed yet" })
+        Set-StepNote ($parts -join ', ')
     }
     Check   = {
         if (-not (Get-Module -ListAvailable PSWindowsUpdate)) { Set-StepNote 'PSWindowsUpdate not installed yet - a normal run installs it'; return }

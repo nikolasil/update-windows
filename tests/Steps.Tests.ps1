@@ -203,6 +203,7 @@ Describe 'Installer signers' {
         Test-SignerChange 'Foo Ltd' @{ Signer = 'Foo Ltd'; Status = 'HashMismatch' } | Should -BeLike "*isn't validly signed any more (HashMismatch*"
     }
     It 'counts the runs in a row each package failed' {
+        (Update-FailStreaks @{ 'A.A' = 2; 'Gone' = 4 } @('A.A') @() @('A.A')).Keys | Should -Be 'A.A'   # nothing waited for the other one
         $h = Update-FailStreaks ([pscustomobject]@{ 'A.A' = 2; 'B.B' = 1 }) @('A.A', 'C.C') @('B.B')
         $h['A.A'] | Should -Be 3
         $h['C.C'] | Should -Be 1
@@ -240,7 +241,7 @@ Describe 'Chocolatey packages' {
     It 'checks what is outdated, marking pinned packages' {
         Set-Fake choco { 'git|2.43.0|2.44.0|false'; 'nodejs|20.0.0|22.0.0|true'; $global:LASTEXITCODE = 0 }
         $r = Invoke-StepBody $step -Check
-        $r.Note | Should -Be '2 available'
+        $r.Note | Should -Be '1 available, 1 kept as they are'
         $r.Output | Should -Contain '  nodejs 20.0.0 -> 22.0.0 (pinned)'
     }
 }
@@ -697,6 +698,15 @@ Describe 'Windows Update' {
         }
         Mock Get-WindowsUpdate { [pscustomobject]@{ Title = 'Update C'; KB = 'KB3'; Size = '3MB' } }
     }
+    It 'counts only what was installed, and says virus definitions apart' {
+        Mock Install-WindowsUpdate {
+            [pscustomobject]@{ Title = 'Security Intelligence Update (KB2267602)'; KB = 'KB2267602'; Size = '1MB'; Result = 'Installed' }
+            [pscustomobject]@{ Title = 'Update D'; KB = 'KB4'; Size = '1MB'; Result = 'Aborted' }
+        }
+        $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
+        $r.Note | Should -Be 'virus definitions updated, 1 not installed yet'
+        @($r.Output -like 'WARNING: Not installed yet: Update D (Aborted)*') | Should -HaveCount 1
+    }
     It 'reports installed and failed updates, keeping the last status of each' {
         $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
         $r.Note | Should -Be '1 installed, 1 failed'
@@ -917,12 +927,15 @@ Describe 'Microsoft Store apps' {
             'Name  Id             Version  Available'
             '---------------------------------------'
             'Viber XPFM5P5KDWF0JP 29.3.0.0 29.7.0.0'
+            'Maps  9WZDNCRDTBVB   5.0      6.0'
             '1 upgrades available.'
             $global:LASTEXITCODE = 0
         }
         $r = Invoke-StepBody $step @{ Settings = (New-TestSettings) }
-        $r.Note | Should -Be '0 updated via winget, waiting for the Store: Viber'
+        # (Viber's id says it's an ordinary program: the Store's scan never gets to it.)
+        $r.Note | Should -Be '0 updated via winget, to update from its own menu: Viber, waiting for the Store: Maps'
         $r.Output | Should -Contain '  Viber 29.3.0.0 -> 29.7.0.0'
+        $r.Output | Should -Contain '  Maps 5.0 -> 6.0'
         @($r.Output -like 'WARNING:*') | Should -BeNullOrEmpty
     }
     It 'reads the tables winget prints' {
@@ -932,6 +945,15 @@ Describe 'Microsoft Store apps' {
         $rows[0].Available | Should -Be '3.0.1033036'
         $rows[1].Name | Should -Be 'Some App'
         @(ConvertFrom-WingetTable @('No installed package found.')).Count | Should -Be 0
+        # Apps that winget only updates by name come in a second table; one source alone has no last column.
+        $two = @('Name Id   Version Available Source', '-----------------------------------', 'Git  G.G  1       2         winget', '1 upgrades available.', '',
+                 'The following packages have an upgrade available, but require explicit targeting for upgrade:',
+                 'Name    Id  Version Available Source', '-----------------------------------', 'Discord D.D 3       4         winget')
+        $rows = @(ConvertFrom-WingetTable $two)
+        @($rows | ForEach-Object { "$($_.Id) $($_.Available) $([bool]$_.Explicit)" }) | Should -Be @('G.G 2 False', 'D.D 4 True')
+        @(ConvertFrom-WingetTable @($two | Select-Object -Skip 5))[0].Explicit | Should -BeTrue
+        @(& { $Settings = @{}; Select-WingetApps $rows } 6>$null | ForEach-Object Id) | Should -Be 'G.G'
+        @(ConvertFrom-WingetTable @('Nome  ID  Versione Disponibile', '------------------------------', 'Maps  M1  5        6'))[0].Available | Should -Be '6'
     }
     It "uses winget alone when the Store's scan can't start" {
         Mock Get-CimInstance { throw 'no MDM' }
@@ -976,8 +998,8 @@ Describe 'Store apps, second look' {
             $global:LASTEXITCODE = 0
         }
         $r = Invoke-StepBody $step @{ Settings = (New-TestSettings); LogRoot = $logs }
-        $r.Note | Should -Be "caught up: Viber; still waiting: Maps (since $today)"
-        $r.Output | Should -Contain 'Viber: the Store updated it (was waiting for 2).'
+        $r.Note | Should -Be "no longer waiting: Viber; still waiting: Maps (since $today)"
+        $r.Output | Should -Contain 'Viber: no longer waiting for 2.'
         @($r.Output -like 'WARNING:*') | Should -BeNullOrEmpty
         $saved = @(Get-Content -LiteralPath (Join-Path $logs 'state\store-waiting.json') -Raw | ConvertFrom-Json | ForEach-Object { $_ })
         @($saved | ForEach-Object Name) | Should -Be @('Maps')
@@ -1356,7 +1378,7 @@ Describe 'Backups' {
         Mock Get-BackupState { @{ OneDriveFolders = @(); FileHistory = $false; SystemImage = $null } }
         $r = Invoke-StepBody (Get-TestStep 'Backups') @{ Settings = (New-TestSettings @{}) }
         $r.Note | Should -Be 'no backups found'
-        @($r.Output -like 'WARNING: Your files are not backed up*').Count | Should -Be 1
+        @($r.Output -like 'WARNING: No backup of your files was found*').Count | Should -Be 1
     }
     It 'sums up what backs them up' {
         Mock Get-BackupState { @{ OneDriveFolders = @('Desktop', 'Documents'); FileHistory = $true; SystemImage = $null } }

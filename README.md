@@ -60,13 +60,13 @@ backs up the drivers. Then come the updates, the checks and the cleanup, in file
 
 | Step | What it updates |
 |---|---|
-| Restore point | Makes one first, with the space System Restore may use capped (`RestorePointMaxGB`; a PC that allows more than the default keeps that). |
+| Restore point | Makes one first, with the space System Restore may use capped (`RestorePointMaxGB`; a PC that allows more than the default keeps that). Warns when Windows threw them all away for lack of space. |
 | PowerShell modules | Modules from the PowerShell Gallery. |
 | Driver backup | Not an update: backs up the third-party drivers when they changed (see [Reports and alerts](#reports-and-alerts)). |
 | Windows Update | What Windows Update installs by itself, drivers included (`WindowsUpdateSkipDrivers`, `WindowsUpdateSkipKBs`). Optional and preview updates are left to you. Never restarts by itself. |
 | Defender definitions | Microsoft Defender's virus definitions. |
 | winget apps | Every app winget knows, one at a time, so one that fails doesn't stop the rest; each app's result is in the log and the report. Retries ones blocked by another installation. With `CheckInstallerSigners` it first checks who signed each new installer and skips one signed by someone else than last time, with a warning, until a run on a later day finds the same signer again. When most of its 3 hours are gone, it starts no new app: the next run does the rest. A download that doesn't match winget's checksum, or an app installed only for you, is a warning with what to do, not a failed step. An app that fails `WingetFailStreak` runs in a row gets a warning saying what to do (reinstall it, or leave it out with `WingetExclude`). |
-| Microsoft Store apps | Asks the Store to update, and updates what it can through winget's `msstore` source right away. Names the apps only the Store itself can update (winget says the update doesn't apply here), with a link to the Store's updates page. |
+| Microsoft Store apps | Asks the Store to update, and updates what it can through winget's `msstore` source right away. Names the apps only the Store itself can update (winget says the update doesn't apply here), with a link to the Store's updates page, and the ordinary programs it only lists, which update from their own menu. |
 | Chocolatey packages | All Chocolatey packages. |
 | WSL | The Windows Subsystem for Linux itself. When Microsoft's update server turns the update down (403 and other HTTP errors), it tries again once, then warns instead of failing. |
 | Node.js | Moves to the current LTS release when on an older major version. |

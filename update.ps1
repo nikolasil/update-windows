@@ -164,7 +164,7 @@ Start-RunTranscript
 if ($Run.Windowed -or $Run.Unattended) { Disable-ConsoleInput }
 Start-RunView $(if ($Check) { 'check' } else { 'run' }) 'Getting ready...'
 
-$info = $null; $checked = $false
+$info = $null; $checked = $false; $broken = $null
 try {
     if ($Run.Only.Count) { Write-Host "Only running steps matching: $($Run.Only -join ', ')" }
     if ($Run.Skip.Count) { Write-Host "Skipping steps matching: $($Run.Skip -join ', ')" }
@@ -258,7 +258,12 @@ try {
         $group.Clear()
     }
     $order = if ([int]$Settings.ParallelChecks -gt 1) { Get-RunOrder $steps } else { $steps }
-    Set-RunViewSteps @($order | Where-Object { -not (Get-StepSkipReason $_) } | ForEach-Object { $_.Name })
+    $usual = @{}
+    try {
+        $usual = Get-UsualMinutes (Get-RunHistory)
+        foreach ($s in $order) { if ($s.Parallel -and $null -ne $usual[$s.Name]) { $usual[$s.Name] /= [math]::Max(1, [int]$Settings.ParallelChecks) } }
+    } catch { Write-Verbose "No times: $_" }
+    Set-RunViewSteps @($order | Where-Object { -not (Get-StepSkipReason $_) } | ForEach-Object { $_.Name }) $usual
     foreach ($step in $order) {
         $why = Get-StepSkipReason $step
         if (-not $why -and (Test-StopRequested)) { $why = 'stopped by you' }
@@ -350,7 +355,7 @@ try {
     } catch { Write-Host "Couldn't record the trends: $_" -ForegroundColor Yellow }
     # The report is a bonus: a problem writing it mustn't hide the summary.
     try {
-        try { Add-RunHistory } catch { $info.Warnings += "This run couldn't be added to history.csv: is it open in another program? ($($_.Exception.Message))" }
+        try { Add-RunHistory; $Run.Recorded = $true } catch { $info.Warnings += "This run couldn't be added to history.csv: is it open in another program? ($($_.Exception.Message))" }
         $info.Usual = Get-UsualMinutes (Get-RunHistory)
         $info.Slow = @(Get-SlowSteps $info.Usual)
         # The report's Go back links open the undo window (update-windows: links, this user only).
@@ -373,12 +378,22 @@ try {
     Write-Host ""
     Write-Host "Reports saved in $($Run.LogRoot)"
     if ($info.ReportPath) { Write-Host "This run's report: $($info.ReportPath)" }
+    # Stopped while the report was written: at least no restart.
+    if (Test-StopRequested) { $Run.Stopped = $true }
     Set-RunView @{
         Report = "$($info.ReportPath)"; Restart = [bool]$info.Restart; Health = $(if ($info.Health) { $info.Health.Score })
-        Messages = @($(if ($Settings.SelfUpdate -eq 'pull' -and (Get-WaitingUpdate $PSScriptRoot)) { 'A new version of Update Windows is being installed.' })
+        Messages = @((Get-RunResultText $info)
+                     $(if ($Settings.SelfUpdate -eq 'pull' -and (Get-WaitingUpdate $PSScriptRoot)) { 'A new version of Update Windows is being installed.' })
                      $(if ($info.Restart -and $Settings.RestartWhenNeeded -eq 'auto' -and -not $Run.Stopped) { "Windows restarts by itself in $($Settings.RestartDelayMinutes) minutes." }) | Where-Object { $_ })
         Done = $true
     }
+} catch {
+    # Never without a word: a scheduled run has nobody looking.
+    $broken = "$($_.Exception.Message)"
+    Write-Host "Something went wrong, and the run ended here: $broken" -ForegroundColor Red
+    Write-Host "$($_.ScriptStackTrace)"
+    Set-RunView @{ Outcome = 'broken'; Messages = @("Something went wrong: $broken") }
+    if (-not $Check) { Save-BrokenRun $broken $PSCommandPath }
 } finally {
     if (-not $Check) { Clear-RunProgress } else { Clear-StopRequest }
     Stop-RunTranscript
@@ -387,9 +402,12 @@ try {
     # Not done by now: cancelled, a check, or an error ended it.
     if ($Run.View -and -not $Run.View.Done) { Set-RunView @{ Done = $true; Outcome = $(if ($Run.View.Outcome) { $Run.View.Outcome } elseif ($Check -and $checked) { '' } else { 'broken' }) } }
     Exit-SingleRun
+    # A check ends before the last line below.
+    if ($Check -and $Run.LeftBehind) { [Environment]::Exit([int][bool]$broken) }
 }
 try { if ($Settings.SelfUpdate -eq 'pull') { Install-WaitingUpdate $PSScriptRoot } } catch { Write-Host "Couldn't install the new version of Update Windows: $_" -ForegroundColor Yellow }
 if ($info -and $info.Restart -and $Run.Stopped) { Write-Host 'Restart when convenient to finish installing updates.' -ForegroundColor Yellow }
 elseif ($info) { Invoke-RestartIfNeeded $info.Restart $Settings $Run.Unattended }
 Wait-ForUser 'Done. Press Enter to close'
-if ($Run.LeftBehind) { [Environment]::Exit(0) }   # a step stuck inside Windows would keep this process for ever
+if ($Run.LeftBehind) { [Environment]::Exit([int][bool]$broken) }   # a step stuck inside Windows would keep this process for ever
+if ($broken) { exit 1 }

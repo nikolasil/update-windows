@@ -201,9 +201,6 @@ Describe 'What it reads' {
         Set-History (New-Row $Now 'c')
         $file = [IO.File]::Open($History, 'Open', 'ReadWrite', 'ReadWrite')
         try { $r.Read($false).Last[0].Step | Should -Be 'c' } finally { $file.Dispose() }
-        # Between the old one and the new one (Write-FileSafely).
-        Move-Item -LiteralPath $History "$History.tmp"
-        $r.Read($false).Last.Count | Should -Be 1
     }
     It 'is not in the way of the run that writes the history' {
         Set-History (New-Row $Now 'a')

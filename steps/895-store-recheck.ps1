@@ -37,7 +37,7 @@
 
         $still = @(Merge-StoreWaiting $waiting $behind)
         $caught = @($waiting | Where-Object { @($behind | ForEach-Object { "$($_.Id)" }) -notcontains "$($_.Id)" })
-        foreach ($c in $caught) { Write-Host "$($c.Name): the Store updated it (was waiting for $($c.Available))." }
+        foreach ($c in $caught) { Write-Host "$($c.Name): no longer waiting for $($c.Available)." }
         $warnDays = $Settings.StoreWaitWarnDays
         foreach ($s in $still) {
             $days = ((Get-Date).Date - [datetime]$s.Since).Days
@@ -48,7 +48,7 @@
         }
         Save-StepState 'store-waiting' $still
         $parts = @()
-        if ($caught.Count) { $parts += "caught up: $(($caught | ForEach-Object { $_.Name }) -join ', ')" }
+        if ($caught.Count) { $parts += "no longer waiting: $(($caught | ForEach-Object { $_.Name }) -join ', ')" }
         if ($still.Count) { $parts += "still waiting: $(($still | ForEach-Object { "$($_.Name) (since $($_.Since))" }) -join ', ')" }
         Set-StepNote ($parts -join '; ')
     }

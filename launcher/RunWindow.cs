@@ -60,6 +60,14 @@ namespace UpdateWindowsApp
             return Array.Exists(Process.GetProcesses(), delegate(Process p) { using (p) return p.ProcessName.StartsWith("UpdateWindows-Setup-", StringComparison.OrdinalIgnoreCase); });
         }
 
+        public const string RestartQuestion = "Restart the PC now? Save your work in other apps first.", NoRestart = "Windows didn't restart. Restart it from the Start menu.";
+        // Restarts it in a moment; false: Windows won't.
+        public static async Task<bool> RestartPc()
+        {
+            // One planned already (RestartWhenNeeded = 'auto') would be in the way.
+            return await Task.Run(delegate { Shutdown("/a"); return Shutdown("/r /t 5 /d p:2:17 /c \"Restarting to finish installing updates.\""); }) == 0;
+        }
+
         // What each step does, in a few words: $StepHelp in lib\WindowData.ps1, the only place that has them.
         static Dictionary<string, string> help;
         public static string StepHelp(string step)
@@ -154,8 +162,8 @@ namespace UpdateWindowsApp
                 // Another run got in just before: show that one instead.
                 if (Worker != null && view == null && Runs.Going()) { Worker.Dispose(); Worker = null; return; }
                 read = view ?? new RunView();
-                read.Outcome = "broken"; read.Report = ""; read.Restart = false; read.Health = "";
-                read.Messages = Worker != null ? "It was ended from outside, or something went wrong before it could finish." : "There is no run going on now.";
+                read.Outcome = Worker == null && view == null ? "none" : "broken"; read.Report = ""; read.Restart = false; read.Health = "";
+                read.Messages = "It was ended from outside, or something went wrong before it could finish.";
                 read.Done = true;
             }
             if (read != null) Fill(read);
@@ -176,6 +184,7 @@ namespace UpdateWindowsApp
                 Ending end = End(v);
                 Head.Text = end.Head; Lead.Text = end.Lead;
                 SetMark(end.Icon, end.Tone);
+                PutFirst(v.Steps.FindAll(delegate(RunStep s) { return Failed(s) || Warned(s); }), v.Steps.Count);
                 Progress.Visibility = Visibility.Collapsed;
                 Note.Text = v.Report != "" ? "The report has all of it: what changed, what to look at, and how long each step took." : "";
                 StopButton.Visibility = Visibility.Collapsed;
@@ -192,6 +201,8 @@ namespace UpdateWindowsApp
             Ui.Live(Head, v.Kind == "check" ? "Checking for updates" : v.Steps.Count == 1 ? "Running: " + v.Steps[0].Name : "Updating this PC");
             string about = now.Count == 1 ? RunWindow.StepHelp(now[0].Name).TrimEnd('.') : "";
             Lead.Text = now.Count == 0 ? v.Phase : ended + " of " + v.Steps.Count + " steps done. Now: " + Names(now) + "." + (about != "" ? " " + about + "." : "");
+            double left = v.Kind == "run" && v.Steps.Count > 1 && now.Count > 0 ? Left(v) : -1;
+            if (left >= 0) Lead.Text = Lead.Text.Replace(" steps done. ", " steps done, about " + Ui.Count(Math.Max(1, (int)Math.Round(left)), "minute") + " left. ");
         }
 
         static string Names(List<RunStep> steps) { return string.Join(", ", steps.ConvertAll(delegate(RunStep s) { return s.Name; })); }
@@ -213,6 +224,7 @@ namespace UpdateWindowsApp
             switch (v.Outcome)
             {
                 case "cancelled": return new Ending("The run didn't start", v.Messages + " Nothing was changed.", '\uE7BA', "Warning");
+                case "none": return new Ending("No run is going on", "Update everything, in Home, starts one.", '\uE946', "Text2");
                 case "broken": return new Ending("The run ended too early", v.Messages + " The details may say why.", '\uEA39', "Bad");
                 case "stopped": return new Ending("Stopped", "The steps that were done stay done; the rest were not run. " + v.Messages, '\uE7BA', "Warning");
             }
@@ -227,6 +239,42 @@ namespace UpdateWindowsApp
             return failed.Count > 0 ? new Ending("Finished, but " + Ui.Count(failed.Count, "step") + " failed", lead("What failed: " + Names(failed) + "."), '\uEA39', "Bad")
                  : warned.Count > 0 ? new Ending("Finished", lead("Worth a look: " + Names(warned) + "."), '\uE7BA', "Warning")
                  : new Ending("Finished", lead("Everything went well."), '\uEC61', "Good");
+        }
+
+        // At the end, what needs a look goes on top, with all of its note to read.
+        void PutFirst(List<RunStep> steps, int of)
+        {
+            steps.Sort(delegate(RunStep a, RunStep b) { return Failed(b).CompareTo(Failed(a)); });
+            if (steps.Count == 0) return;
+            for (int i = 0; i < steps.Count; i++)
+            {
+                StepRow row = rows[steps[i].Name];
+                Steps.Children.Remove(row.Root); Steps.Children.Insert(i, row.Root);
+                row.Note.TextWrapping = TextWrapping.Wrap; row.Note.TextTrimming = TextTrimming.None; row.Note.Margin = new Thickness(0, 4, 0, 4);
+            }
+            if (steps.Count < of) rows[steps[steps.Count - 1].Name].Root.Margin = new Thickness(0, 0, 0, 12);
+            Scroll.ScrollToTop();
+        }
+
+        // The minutes left, from what each step usually takes; -1: not known. (Those that run side by side count for their part.)
+        readonly Dictionary<string, DateTime> began = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        public static Func<DateTime> Now = delegate { return DateTime.UtcNow; };
+        double Left(RunView v)
+        {
+            double left = 1;   // seeing what changed, and the report
+            int known = 0;
+            foreach (RunStep s in v.Steps)
+            {
+                if (s.Usual >= 0) known++;
+                DateTime at;
+                if (s.State == "running")
+                {
+                    if (!began.TryGetValue(s.Name, out at)) began[s.Name] = at = Now();
+                    left += Math.Max(0, s.Usual - (Now() - at).TotalMinutes);
+                }
+                else if (s.State == "waiting") left += Math.Max(0, s.Usual);
+            }
+            return known * 2 > v.Steps.Count ? left : -1;
         }
 
         // A step's row; made once, then only changed.
@@ -300,10 +348,8 @@ namespace UpdateWindowsApp
         async Task Restart()
         {
             if (RunWindow.Installing(Worker)) { await Say("Update Windows is installing its own new version. Press this again in a minute."); return; }
-            if (await Ask("Restart the PC now? Save your work in other apps first.", "Restart", null, null, "Warning") != "Yes") return;
-            // One planned already (RestartWhenNeeded = 'auto') would be in the way.
-            int code = await Task.Run(delegate { RunWindow.Shutdown("/a"); return RunWindow.Shutdown("/r /t 5 /d p:2:17 /c \"Restarting to finish installing updates.\""); });
-            if (code != 0) await Say("Windows didn't restart. Restart it from the Start menu.");
+            if (await Ask(RunWindow.RestartQuestion, "Restart", null, null, "Warning") != "Yes") return;
+            if (!await RunWindow.RestartPc()) await Say(RunWindow.NoRestart);
         }
 
         async Task Keep()

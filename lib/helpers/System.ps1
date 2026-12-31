@@ -34,6 +34,20 @@ function Get-BackupState {
     @{ OneDriveFolders = $folders; FileHistory = $fh; FileHistoryLast = $fhLast; SystemImage = $image }
 }
 
+# When Windows threw away all restore points on the system drive since $Since: the space they may use was full.
+function Get-LostRestorePoints([datetime]$Since) {
+    @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'volsnap'; Id = 36; StartTime = $Since } -ErrorAction SilentlyContinue |
+        Where-Object { "$($_.Message)" -like "*$env:SystemDrive*" } | ForEach-Object { $_.TimeCreated } | Sort-Object)
+}
+
+# When the newest restore point was made, or $null.
+function Get-LastRestorePoint {
+    try {
+        $p = @(Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object SequenceNumber)[-1]
+        if ($p) { [Management.ManagementDateTimeConverter]::ToDateTime($p.CreationTime) }
+    } catch { $null }
+}
+
 # What to say about the backups (Get-BackupState): @{ Lines; Warning ($null when your files are
 # backed up somehow) }. A system image older than $MaxAgeDays doesn't count.
 function Get-BackupFindings([hashtable]$State, [int]$MaxAgeDays, [datetime]$Now = (Get-Date)) {
@@ -54,7 +68,7 @@ function Get-BackupFindings([hashtable]$State, [int]$MaxAgeDays, [datetime]$Now 
     $warning = if (-not $covered) {
         if ($oldHistory) { "File History last saved your files on $($State.FileHistoryLast.ToString('yyyy-MM-dd')), more than $MaxAgeDays days ago: connect its drive, then Control Panel > System and Security > File History > Run now." }
         elseif ($State.SystemImage) { "The only backup is a system image from $($State.SystemImage.ToString('yyyy-MM-dd')), more than $MaxAgeDays days old. Make a new one, or turn on OneDrive folder backup (Settings > Accounts > Windows backup) or File History (Control Panel > System and Security)." }
-        else { 'Your files are not backed up: turn on OneDrive folder backup (Settings > Accounts > Windows backup) or File History (Control Panel > System and Security), or copy them to another drive regularly.' }
+        else { "No backup of your files was found: turn on OneDrive folder backup (Settings > Accounts > Windows backup) or File History (Control Panel > System and Security), or copy them to another drive regularly. If another program backs them up, all is well: set Backups to 0 in the settings to stop this check." }
     }
     @{ Lines = $lines; Warning = $warning }
 }
@@ -213,8 +227,8 @@ function Get-NetworkRedirects {
 
 # Whether a DNS server is one to worry about: not on your own network and not a well-known public one.
 function Test-UnknownDnsServer([string]$Address) {
-    $known = '8.8.8.8', '8.8.4.4', '1.1.1.1', '1.0.0.1', '9.9.9.9', '149.112.112.112', '208.67.222.222', '208.67.220.220', '94.140.14.14', '94.140.15.15'
-    if ($known -contains $Address) { return $false }
+    # Google, Cloudflare, Quad9, OpenDNS and AdGuard, each with the ones that also block malware or adult sites.
+    if ($Address -match '^(8\.8\.(8\.8|4\.4)|1\.(1\.1|0\.0)\.[123]|(9\.9\.9|149\.112\.112)\.(9|10|11|112)|208\.67\.22[02]\.(220|222|123)|94\.140\.1[45]\.1[456])$') { return $false }
     $Address -notmatch '^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|::1$|fe80:|fd|fc)'
 }
 

@@ -163,8 +163,34 @@ Describe 'The run''s window of the program' {
         Stop-FakeRun
         $p.Look()
         $p.Head.Text | Should -Be 'The run ended too early'
-        $p.Lead.Text | Should -Be 'There is no run going on now. The details may say why.'
+        $p.Lead.Text | Should -BeLike 'It was ended from outside*'
         (Get-Row 'npm').Spinner | Should -BeTrue   # where it was
+        $p.Close(); Wait-Idle
+        Remove-Item -LiteralPath (Get-RunViewPath)
+        Open-Run
+        $p.Head.Text | Should -Be 'No run is going on'
+    }
+    It 'says about how long it still takes, from what the steps usually take' {
+        $wasNow = $RunWindow.Assembly.GetType('UpdateWindowsApp.RunPage')::Now
+        try {
+            $Run.View = @{}; Set-RunViewSteps @('a', 'b', 'c') @{ a = 4; b = 5.4 }; $steps = $Run.View.Steps; $Run.View = $null
+            $steps[0].State = 'running'
+            $all = [ordered]@{ Run = 'x'; Process = $PID; Kind = 'run'; Phase = ''; Log = ''; Steps = $steps; Done = $false; Outcome = ''; Messages = @(); Report = ''; Restart = $false; Health = $null }
+            $Run.View = $all; Save-RunView; $Run.View = $null
+            $at = [datetime]::UtcNow
+            [UpdateWindowsApp.RunPage]::Now = { $at }.GetNewClosure()
+            Open-Run
+            $p.Lead.Text | Should -BeLike '0 of 3 steps done, about 10 minutes left. Now: a*'
+            [UpdateWindowsApp.RunPage]::Now = { $at.AddMinutes(3) }.GetNewClosure()
+            [IO.File]::SetLastWriteTimeUtc((Get-RunViewPath), $at.AddSeconds(5))
+            $p.Look()
+            $p.Lead.Text | Should -BeLike '0 of 3 steps done, about 7 minutes left. Now: a*'
+        } finally { [UpdateWindowsApp.RunPage]::Now = $wasNow }
+    }
+    It 'puts what needs a look first at the end' {
+        Write-View @(@('a', 'OK', ''), @('b', 'OK (warnings)', 'x'), @('c', 'OK', ''), @('d', 'FAILED (y)', '')) @{ Done = $true }
+        Open-Run
+        @($p.Steps.Children | ForEach-Object { $_.Children[1].Text }) | Should -Be @('d', 'b', 'a', 'c')
     }
     It 'shows another run that got in first, and says when its own was ended from outside' {
         # Its own ends at once, without having written anything.

@@ -66,7 +66,9 @@ function Get-StepSkipReason([hashtable]$Step) {
         if ($tool -and -not (Test-Tool $tool)) { return "$tool is not installed" }
     }
     if ($Step.Detect -and -not (Test-ToolFound $Step)) { return 'not found on this PC' }
-    if ($Step.When -and -not (& $Step.When)) { return $(if ($Step.WhenNot) { $Step.WhenNot } else { 'turned off in settings' }) }
+    # (One of your own may have a mistake in it.)
+    $when = try { -not $Step.When -or (& $Step.When) } catch { return "its When can't be worked out: $($_.Exception.Message)" }
+    if (-not $when) { return $(if ($Step.WhenNot) { $Step.WhenNot } else { 'turned off in settings' }) }
     if ($Step.Heavy -and $Run.OnBattery -and $Run.Settings.LightRunOnBattery) { return 'on battery - waits for a run on the charger (LightRunOnBattery)' }
     $null
 }
@@ -272,11 +274,12 @@ function Get-RunOrder($Steps) {
 # it comes; Invoke-StepGroup runs several checks at once and shows each one's output when it ends.
 
 # Time the PC was asleep doesn't count towards a step's limit. $Clock: @{ At } from the last look, a moment ago;
-# a jump of over a minute since then was sleep, and moves the start of the steps running ($Execs) by as much.
+# a jump of over a minute since then was sleep, and moves the start of the steps running ($Execs) by as much. So does a
+# jump back: the clock was changed, or summer time ended.
 function Update-StepClock([hashtable]$Clock, $Execs) {
     $now = Get-Date
     $gap = $now - $Clock.At
-    if ($gap.TotalSeconds -gt 60) { foreach ($x in $Execs) { $x.TryStart += $gap } }
+    if ($gap.TotalSeconds -gt 60 -or $gap.TotalSeconds -lt 0) { foreach ($x in $Execs) { $x.TryStart += $gap } }
     $Clock.At = $now
 }
 
@@ -406,7 +409,7 @@ function Invoke-Step([hashtable]$Step, [switch]$NoRetry) {
             Read-StepOutput $x
             Update-StepClock $clock @($x)
             if (((Get-Date) - $x.TryStart).TotalMinutes -ge $timeout) { $timedOut = $true; break }
-            if (((Get-Date) - $checked).TotalSeconds -ge 1) {
+            if ([math]::Abs(((Get-Date) - $checked).TotalSeconds) -ge 1) {
                 $checked = Get-Date
                 if (Test-StopRequested) { $stopped = $true; break }
             }
@@ -438,7 +441,7 @@ function Invoke-StepGroup([hashtable[]]$Steps, [int]$MaxAtOnce = 4, [scriptblock
     foreach ($s in $Steps) { $queue.Enqueue($s) }
     $running = New-Object 'System.Collections.Generic.List[hashtable]'
     $done = @{}
-    $stopped = $false; $checked = Get-Date; $clock = @{ At = $checked }
+    $stopped = $false; $anyTimedOut = $false; $checked = Get-Date; $clock = @{ At = $checked }
     while ($queue.Count -or $running.Count) {
         # Start more while there's room (none after "Stop the run").
         while (-not $stopped -and $queue.Count -and $running.Count -lt $MaxAtOnce) {
@@ -451,7 +454,7 @@ function Invoke-StepGroup([hashtable[]]$Steps, [int]$MaxAtOnce = 4, [scriptblock
             $x.Start = $start; $x.Timeout = Get-StepTimeout $s
             $running.Add($x)
         }
-        if (((Get-Date) - $checked).TotalSeconds -ge 1) {
+        if ([math]::Abs(((Get-Date) - $checked).TotalSeconds) -ge 1) {
             $checked = Get-Date
             if (-not $stopped -and (Test-StopRequested)) {
                 $stopped = $true
@@ -466,6 +469,7 @@ function Invoke-StepGroup([hashtable[]]$Steps, [int]$MaxAtOnce = 4, [scriptblock
             $timedOut = ((Get-Date) - $x.TryStart).TotalMinutes -ge $x.Timeout
             if (-not ($x.Exec.Handle.IsCompleted -or $timedOut -or $stopped)) { continue }
             $timedOut = $timedOut -and -not $x.Exec.Handle.IsCompleted
+            if ($timedOut) { $anyTimedOut = $true }
             [void](Complete-StepExec $x $timedOut ($stopped -and -not $x.Exec.Handle.IsCompleted) $x.Timeout $false)
             $x.Retry = Test-RetryWorthy $x $timedOut $false
             $x.End = Get-Date
@@ -482,6 +486,8 @@ function Invoke-StepGroup([hashtable[]]$Steps, [int]$MaxAtOnce = 4, [scriptblock
         }
         if ($running.Count) { Start-Sleep -Milliseconds 200 }
     }
+    # What a check that ran out of time had started goes on without it. (Not before: it can't be told from the others' programs.)
+    if ($anyTimedOut) { Stop-ChildProcesses }
     # Recorded in the steps' order; the ones that didn't start (stopped) aren't run at all.
     foreach ($s in $Steps) {
         $x = $done[$s.Name]

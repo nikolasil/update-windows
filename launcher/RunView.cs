@@ -8,7 +8,7 @@ using System.Text;
 
 namespace UpdateWindowsApp
 {
-    public class RunStep { public string Name = "", State = "", Note = ""; }   // State: "waiting", "running", "skipped" or its result
+    public class RunStep { public string Name = "", State = "", Note = ""; public double Usual = -1; }   // State: "waiting", "running", "skipped" or its result
 
     public class RunView
     {
@@ -41,7 +41,11 @@ namespace UpdateWindowsApp
             foreach (object s in JsonTree.List(all, "Steps"))
             {
                 var step = s as Dictionary<string, object>;
-                if (step != null) v.Steps.Add(new RunStep { Name = Word(step, "Name"), State = Word(step, "State"), Note = Word(step, "Note") });
+                if (step == null) continue;
+                var one = new RunStep { Name = Word(step, "Name"), State = Word(step, "State"), Note = Word(step, "Note") };
+                double usual;   // the minutes it usually takes
+                if (double.TryParse(Word(step, "Usual"), NumberStyles.Float, CultureInfo.InvariantCulture, out usual)) one.Usual = usual;
+                v.Steps.Add(one);
             }
             return v;
         }
