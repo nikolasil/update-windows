@@ -194,6 +194,8 @@ Assert-That 'the installed copy lists its steps' ($list -like '*Self-update*' -a
 $doctor = Invoke-App '-Doctor'
 Assert-That 'its data is in the user''s folder' ($doctor -like "*$data*" -and $doctor -like "*$version, installed*" -and (Test-Path "$data\update-logs") -and -not (Test-Path "$app\update-logs"))
 
+# The steps of a run, without the lists of installed apps that a run makes beside them.
+function Get-OwnSteps($View) { @($View.Steps | Where-Object { $_ -and -not $_.Internal }) }
 # The same in a window, as the menu starts it.
 $clock = [Diagnostics.Stopwatch]::StartNew(); $terminals = 0; $view = $null; $seenWindow = $false
 [void](Start-Process "$app\Update Windows.exe" -ArgumentList '-Window Run -Only "Hosts file"' -PassThru)
@@ -203,7 +205,7 @@ while ($clock.Elapsed.TotalSeconds -lt 300 -and -not ($view -and $view.Done -and
     try { $view = Get-Content "$data\update-logs\state\run-view.json" -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch { }
     Start-Sleep -Milliseconds 100
 }
-Assert-That 'a run in a window goes well' ($seenWindow -and $view.Done -and -not $view.Outcome -and @($view.Steps).Count -eq 1)
+Assert-That 'a run in a window goes well' ($seenWindow -and $view.Done -and -not $view.Outcome -and @(Get-OwnSteps $view).Count -eq 1)
 Assert-That 'and shows no terminal' ($terminals -eq 0)
 Start-Sleep -Seconds 3
 Stop-AppWindows
@@ -215,7 +217,10 @@ $p = Start-Process "$app\Update Windows.exe" -ArgumentList '-Only "Hosts file" -
 if (-not $p.WaitForExit(600000)) { $p.Kill() }
 Assert-That 'the program waits for a scheduled run and gives its result' ($p.ExitCode -eq 0)
 $view = Get-Content "$data\update-logs\state\run-view.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-Assert-That 'the run said how it went, for its window' ($view.Done -and -not $view.Outcome -and @($view.Steps).Count -eq 1 -and $view.Steps[0].State -like 'OK*')
+Assert-That 'the run said how it went, for its window' ($view.Done -and -not $view.Outcome -and @(Get-OwnSteps $view).Count -eq 1 -and @(Get-OwnSteps $view)[0].State -like 'OK*')
+# As administrator, the steps' PowerShells only talk to administrators: that must work, or they'd run one after another.
+$log = Get-ChildItem "$data\update-logs\Full run" -Recurse -Filter *.log | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Raw
+Assert-That 'its steps ran in PowerShells of their own' ($log -like '*Running the steps, up to * at a time*' -and $log -notlike '*one after another*')
 # Steps of your own, in a real run: one that asks something, and one that was moved in and could still be changed.
 New-Item -ItemType Directory "$app\my-steps" -Force | Out-Null
 Set-Content "$app\my-steps\145-asks.ps1" '@{ Name = "Own question"; Run = { cmd /c "set /p x=Go on? & echo it went on"; Set-StepNote "went on" } }'
@@ -228,7 +233,8 @@ $p = Start-Process "$app\Update Windows.exe" -ArgumentList '-Only "Own question,
 if (-not $p.WaitForExit(300000)) { $p.Kill() }
 $mine = Get-Content "$data\update-logs\state\run-view.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 Write-Host "       ($([int]$clock.Elapsed.TotalSeconds) s: $(@($mine.Steps | ForEach-Object { "$($_.Name) $($_.State) $($_.Note)" }) -join '; '))"
-Assert-That 'a step of your own runs, and its question does not hold it up' (@($mine.Steps).Count -eq 1 -and $mine.Steps[0].Name -eq 'Own question' -and $mine.Steps[0].State -eq 'OK' -and $mine.Steps[0].Note -eq 'went on')
+$own = @(Get-OwnSteps $mine)
+Assert-That 'a step of your own runs, and its question does not hold it up' (@($own).Count -eq 1 -and $own[0].Name -eq 'Own question' -and $own[0].State -eq 'OK' -and $own[0].Note -eq 'went on')
 Assert-That 'one that others can change is left out' ((Invoke-App '-List') -like '*146-moved.ps1 was left out*')
 $reports = @(Get-ChildItem "$data\update-logs\Report" -Recurse -Filter *.html -ErrorAction SilentlyContinue)
 Write-Host "       (reports: $($reports.Name -join ', '))"
