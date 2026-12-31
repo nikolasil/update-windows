@@ -176,6 +176,7 @@ namespace UpdateWindowsApp
         public void Fill(RunView v)
         {
             foreach (RunStep s in v.Steps) SetRow(s, v.Kind);
+            ShowRunning(v);
             int ended = v.Steps.FindAll(delegate(RunStep s) { return s.State != "waiting" && s.State != "running"; }).Count;
             Progress.Maximum = Math.Max(1, v.Steps.Count); Progress.Value = ended;
             TaskbarItemInfo bar = Alone && Window != null ? Window.TaskbarItemInfo : null;
@@ -200,12 +201,14 @@ namespace UpdateWindowsApp
             List<RunStep> now = v.Steps.FindAll(delegate(RunStep s) { return s.State == "running"; });
             Ui.Live(Head, v.Kind == "check" ? "Checking for updates" : v.Steps.Count == 1 ? "Running: " + v.Steps[0].Name : "Updating this PC");
             string about = now.Count == 1 ? RunWindow.StepHelp(now[0].Name).TrimEnd('.') : "";
-            Lead.Text = now.Count == 0 ? v.Phase : ended + " of " + v.Steps.Count + " steps done. Now: " + Names(now) + "." + (about != "" ? " " + about + "." : "");
+            Lead.Text = now.Count == 0 ? v.Phase : ended + " of " + v.Steps.Count + " steps done. Now: " + Some(now) + "." + (about != "" ? " " + about + "." : "");
             double left = v.Kind == "run" && v.Steps.Count > 1 && now.Count > 0 ? Left(v) : -1;
             if (left >= 0) Lead.Text = Lead.Text.Replace(" steps done. ", " steps done, about " + Ui.Count(Math.Max(1, (int)Math.Round(left)), "minute") + " left. ");
         }
 
         static string Names(List<RunStep> steps) { return string.Join(", ", steps.ConvertAll(delegate(RunStep s) { return s.Name; })); }
+        // The first few: many steps can run at the same time.
+        static string Some(List<RunStep> steps) { return steps.Count <= 4 ? Names(steps) : Names(steps.GetRange(0, 3)) + " and " + (steps.Count - 3) + " more"; }
         static bool Failed(RunStep s) { return s.State.StartsWith("FAILED", StringComparison.OrdinalIgnoreCase); }
         static bool Warned(RunStep s) { return s.State.IndexOf("warn", StringComparison.OrdinalIgnoreCase) >= 0; }
         static bool Available(RunStep s) { return s.Note.IndexOf("available", StringComparison.OrdinalIgnoreCase) >= 0; }
@@ -256,25 +259,31 @@ namespace UpdateWindowsApp
             Scroll.ScrollToTop();
         }
 
-        // The minutes left, from what each step usually takes; -1: not known. (Those that run side by side count for their part.)
+        // The minutes left, from what each step usually takes; -1: not known. Steps run side by side: what counts is the one after
+        // which the run takes longest (Rest). Without that (runs of before 1.11.0), all of them one after another.
         readonly Dictionary<string, DateTime> began = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         public static Func<DateTime> Now = delegate { return DateTime.UtcNow; };
         double Left(RunView v)
         {
-            double left = 1;   // seeing what changed, and the report
+            bool beside = v.Steps.Exists(delegate(RunStep s) { return s.Rest >= 0; });
+            double left = 0, most = 0;
             int known = 0;
             foreach (RunStep s in v.Steps)
             {
                 if (s.Usual >= 0) known++;
                 DateTime at;
+                double own = 0;
                 if (s.State == "running")
                 {
                     if (!began.TryGetValue(s.Name, out at)) began[s.Name] = at = Now();
-                    left += Math.Max(0, s.Usual - (Now() - at).TotalMinutes);
+                    own = Math.Max(0, s.Usual - (Now() - at).TotalMinutes);
                 }
-                else if (s.State == "waiting") left += Math.Max(0, s.Usual);
+                else if (s.State == "waiting") own = Math.Max(0, s.Usual);
+                else continue;
+                left += own;
+                most = Math.Max(most, own + s.Rest);
             }
-            return known * 2 > v.Steps.Count ? left : -1;
+            return known * 2 > v.Steps.Count ? (beside ? most + 0.2 : left + 1) : -1;   // (and then what changed, and the report)
         }
 
         // A step's row; made once, then only changed.
@@ -308,7 +317,19 @@ namespace UpdateWindowsApp
             string how = Failed(s) ? "Failed" + s.State.Substring(6) : running ? "Working on it..." : "";
             row.Note.Text = how != "" && s.Note != "" ? how + " - " + s.Note : how + s.Note;
             row.Note.ToolTip = row.Note.Text != "" ? row.Note.Text : null;
-            if (running && row.Root.IsLoaded) row.Root.BringIntoView();
+        }
+
+        // Another step started: what runs now comes into view, the first of them for sure. Not while the mouse is on the list.
+        string shown = "";
+        void ShowRunning(RunView v)
+        {
+            List<RunStep> now = v.Steps.FindAll(delegate(RunStep s) { return s.State == "running"; });
+            string names = Names(now);
+            if (v.Done || names == shown) return;
+            shown = names;
+            if (now.Count == 0 || Steps.IsMouseOver || !rows[now[0].Name].Root.IsLoaded) return;
+            rows[now[now.Count - 1].Name].Root.BringIntoView();
+            rows[now[0].Name].Root.BringIntoView();
         }
 
         StepRow NewRow(string name)
@@ -333,13 +354,16 @@ namespace UpdateWindowsApp
 
         // ----- Its buttons -----
 
-        // The words of Stop in MenuActions.cs.
+        // The words of Stop in MenuActions.cs, and for several steps at once.
         async Task Stop()
         {
             if (!Runs.Going()) return;
             RunProgress p = new StatusReader().Read(false).Progress;
             string now = p == null ? "" : "It's on " + Words.Progress(p, DateTime.Now) + ". ";
-            if (await Ask("Stop the run?\n\n" + now + "That step is stopped where it is, so what it was installing may be half done, and the steps after it are not run. What is already updated stays. Run it again later for the rest.", "Stop the run", null, null, "Warning") != "Yes") return;
+            int running = view == null ? 0 : view.Steps.FindAll(delegate(RunStep s) { return s.State == "running"; }).Count;
+            string stops = running > 1 ? "The " + running + " steps going on now are stopped where they are, so what they were installing may be half done, and the others are not run."
+                                       : "That step is stopped where it is, so what it was installing may be half done, and the steps after it are not run.";
+            if (await Ask("Stop the run?\n\n" + now + stops + " What is already updated stays. Run it again later for the rest.", "Stop the run", null, null, "Warning") != "Yes") return;
             if (!Runs.Going()) return;   // it ended meanwhile
             Runs.AskToStop();
             StopButton.IsEnabled = false; StopButton.Content = "Stopping...";

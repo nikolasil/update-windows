@@ -4,6 +4,7 @@
 # board maker's tool shows them. Changes nothing.
 @{
     Name = 'Temperatures'
+    Phase = 'check'; Locks = 'disk:shared'   # not while the drives work hard
     Parallel = $true
     When = { $Settings.CheckTemperatures }
     Run  = {

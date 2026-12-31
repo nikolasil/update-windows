@@ -58,7 +58,7 @@ function Get-ExtraSteps {
 
 function ConvertTo-ExtraStep([hashtable]$Tool) {
     $step = @{ Name = $Tool.Name; Extra = $true; File = '700-extra'; Run = [scriptblock]::Create($Tool.Run) }
-    foreach ($k in 'Help', 'Requires', 'Detect', 'Timeout') { if ($Tool[$k]) { $step[$k] = $Tool[$k] } }
+    foreach ($k in 'Help', 'Requires', 'Detect', 'Timeout', 'Phase', 'After', 'Locks') { if ($Tool[$k]) { $step[$k] = $Tool[$k] } }
     $step
 }
 

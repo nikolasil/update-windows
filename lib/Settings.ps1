@@ -14,6 +14,7 @@ $SettingChoices = @{
 $SettingRanges = @{
     StepTimeoutMinutes = @(1, [int]::MaxValue)   # 0 would stop every step at once
     MinBatteryPercent = @(0, 100)
+    StepsAtOnce = @(0, 16)
 }
 
 $DayNames = @('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')

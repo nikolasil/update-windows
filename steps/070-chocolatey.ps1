@@ -2,6 +2,7 @@
 # restart needed" (3010, 1641, 350) aren't failures.
 @{
     Name     = 'Chocolatey packages'
+    Phase = 'update'; Locks = 'msi'
     Requires = 'choco'
     Run      = {
         $keep = @(Get-KeptPackages)

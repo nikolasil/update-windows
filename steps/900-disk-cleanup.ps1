@@ -3,6 +3,7 @@
 # manager caches (if ClearPackageCaches), and superseded Windows components.
 @{
     Name    = 'Disk cleanup'
+    Phase = 'last'; Locks = 'servicing', 'disk'
     Timeout = 90
     Run     = {
         $driveName = $env:SystemDrive.TrimEnd(':')

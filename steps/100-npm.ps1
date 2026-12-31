@@ -3,6 +3,7 @@
 # Packages in KeepPackages (npm too) are left as they are.
 @{
     Name     = 'npm global packages'
+    Phase = 'update'; After = 'winget apps', 'Chocolatey packages', 'Node.js'
     Requires = 'npm'
     Run      = {
         # npm update -g reinstalls every global package even when none is outdated, so ask first.

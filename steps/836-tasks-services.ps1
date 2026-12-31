@@ -4,6 +4,7 @@
 # switch a task off in Task Scheduler, a service in Services (services.msc), or uninstall its app.
 @{
     Name = 'Scheduled tasks and services'
+    Phase = 'check'
     Parallel = $true
     When = { $Settings.CheckTasksAndServices }
     Run  = {

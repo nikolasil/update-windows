@@ -95,6 +95,8 @@ $StepHelp = @{
     'Browser extensions'            = 'New add-ons in your browsers'
     'Store apps, second look'       = 'Asks the Store again for apps still waiting'
     'Disk cleanup'                  = 'Deletes old temp files, caches and old Recycle Bin items for good'
+    'What is installed, before'     = 'Lists your apps, to see later what changed'
+    'What is installed, after'      = 'Lists your apps again, to see what changed'
 }
 
 function Get-StepHelp([string]$Name, [string]$File, [string]$Own) {
@@ -422,7 +424,7 @@ $SettingCards = @{
     StepTimeouts              = 0xE8FD, 'Your own limits for particular steps', '', "Used instead of the limit above and of a step's own limit."
     RetryOnNetworkError       = 0xE72C, 'Try again after a network problem', '', 'A step that fails because of the connection is tried once more, unless it failed the same way in its last 3 runs.'
     NetworkRetryDelaySeconds  = 0xE916, 'Wait before trying again', 'seconds', 'Gives the network time to recover. 0 = try again at once.'
-    ParallelChecks            = 0xE8A9, 'Checks at the same time', '', 'Checks that change nothing can run side by side, which makes a run shorter. 0 or 1 = one after another.'
+    StepsAtOnce               = 0xE8A9, 'Steps at the same time', '', "Steps that don't get in each other's way run side by side, which makes a run much shorter. 0 = automatic: as many as suits this PC, 2 to 8. 1 = one after another. On battery, and in a scheduled run while you use the PC, at most 2."
 
     LogRetentionMonths        = 0xE81C, 'Keep logs for', 'months', 'Older logs, reports, app lists and run history are deleted. 0 = keep only this month.'
     CompressLogsAfterMonths   = 0xF012, 'Zip logs after', 'months', 'Saves about nine tenths of the space, but "Step logs" in the menu no longer shows those months. 0 = never zip.'
