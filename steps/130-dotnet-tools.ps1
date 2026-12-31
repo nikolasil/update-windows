@@ -1,6 +1,7 @@
 # Updates .NET global tools (needs a .NET SDK, not just the runtime).
 @{
     Name     = '.NET tools'
+    Phase = 'update'; After = 'winget apps', 'Chocolatey packages', 'Node.js'; Locks = 'dotnet'
     Requires = 'dotnet'
     Run      = {
         if (-not (dotnet --list-sdks)) { Write-Host 'No .NET SDK installed - skipped.'; Set-StepNote 'skipped (no .NET SDK)'; return }

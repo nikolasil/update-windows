@@ -2,6 +2,7 @@
 # back to the version they had.
 @{
     Name     = 'VS Code extensions'
+    Phase = 'update'; After = 'winget apps', 'Chocolatey packages', 'Node.js'
     Requires = 'code'
     Run      = {
         $kept = @{}

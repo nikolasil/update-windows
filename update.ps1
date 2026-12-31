@@ -51,7 +51,7 @@ if ($Window -or $Menu -or $EditSettings -or $Link -or $MorningSummary) {
     exit
 }
 . "$PSScriptRoot\lib\StepHelpers.ps1"
-foreach ($lib in 'Session', 'Settings', 'WindowData', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray') { . (Get-ScriptFile "$PSScriptRoot\lib\$lib.ps1") }
+foreach ($lib in 'Session', 'Settings', 'WindowData', 'Logging', 'Runner', 'Plan', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray') { . (Get-ScriptFile "$PSScriptRoot\lib\$lib.ps1") }
 
 $DataFolder = Get-DataFolder $PSScriptRoot   # settings.local.psd1 and update-logs
 
@@ -90,6 +90,8 @@ $Run = @{
     Stopped    = $false         # "Stop the run" ended it
     LeftBehind = $false         # a step that wouldn't stop is still there
     Stuck      = [ordered]@{}   # step name -> @{ Status; Count; Cause }: failed that same way again
+    Began      = [ordered]@{}   # step name -> when it started (Start-PlanStep)
+    Gentle     = $false         # takes it easy: fewer steps at a time, and those give way to other programs
 }
 $Settings = $Run.Settings   # for the steps' When conditions
 $LogRoot  = $Run.LogRoot
@@ -175,7 +177,7 @@ try {
     if (-not $Check) {
         $left = Get-RunProgress $Run.LogRoot
         if ($left) {
-            try { $interrupted = Get-InterruptedRunWarning $left; Write-Host $interrupted -ForegroundColor Yellow } catch { }
+            try { $interrupted = "$(Get-InterruptedRunWarning $left)$(if ($left.Also) { " Going on at the same time: $($left.Also)." })"; Write-Host $interrupted -ForegroundColor Yellow } catch { }
         }
         Clear-RunProgress
         Import-WarningMemory   # so a warning that comes back run after run says so
@@ -233,51 +235,46 @@ try {
         return
     }
 
-    # Lists of what's installed, before and after, to show what the run changed.
-    $appDir = $null
+    # The usual times, for the order of the steps and the time left.
+    $pastRuns = @(); $usual = @{}
+    try { $pastRuns = @(Get-RunHistory); $Run.Repeated = Get-RepeatedFailures $pastRuns } catch { $Run.Repeated = @{} }
+    try { $usual = Get-UsualMinutes $pastRuns } catch { Write-Verbose "No times: $_" }
+
+    # Lists of what's installed, before and after, to show what the run changed: two steps more, so that others run beside them.
+    $appDir = $null; $work = $steps
     if ($Settings.SaveAppLists) {
         $appDir = Join-Path $Run.LogRoot "App lists\$($Run.Month)\$($Run.Started.ToString('yyyy-MM-dd_HHmmss'))"
-        Write-Host 'Saving lists of installed apps...'
-        Set-RunView @{ Phase = 'Listing the installed apps, to see later what changed...' }
-        try { [void](Save-AppLists (Join-Path $appDir 'before')) }
-        catch { Write-Host "Couldn't save the app lists: $_" -ForegroundColor Yellow; $appDir = $null }
+        $work = @(Add-AppListSteps $steps $appDir)
+        # Left out by -Only or -Skip: made here then.
+        if (@($work | Where-Object { $_.Internal -and (Get-StepSkipReason $_) }).Count) {
+            $work = $steps
+            Write-Host 'Saving lists of installed apps...'
+            Set-RunView @{ Phase = 'Listing the installed apps, to see later what changed...' }
+            try { [void](Save-AppLists (Join-Path $appDir 'before')) } catch { Write-Host "Couldn't save the app lists: $_" -ForegroundColor Yellow }
+        }
     }
 
-    # Each step that should run, with its progress for the menu and the tray (step 5 of 26). The
-    # count is a first guess: whether a step runs is decided just before it (an earlier step may
-    # install the tool it needs). After "Stop the run", the rest don't run.
-    try { $Run.Repeated = Get-RepeatedFailures (Get-RunHistory) } catch { $Run.Repeated = @{} }
-    $total = @($steps | Where-Object { -not (Get-StepSkipReason $_) }).Count
-    # Checks marked Parallel that come one after another run side by side, ParallelChecks at a time.
-    $number = 0
-    $group = New-Object 'System.Collections.Generic.List[hashtable]'
-    $progress = { param($s) $script:number++; Set-RunProgress $s.Name $script:number ([math]::Max($script:number, $total)); Set-RunViewStep $s.Name 'running' }
-    $runGroup = {
-        if ($group.Count -eq 1) { & $progress $group[0]; Invoke-Step $group[0] }
-        elseif ($group.Count) { Invoke-StepGroup $group.ToArray() ([int]$Settings.ParallelChecks) $progress }
-        $group.Clear()
-    }
-    $order = if ([int]$Settings.ParallelChecks -gt 1) { Get-RunOrder $steps } else { $steps }
-    $usual = @{}
-    try {
-        $usual = Get-UsualMinutes (Get-RunHistory)
-        foreach ($s in $order) { if ($s.Parallel -and $null -ne $usual[$s.Name]) { $usual[$s.Name] /= [math]::Max(1, [int]$Settings.ParallelChecks) } }
-    } catch { Write-Verbose "No times: $_" }
-    Set-RunViewSteps @($order | Where-Object { -not (Get-StepSkipReason $_) } | ForEach-Object { $_.Name }) $usual
-    foreach ($step in $order) {
-        $why = Get-StepSkipReason $step
-        if (-not $why -and (Test-StopRequested)) { $why = 'stopped by you' }
-        if ($why) { $Run.Skipped[$step.Name] = $why; Set-RunViewStep $step.Name 'skipped' $why; continue }
-        if ($step.Parallel -and [int]$Settings.ParallelChecks -gt 1) { $group.Add($step); continue }
-        . $runGroup
-        & $progress $step
-        Invoke-Step $step
-    }
-    . $runGroup
+    # Which steps wait for which (lib\Plan.ps1), and how many run at a time. Which ones will run is a first guess: it's decided
+    # just before each one (an earlier step may install the tool it needs). After "Stop the run", the rest don't run.
+    $today = @{}
+    try { $today = Get-MinutesToday $usual $Settings } catch { Write-Verbose "No times: $_" }
+    $begun = Get-Date
+    $plan = @(Get-RunPlan $work $today)
+    $gentle = Get-GentleReason
+    $Run.Gentle = [bool]$gentle
+    $slots = Get-RunSlots $Settings $Run.Gentle
+    if ($gentle -and $slots -gt 1) { Write-Host "Taking it easy, as ${gentle}: at most $slots steps at a time." }
+    $runs = [string[]]@($work | Where-Object { -not (Get-StepSkipReason $_) } | ForEach-Object { $_.Name })
+    try { Set-RunView @{ Steps = @(Get-PlanView $plan $slots $runs $today) } } catch { Write-Verbose "No times: $_"; Set-RunViewSteps $runs }
+    $total = $runs.Count
+    Invoke-RunPlan -Plan $plan -Slots $slots -OnStart { param($step) Start-PlanStep $step $total }
+    Remove-InternalResults $work
     try { Save-WarningMemory } catch { Write-Host "Couldn't remember this run's warnings: $_" -ForegroundColor Yellow }
     if (Test-StopRequested) { $Run.Stopped = $true; Write-Host ''; Write-Host 'Stopped by you: the steps after that were not run.' -ForegroundColor Yellow; Set-RunView @{ Outcome = 'stopped' } }
     Set-RunView @{ Phase = 'Almost done: seeing what changed, and writing the report...' }
     Clear-RunProgress
+    # What the cleanup could free, measured beside all that follows.
+    $measuring = Start-CleanupSizes $Settings
 
     # Look for newly installed things that an extra step could update.
     $suggestions = @(); $newSuggestions = @()
@@ -308,8 +305,6 @@ try {
         CleanupSizes   = @()   # what the Disk cleanup step cleans, and how much space it takes up now
         Health         = $null # Get-HealthScore
     }
-    # What the cleanup could free, measured meanwhile: it takes about as long as the lists below.
-    $measuring = Start-CleanupSizes $Settings
     # Free space on each drive over time: warn about a sudden drop, or one heading for MinFreeSpaceGB.
     try {
         $drives = @(Get-DiskSpace)
@@ -320,11 +315,12 @@ try {
         Add-DiskSpaceRows $drives
     } catch { Write-Host "Couldn't record the free space: $_" -ForegroundColor Yellow }
     if ($appDir) {
-        Write-Host ""
-        Write-Host 'Saving lists of installed apps again, to see what changed...'
+        $before = Join-Path $appDir 'before'; $after = Join-Path $appDir 'after'
         try {
-            [void](Save-AppLists (Join-Path $appDir 'after'))
-            $info.Changes = @(Compare-AppLists (Join-Path $appDir 'before') (Join-Path $appDir 'after'))
+            if (-not (Test-AppLists $before)) { throw 'the list from before the run is not there' }
+            # No step made it: the run was stopped, or -Only left it out.
+            if (-not (Test-AppLists $after)) { Write-Host ''; Write-Host 'Saving lists of installed apps again, to see what changed...'; [void](Save-AppLists $after) }
+            $info.Changes = @(Compare-AppLists $before $after)
             # Links to what's new in each update, for the report.
             if ($info.Changes.Count) {
                 try { $info.Changes = @(Add-ReleaseNotesLinks $info.Changes) } catch { Write-Host "Couldn't look up the release notes: $_" -ForegroundColor Yellow }
@@ -332,12 +328,14 @@ try {
         } catch { Write-Host "Couldn't compare the app lists: $_" -ForegroundColor Yellow }
     }
     if ($measuring.Handle.AsyncWaitHandle.WaitOne(120000)) { $info.CleanupSizes = Receive-CleanupSizes $measuring } else { $Run.LeftBehind = $true }
-    # Measurements for History.html's charts (trends.csv): what the steps recorded, and how many
-    # apps this run updated.
+    # Measurements for History.html's charts (trends.csv): what the steps recorded, how many
+    # apps this run updated, and how long it took.
     try {
+        $Run.Length = [math]::Round(((Get-Date) - $begun).TotalMinutes, 1)
+        $Run.Trends.Add([pscustomobject]@{ Measure = 'Run minutes'; Item = ''; Value = $Run.Length })
         if ($null -ne $info.Changes) { $Run.Trends.Add([pscustomobject]@{ Measure = 'Apps updated'; Item = ''; Value = @($info.Changes).Count }) }
         # The health score (0-100), from the checks' last results and the free space.
-        $info.Health = Get-HealthScore (Get-LatestStatuses (Get-RunHistory) $Run.Results) $info.Drives $Settings
+        $info.Health = Get-HealthScore (Get-LatestStatuses $pastRuns $Run.Results) $info.Drives $Settings
         if ($info.Health) {
             $Run.Trends.Add([pscustomobject]@{ Measure = 'Health score'; Item = ''; Value = $info.Health.Score })
             # A big drop since the last run: a warning in the report, and a notification (HealthDropAlert).
@@ -356,30 +354,22 @@ try {
     # The report is a bonus: a problem writing it mustn't hide the summary.
     try {
         try { Add-RunHistory; $Run.Recorded = $true } catch { $info.Warnings += "This run couldn't be added to history.csv: is it open in another program? ($($_.Exception.Message))" }
-        $info.Usual = Get-UsualMinutes (Get-RunHistory)
+        $info.Usual = $usual
         $info.Slow = @(Get-SlowSteps $info.Usual)
         # The report's Go back links open the undo window (update-windows: links, this user only).
         try { Register-LinkHandler $PSCommandPath } catch { Write-Host "Couldn't set up the report's Go back links: $_" }
         $info.ReportPath = Write-RunReport $info
-        [void](Write-MonthPage)
-        [void](Write-HistoryPage)
     } catch {
         Write-Host "Couldn't write the HTML report: $_" -ForegroundColor Yellow
     }
 
     Write-RunSummary $Settings.Notifications $info
-    Send-RunAlerts $info
-    $summary = New-MorningSummary $info
-    try {
-        $held = Send-WeeklyDigest
-        if ($held) { $summary.Lines = @($summary.Lines) + '' + $held.Title + @($held.Lines); $summary.News = $true }
-    } catch { Write-Host "Couldn't send the weekly digest: $_" -ForegroundColor Yellow }
-    Request-MorningSummary $summary $info.ReportPath $PSCommandPath
     Write-Host ""
     Write-Host "Reports saved in $($Run.LogRoot)"
     if ($info.ReportPath) { Write-Host "This run's report: $($info.ReportPath)" }
     # Stopped while the report was written: at least no restart.
     if (Test-StopRequested) { $Run.Stopped = $true }
+    # Its window says it's done now: what is left takes seconds, and changes nothing about the results.
     Set-RunView @{
         Report = "$($info.ReportPath)"; Restart = [bool]$info.Restart; Health = $(if ($info.Health) { $info.Health.Score })
         Messages = @((Get-RunResultText $info)
@@ -387,6 +377,18 @@ try {
                      $(if ($info.Restart -and $Settings.RestartWhenNeeded -eq 'auto' -and -not $Run.Stopped) { "Windows restarts by itself in $($Settings.RestartDelayMinutes) minutes." }) | Where-Object { $_ })
         Done = $true
     }
+    try { Send-RunAlerts $info } catch { Write-Host "Couldn't send the alerts: $_" -ForegroundColor Yellow }
+    $summary = New-MorningSummary $info
+    try {
+        $held = Send-WeeklyDigest
+        if ($held) { $summary.Lines = @($summary.Lines) + '' + $held.Title + @($held.Lines); $summary.News = $true }
+    } catch { Write-Host "Couldn't send the weekly digest: $_" -ForegroundColor Yellow }
+    try { Request-MorningSummary $summary $info.ReportPath $PSCommandPath } catch { Write-Host "Couldn't keep the summary for later: $_" -ForegroundColor Yellow }
+    # The pages about all runs. Each run writes them again from history.csv, so one that fails here only comes later.
+    foreach ($page in 'Write-MonthPage', 'Write-HistoryPage') {
+        try { [void](& $page) } catch { Write-Host "Couldn't write the page about all runs: $_" -ForegroundColor Yellow }
+    }
+    if (Test-StopRequested) { $Run.Stopped = $true }
 } catch {
     # Never without a word: a scheduled run has nobody looking.
     $broken = "$($_.Exception.Message)"

@@ -9,6 +9,7 @@
 #   what usually fixes the error.
 @{
     Name = 'Windows status'
+    Phase = 'check'
     Parallel = $true
     Run  = {
         $notes = @()

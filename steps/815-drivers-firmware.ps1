@@ -3,6 +3,7 @@
 # maker's site can't be read reliably to know the newest, and a BIOS update is best done by hand.
 @{
     Name = 'Graphics driver and BIOS'
+    Phase = 'check'
     Parallel = $true
     When = { $Settings.GraphicsDriverMaxAgeDays -gt 0 -or $Settings.BiosMaxAgeDays -gt 0 -or $Settings.BoardDriverMaxAgeDays -gt 0 }
     Run  = {

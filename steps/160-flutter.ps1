@@ -5,6 +5,7 @@
 # and the upgrade runs again; any other change is left for you, and the note says what it is.
 @{
     Name     = 'Flutter'
+    Phase = 'update'; After = 'winget apps', 'Chocolatey packages', 'Node.js'
     Requires = 'flutter'
     Timeout  = 30
     Run      = {

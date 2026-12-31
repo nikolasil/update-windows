@@ -4,6 +4,7 @@
 # not apply to your system": only the Store may) are named as still waiting for the Store.
 @{
     Name = 'Microsoft Store apps'
+    Phase = 'update'; After = 'winget apps'; Locks = 'msi', 'winget'
     Run  = {
         $notes = @()
         try {

@@ -4,6 +4,7 @@
 # When that step ran just before and everything has waited for days already, its list is the answer.
 @{
     Name     = 'Store apps, second look'
+    Phase = 'check'; Locks = 'winget', 'network:shared'
     Requires = 'winget'
     Timeout  = 5
     Run      = {

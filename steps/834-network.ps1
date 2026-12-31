@@ -4,6 +4,7 @@
 # and Wi-Fi signal are charted in History.html. Changes nothing.
 @{
     Name    = 'Network'
+    Phase = 'check'; Locks = 'network'   # alone on it: downloads make the pings slow
     Parallel = $true
     Timeout = 5
     When    = { $Settings.CheckNetwork }

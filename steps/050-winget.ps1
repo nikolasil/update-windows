@@ -15,6 +15,7 @@
 # - An app that fails WingetFailStreak runs in a row gets a warning with what to do about it.
 @{
     Name     = 'winget apps'
+    Phase = 'update'; Locks = 'msi', 'winget'
     Timeout  = 180
     Run      = {
         if (-not (Test-Tool winget)) { Write-MissingWinget; return }

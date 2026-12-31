@@ -214,10 +214,12 @@
     # the same way in its last 3 runs.
     RetryOnNetworkError      = $true
     NetworkRetryDelaySeconds = 60
-    # Checks that only look (security, drives, network, startup apps, ...) run this many at a time,
-    # side by side, which makes a run shorter; each one's output is shown in one piece when it
-    # ends. 0 or 1 = one after another, as the other steps.
-    ParallelChecks           = 4
+    # Steps that don't get in each other's way run side by side, which makes a run much shorter: this
+    # many at a time. What has to wait still does: nothing is installed before the restore point and the
+    # driver backup are there, installers run one by one, and the cleanup comes last. 0 = automatic: half
+    # of what the processor can do at once, 2 to 8. 1 = one after another. On battery, and in a scheduled
+    # run while you use the PC, at most 2.
+    StepsAtOnce              = 0
 
     # ----- Reports and alerts -----
 

@@ -1,6 +1,7 @@
 # Creates a restore point before anything changes, with the space System Restore may use capped.
 @{
     Name = 'Restore point'
+    Phase = 'prepare'
     When = { $Settings.RestorePointMaxGB -gt 0 }
     Run  = {
         $has = Get-RestorePointSpace   # before Windows sets a limit of its own

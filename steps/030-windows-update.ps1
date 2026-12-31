@@ -4,6 +4,7 @@
 # It may start before the restore point is ready: it only looks then, and waits (Wait-StepGate) before it installs.
 @{
     Name    = 'Windows Update'
+    Phase = 'update'; Anytime = $true; Locks = 'wua'   # searches at once; Wait-StepGate before it installs
     Timeout = 180
     Run     = {
         $filter = Get-WindowsUpdateFilter

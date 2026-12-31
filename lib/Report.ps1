@@ -345,7 +345,7 @@ function Write-RunReport([hashtable]$Info) {
     $up = '../../'
 
     $failed = @($Run.Results.Keys | Where-Object { $Run.Results[$_] -notlike 'OK*' })
-    $total = [math]::Round((($Run.Minutes.Values | Measure-Object -Sum).Sum), 1)
+    $total = if ($null -ne $Run.Length) { $Run.Length } else { [math]::Round((($Run.Minutes.Values | Measure-Object -Sum).Sum), 1) }
     $output = if ($Run.Output) { $Run.Output } else { @{} }
     $names = @($Run.Results.Keys)
     $nav = [ordered]@{ steps = 'Steps' }

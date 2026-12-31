@@ -7,6 +7,7 @@
 #   pnputil /add-driver "update-logs\Driver backups\<date>\*.inf" /subdirs /install
 @{
     Name    = 'Driver backup'
+    Phase = 'prepare'; Locks = 'servicing'
     Timeout = 30
     When    = { $Settings.DriverBackupsToKeep -gt 0 }
     Run     = {

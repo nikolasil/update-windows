@@ -5,6 +5,7 @@
 # Power Options (Allow wake timers).
 @{
     Name = 'Sleep and wake'
+    Phase = 'check'
     Parallel = $true
     When = { $Settings.CheckSleepWake }
     Run  = {

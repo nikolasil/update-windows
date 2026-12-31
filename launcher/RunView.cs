@@ -8,7 +8,7 @@ using System.Text;
 
 namespace UpdateWindowsApp
 {
-    public class RunStep { public string Name = "", State = "", Note = ""; public double Usual = -1; }   // State: "waiting", "running", "skipped" or its result
+    public class RunStep { public string Name = "", State = "", Note = ""; public double Usual = -1, Rest = -1; }   // State: "waiting", "running", "skipped" or its result
 
     public class RunView
     {
@@ -45,6 +45,8 @@ namespace UpdateWindowsApp
                 var one = new RunStep { Name = Word(step, "Name"), State = Word(step, "State"), Note = Word(step, "Note") };
                 double usual;   // the minutes it usually takes
                 if (double.TryParse(Word(step, "Usual"), NumberStyles.Float, CultureInfo.InvariantCulture, out usual)) one.Usual = usual;
+                double rest;    // and those the run still takes after it (Get-PlanView in lib\Plan.ps1)
+                if (double.TryParse(Word(step, "Rest"), NumberStyles.Float, CultureInfo.InvariantCulture, out rest)) one.Rest = rest;
                 v.Steps.Add(one);
             }
             return v;
