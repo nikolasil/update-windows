@@ -206,7 +206,7 @@ Describe 'Starting without a terminal' {
     It 'the launcher compiles' {
         $copy = Join-Path $TestTemp 'build'
         New-Item -ItemType Directory -Force "$copy\lib", "$copy\installer" | Out-Null
-        Copy-Item "$RepoRoot\VERSION" $copy; Copy-Item "$RepoRoot\lib\app.ico" "$copy\lib"; Copy-Item "$RepoRoot\launcher" $copy -Recurse; Copy-Item "$RepoRoot\installer\Build-Launcher.ps1" "$copy\installer"
+        Copy-Item "$RepoRoot\VERSION" $copy; Copy-Item "$RepoRoot\lib\app.ico", "$RepoRoot\lib\Colors.csv", "$RepoRoot\lib\Styles.xaml" "$copy\lib"; Copy-Item "$RepoRoot\launcher" $copy -Recurse; Copy-Item "$RepoRoot\installer\Build-Launcher.ps1" "$copy\installer"
         $exe = & "$copy\installer\Build-Launcher.ps1"
         $exe.VersionInfo.FileVersion | Should -Be "$(Get-AppVersion).0"
         $exe.Name | Should -Be $LauncherName

@@ -72,6 +72,13 @@ function Invoke-StepBody([hashtable]$Step, [hashtable]$Vars = @{}, [switch]$Chec
     }
 }
 
+# The code of "Update Windows.exe" (launcher\*.cs) as types: [UpdateWindowsApp.Words] and so on, with the tests' logs.
+function Add-AppCode {
+    $dll = & (Join-Path $RepoRoot 'installer\Build-Launcher.ps1') -Library -Out (Join-Path $TestTemp 'app.dll')
+    [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll.FullName))   # (not from the file: that couldn't be deleted)
+    [UpdateWindowsApp.App]::Use($RepoRoot, $LogRoot)
+}
+
 # Every text in a panel, from top to bottom.
 function Get-TestTexts($Element) {
     if ($Element -is [Windows.Controls.TextBlock]) { return $Element.Text }
