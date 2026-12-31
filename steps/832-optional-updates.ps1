@@ -5,7 +5,7 @@
 # To install them: Settings > Windows Update > Advanced options > Optional updates.
 @{
     Name    = 'Optional updates'
-    Phase = 'check'; Anytime = $true; After = 'Windows Update'; Locks = 'wua', 'network:shared'
+    Phase = 'check'; Anytime = $true; After = 'Windows Update', '* drivers and BIOS'; Locks = 'wua', 'network:shared'
     Timeout = 15
     When    = { $Settings.ListOptionalUpdates }
     Run     = {

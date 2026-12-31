@@ -367,6 +367,7 @@ function Save-StepResult([hashtable]$X, [datetime]$Start, [int]$Attempt) {
     # A step of a plan knows how long it worked, without its waiting for others.
     $mins = [math]::Round($(if ($null -ne $X.Seconds) { $X.Seconds / 60 } else { ((Get-Date) - $Start).TotalMinutes }), 1)
     Set-RunViewStep $name $status $note
+    Save-PlanProgress
     $Run.Minutes[$name] = $mins
     if ($note) { $Run.Notes[$name] = $note; Write-Log $X.Log "Note: $note" }
     if ($null -ne $Run.Trends) { foreach ($t in $X.Trends) { $Run.Trends.Add($t) } }

@@ -52,7 +52,7 @@ namespace UpdateWindowsApp
                 new MenuItem { Key = "check", Page = "Update", Icon = '\uE721', Title = "Check what would update", Button = "Check", Label = "Check what would update", Args = new[] { "-Check" },
                     Help = "Lists the updates that are waiting. Installs nothing." },
                 new MenuItem { Key = "stop", Page = "Update", Yes = "Stop the run", Label = "Stop the run", Action = "Stop",
-                    Help = "While a run is going on: stops the step running now, and the rest are not run. The report says what was done." },
+                    Help = "While a run is going on: stops what it is doing now, and the rest is not run. The report says what was done." },
                 new MenuItem { Key = "progress", Page = "Update", Label = "Show the run", Action = "Progress",
                     Help = "While a run is going on: opens its window, with each step and what it says." },
                 new MenuItem { Key = "only", Page = "Update", Label = "Run only the ticked steps", Action = "Only",

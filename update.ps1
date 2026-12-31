@@ -267,8 +267,9 @@ try {
     $runs = [string[]]@($work | Where-Object { -not (Get-StepSkipReason $_) } | ForEach-Object { $_.Name })
     try { Set-RunView @{ Steps = @(Get-PlanView $plan $slots $runs $today) } } catch { Write-Verbose "No times: $_"; Set-RunViewSteps $runs }
     $total = $runs.Count
-    Invoke-RunPlan -Plan $plan -Slots $slots -OnStart { param($step) Start-PlanStep $step $total }
-    Remove-InternalResults $work
+    # (Also when an error ends the run: they aren't for the history.)
+    try { Invoke-RunPlan -Plan $plan -Slots $slots -OnStart { param($step) Start-PlanStep $step $total } }
+    finally { Remove-InternalResults $work }
     try { Save-WarningMemory } catch { Write-Host "Couldn't remember this run's warnings: $_" -ForegroundColor Yellow }
     if (Test-StopRequested) { $Run.Stopped = $true; Write-Host ''; Write-Host 'Stopped by you: the steps after that were not run.' -ForegroundColor Yellow; Set-RunView @{ Outcome = 'stopped' } }
     Set-RunView @{ Phase = 'Almost done: seeing what changed, and writing the report...' }

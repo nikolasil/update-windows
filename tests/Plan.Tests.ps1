@@ -119,9 +119,22 @@ Describe 'The plan of the real steps' {
     ) { foreach ($x in $For) { Get-DoneBefore $plan $Step | Should -Contain $x } }
     It 'has the checks that updates change wait for all updates' {
         $updates = @($allPlan | Where-Object { $_.Phase -eq 'update' } | ForEach-Object Name)
-        foreach ($n in 'Windows status', 'Security status', 'Startup apps', 'Scheduled tasks and services', 'Browsers', 'Unused apps', 'Leftovers of uninstalled apps', 'Network', 'Temperatures') {
+        foreach ($n in 'Windows status', 'Security status', 'Startup apps', 'Scheduled tasks and services', 'Browsers', 'Unused apps', 'Leftovers of uninstalled apps', 'Network', 'Temperatures', 'Disk space report') {
             foreach ($u in $updates) { (Get-Entry $allPlan $n).WaitsFor | Should -Contain $u -Because $n }
         }
+    }
+    It 'replaces nothing that an extra step is using' {
+        foreach ($x in @('Yarn global packages', 'mise'), @('Composer', 'mise'), @('Android SDK', 'mise'), @('Ruby gems', 'MSYS2 packages'), @('Cargo apps', 'MSYS2 packages'), @('pipx apps', 'Conda'), @('Poetry', 'Conda')) {
+            $before = @(Get-DoneBefore $allPlan $x[0]) -contains $x[1] -or @(Get-DoneBefore $allPlan $x[1]) -contains $x[0]
+            $before | Should -BeTrue -Because "$($x[0]) runs on what $($x[1]) replaces"
+        }
+        foreach ($n in '.NET tools', 'PowerShell 7 modules') { (Get-Entry $allPlan $n).Locks.msi | Should -Be 'alone' -Because "Windows Update replaces what $n runs on" }
+    }
+    It 'looks after what changes the answer' {
+        foreach ($x in 'Dell', 'Lenovo', 'HP') { Get-DoneBefore $allPlan 'Optional updates' | Should -Contain "$x drivers and BIOS" }
+        Get-DoneBefore $allPlan 'Windows status' | Should -Contain 'System file check'
+        # Pings beside a download say nothing; Self-update downloads in an installed copy.
+        (Get-Entry $plan 'Self-update').Locks.network | Should -Be 'shared'
     }
     It 'cleans up last, after the disk was measured' {
         $rest = @($allPlan | Where-Object { $_.Name -notin 'Disk cleanup', 'What is installed, after' } | ForEach-Object Name)
@@ -149,6 +162,7 @@ Describe 'How long a run takes' {
         (Get-PlanTimes $plan 4 @('p', 'a', 'c')).Minutes | Should -Be 6
         $rows = @(Get-PlanView $plan 4 @('p', 'wu', 'a', 'b', 'c') @{ p = 3; wu = 1; a = 2; b = 4 })
         @($rows | ForEach-Object { "$($_.Name) $($_.Usual) $($_.Rest)" }) | Should -Be @('p 3 7', 'wu 1 7', 'b 4 3', 'a 2 1', 'c  0')
+        @(Get-PlanView @(Get-RunPlan (Add-AppListSteps @(@{ Name = 'a'; Phase = 'check' }) 'x')) 4 @('a', $AppListNames[0], $AppListNames[1]) | Where-Object { $_.Internal }).Count | Should -Be 2
     }
     It 'lets steps share a lock only when both say so' {
         $steps = @{ Name = 'a'; Phase = 'check'; Locks = 'disk:shared' }, @{ Name = 'b'; Phase = 'check'; Locks = 'disk:shared' }, @{ Name = 'c'; Phase = 'check'; Locks = 'disk' }
@@ -219,6 +233,19 @@ Describe 'What is going on, for the menu and the tray' {
         Start-PlanStep @{ Name = 'mine' } 3
         $p = Get-RunProgress $Run.LogRoot
         "$($p.Step), $($p.Number) of $($p.Total), also $($p.Also)" | Should -Be 'npm, 4 of 4, also look, mine'
+        $p.Others | Should -Be 2
+    }
+    It 'goes on to another step when the one it named ends and nothing else starts' {
+        Mock Write-Host { }
+        $Run.Began = $null
+        Start-RunView 'run' ''
+        Set-RunViewSteps @('apps', 'windows')
+        Start-PlanStep @{ Name = 'apps'; Phase = 'update' } 9
+        Start-PlanStep @{ Name = 'windows'; Phase = 'update' } 9
+        $x = @{ Name = 'apps'; Status = 'OK'; Note = ''; Trends = @(); Lines = New-Object 'System.Collections.Generic.List[string]'; Log = Get-LogFile 'apps'; Seconds = 1 }
+        try { Save-StepResult $x (Get-Date) 1 } finally { $Run.Results.Remove('apps') }
+        $p = Get-RunProgress $Run.LogRoot
+        "$($p.Step), $($p.Number) of $($p.Total), $($p.Others) more" | Should -Be 'windows, 2 of 9, 0 more'
     }
 }
 
@@ -269,6 +296,7 @@ function Write-MonthPage { Add-Did "month done=$($Run.View.Done) outcome=$($Run.
 function Write-HistoryPage { Add-Did "history done=$($Run.View.Done)"; if ($env:UwTestBreak) { throw 'disk full' } }
 function Install-WaitingUpdate { Add-Did 'self-update' }
 function Invoke-RestartIfNeeded { Add-Did 'restart' }
+if ($env:UwTestCrash) { function Set-PlanOrder { throw 'a crash' } }
 function Write-RunSummary { Add-Did "summary done=$($Run.View.Done)" }
 '@
         function Invoke-WholeRun([string]$Settings = '', [string[]]$Options = @()) {
@@ -280,7 +308,7 @@ function Write-RunSummary { Add-Did "summary done=$($Run.View.Done)" }
                Report = "$(Get-ChildItem "$copy\update-logs\Report" -Recurse -Filter *.html -ErrorAction SilentlyContinue | Get-Content -Raw)" }
         }
     }
-    AfterEach { $env:UwTestBreak = $null; $env:UwTestStop = $null }
+    AfterEach { $env:UwTestBreak = $null; $env:UwTestStop = $null; $env:UwTestCrash = $null }
     It 'lists the apps around the steps, says it is done after the summary, and writes the pages of all runs after that' {
         $r = Invoke-WholeRun
         # (Those of one part run side by side.)
@@ -307,6 +335,12 @@ function Write-RunSummary { Add-Did "summary done=$($Run.View.Done)" }
         $r.History.Count | Should -Be 3
         $r.Did[-4..-1] | Should -Be @('month done=True outcome=', 'history done=True', 'self-update', 'restart')
         $r.Said | Should -BeLike "*Couldn't send the alerts: no network*Couldn't write the page about all runs: disk full*"
+    }
+    It 'keeps its own steps out of the history when an error ends it too' {
+        $env:UwTestCrash = '1'
+        $r = Invoke-WholeRun
+        $r.View.Outcome | Should -Be 'broken'
+        @($r.History | ForEach-Object Step | Sort-Object) | Should -Be @('Clean', 'My apps', 'Point') -Because $r.Said
     }
     It 'still says what changed when it is stopped, and does not restart' {
         $env:UwTestStop = '1'

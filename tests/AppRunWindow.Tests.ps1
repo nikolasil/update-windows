@@ -226,6 +226,13 @@ Describe 'The run''s window of the program' {
         Invoke-Click $p.StopButton
         $asked[-1] | Should -BeLike 'Stop the run?*The 2 steps going on now are stopped where they are*'
     }
+    It 'names the one step of a run of one, next to the lists of apps' {
+        $steps = foreach ($s in @('What is installed, before', 'running', $true), @('npm', 'waiting', $false), @('What is installed, after', 'waiting', $true)) { $x = [ordered]@{ Name = $s[0]; State = $s[1]; Note = '' }; if ($s[2]) { $x.Internal = $true }; $x }
+        $Run.View = [ordered]@{ Run = 'x'; Process = $PID; Kind = 'run'; Phase = ''; Log = ''; Steps = @($steps); Done = $false; Outcome = ''; Messages = @(); Report = ''; Restart = $false; Health = $null }
+        Save-RunView; $Run.View = $null
+        Open-Run
+        $p.Head.Text | Should -Be 'Running: npm'
+    }
     It 'puts what needs a look first at the end' {
         Write-View @(@('a', 'OK', ''), @('b', 'OK (warnings)', 'x'), @('c', 'OK', ''), @('d', 'FAILED (y)', '')) @{ Done = $true }
         Open-Run

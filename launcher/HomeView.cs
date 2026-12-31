@@ -58,7 +58,7 @@ namespace UpdateWindowsApp
         public void Show(HomeData d)
         {
             Actions.Visibility = Note.Visibility = d.Running ? Visibility.Collapsed : Visibility.Visible;
-            Headline.Text = d.Progress != null ? "Running: " + d.Progress.Step : d.Running ? "A run is going on" : Words.Headline(d.LastRun, d.Problems, d.NotChecked.Contains("Security"));
+            Headline.Text = d.Progress != null ? "Running: " + Words.Step(d.Progress) : d.Running ? "A run is going on" : Words.Headline(d.LastRun, d.Problems, d.NotChecked.Contains("Security"));
             char icon; string tone = d.Running ? HeadTone(null, out icon) : HeadTone(d, out icon);
             HeadMark.Visibility = tone != null ? Visibility.Visible : Visibility.Collapsed;
             if (tone != null) { HeadMark.Text = icon.ToString(); Theme.Set(HeadMark, TextBlock.ForegroundProperty, tone); }

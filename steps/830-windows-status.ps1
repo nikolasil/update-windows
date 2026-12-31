@@ -9,7 +9,7 @@
 #   what usually fixes the error.
 @{
     Name = 'Windows status'
-    Phase = 'check'
+    Phase = 'check'; After = 'System file check'   # its repairs can need a restart
     Run  = {
         $notes = @()
         $os = Get-CimInstance Win32_OperatingSystem

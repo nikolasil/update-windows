@@ -19,7 +19,8 @@
 $own = 'winget apps', 'Microsoft Store apps', 'Chocolatey packages', 'WSL', 'Node.js', 'npm global packages', 'pip (*', 'VS Code extensions',
        '.NET tools', 'GitHub CLI extensions', 'Docker cleanup', 'Flutter'
 $tools = $own + 'Scoop apps'
-$more = $tools + 'mise', 'Rust toolchains', 'pipx apps', 'uv tools'
+# mise brings languages of its own (Node.js, PHP, Java), and takes the old one away: what runs on those waits for it too.
+$more = $tools + 'mise', 'Rust toolchains', 'pipx apps', 'uv tools', 'MSYS2 packages'
 
 @{
     Name     = 'Scoop apps'
@@ -60,7 +61,7 @@ if ($first) { $global:LASTEXITCODE = $first }
 
 @{
     Name     = 'Conda'
-    Phase    = 'update'; After = $tools
+    Phase    = 'update'; After = $more
     Help     = 'Conda itself, not the packages in your environments'
     Detect   = { Get-CondaPath }
     Run      = '@() | & (Get-CondaPath) update -n base conda -y'
@@ -117,7 +118,7 @@ if ($LASTEXITCODE -ne 0) { Write-Warning 'RubyGems itself could not be updated. 
 
 @{
     Name     = 'Composer'
-    Phase    = 'update'; After = $tools
+    Phase    = 'update'; After = $more
     Help     = 'Composer, and PHP''s global packages'
     Requires = 'composer'
     Run      = @'
@@ -166,7 +167,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
 
 @{
     Name     = 'Android SDK'
-    Phase    = 'update'; After = $tools
+    Phase    = 'update'; After = $more
     Help     = 'The parts of the Android developer kit'
     Timeout  = 60
     Detect   = { Get-SdkManagerPath }
@@ -193,7 +194,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
 
 @{
     Name     = 'PowerShell 7 modules'
-    Phase    = 'update'; After = $tools
+    Phase    = 'update'; After = $tools; Locks = 'msi'
     Help     = 'Add-ons of PowerShell 7'
     Detect   = { (Test-Tool pwsh) -and @(Get-ChildItem -LiteralPath (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Modules'), "$env:ProgramFiles\PowerShell\Modules" -Directory -ErrorAction SilentlyContinue).Count }
     Run      = @'
@@ -255,7 +256,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
 
 @{
     Name     = 'Poetry'
-    Phase    = 'update'; After = $more
+    Phase    = 'update'; After = $more + 'Conda'
     Help     = 'Python''s Poetry tool'
     Requires = 'poetry'
     Run      = 'poetry self update'
@@ -264,7 +265,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
 
 @{
     Name     = 'Yarn global packages'
-    Phase    = 'update'; After = $tools
+    Phase    = 'update'; After = $more
     Help     = 'Command-line tools installed with Yarn 1'
     Detect   = { (Test-Tool yarn) -and (Test-Path -LiteralPath "$env:LOCALAPPDATA\Yarn\Data\global\package.json") }
     Run      = @'

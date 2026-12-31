@@ -199,10 +199,11 @@ namespace UpdateWindowsApp
             }
             if (bar != null && v.Steps.Count > 0) { bar.ProgressState = TaskbarItemProgressState.Normal; bar.ProgressValue = (double)ended / v.Steps.Count; }
             List<RunStep> now = v.Steps.FindAll(delegate(RunStep s) { return s.State == "running"; });
-            Ui.Live(Head, v.Kind == "check" ? "Checking for updates" : v.Steps.Count == 1 ? "Running: " + v.Steps[0].Name : "Updating this PC");
+            List<RunStep> own = v.Steps.FindAll(delegate(RunStep s) { return !s.Internal; });
+            Ui.Live(Head, v.Kind == "check" ? "Checking for updates" : own.Count == 1 ? "Running: " + own[0].Name : "Updating this PC");
             string about = now.Count == 1 ? RunWindow.StepHelp(now[0].Name).TrimEnd('.') : "";
             Lead.Text = now.Count == 0 ? v.Phase : ended + " of " + v.Steps.Count + " steps done. Now: " + Some(now) + "." + (about != "" ? " " + about + "." : "");
-            double left = v.Kind == "run" && v.Steps.Count > 1 && now.Count > 0 ? Left(v) : -1;
+            double left = v.Kind == "run" && own.Count > 1 && now.Count > 0 ? Left(v) : -1;
             if (left >= 0) Lead.Text = Lead.Text.Replace(" steps done. ", " steps done, about " + Ui.Count(Math.Max(1, (int)Math.Round(left)), "minute") + " left. ");
         }
 
@@ -267,10 +268,10 @@ namespace UpdateWindowsApp
         {
             bool beside = v.Steps.Exists(delegate(RunStep s) { return s.Rest >= 0; });
             double left = 0, most = 0;
-            int known = 0;
+            int known = 0, all = 0;
             foreach (RunStep s in v.Steps)
             {
-                if (s.Usual >= 0) known++;
+                if (!s.Internal) { all++; if (s.Usual >= 0) known++; }   // (those aren't in the history)
                 DateTime at;
                 double own = 0;
                 if (s.State == "running")
@@ -283,7 +284,7 @@ namespace UpdateWindowsApp
                 left += own;
                 most = Math.Max(most, own + s.Rest);
             }
-            return known * 2 > v.Steps.Count ? (beside ? most + 0.2 : left + 1) : -1;   // (and then what changed, and the report)
+            return known * 2 > all ? (beside ? most + 0.2 : left + 1) : -1;   // (and then what changed, and the report)
         }
 
         // A step's row; made once, then only changed.
@@ -354,16 +355,13 @@ namespace UpdateWindowsApp
 
         // ----- Its buttons -----
 
-        // The words of Stop in MenuActions.cs, and for several steps at once.
+        // (How many steps go on: as this window shows it.)
         async Task Stop()
         {
             if (!Runs.Going()) return;
             RunProgress p = new StatusReader().Read(false).Progress;
-            string now = p == null ? "" : "It's on " + Words.Progress(p, DateTime.Now) + ". ";
             int running = view == null ? 0 : view.Steps.FindAll(delegate(RunStep s) { return s.State == "running"; }).Count;
-            string stops = running > 1 ? "The " + running + " steps going on now are stopped where they are, so what they were installing may be half done, and the others are not run."
-                                       : "That step is stopped where it is, so what it was installing may be half done, and the steps after it are not run.";
-            if (await Ask("Stop the run?\n\n" + now + stops + " What is already updated stays. Run it again later for the rest.", "Stop the run", null, null, "Warning") != "Yes") return;
+            if (await Ask(Words.StopQuestion(p, running, DateTime.Now), "Stop the run", null, null, "Warning") != "Yes") return;
             if (!Runs.Going()) return;   // it ended meanwhile
             Runs.AskToStop();
             StopButton.IsEnabled = false; StopButton.Content = "Stopping...";

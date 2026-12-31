@@ -516,7 +516,7 @@ namespace UpdateWindowsApp
                 {
                     card.Progress.Maximum = Math.Max(1, d.Progress.Total); card.Progress.Value = d.Progress.Number;
                     StepBox s = Steps.Find(delegate(StepBox x) { return x.Name == d.Progress.Step; });
-                    if (s != null && s.Help != "") about = "This step: " + char.ToLowerInvariant(s.Help[0]) + s.Help.Substring(1) + ". ";
+                    if (s != null && s.Help != "") about = (d.Progress.Others > 0 ? s.Name : "This step") + ": " + char.ToLowerInvariant(s.Help[0]) + s.Help.Substring(1) + ". ";
                 }
                 card.Note.Text = about + "You can use the PC meanwhile. Show the run says more.";
                 card.Stop.IsEnabled = d.Running;

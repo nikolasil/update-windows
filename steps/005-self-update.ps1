@@ -3,7 +3,7 @@
 # files here were changed; it's used from the next run. With 'tell' both only say so.
 @{
     Name      = 'Self-update'
-    Phase = $(if (Test-Installed (Split-Path $PSScriptRoot)) { 'check' }); Anytime = $true   # a git copy changes its own files: alone, without a phase
+    Phase = $(if (Test-Installed (Split-Path $PSScriptRoot)) { 'check' }); Anytime = $true; Locks = 'network:shared'   # a git copy changes its own files: alone, without a phase
     Timeout   = 5
     When      = { $Settings.SelfUpdate -ne 'never' }
     Variables = @{ Root = Split-Path $PSScriptRoot }

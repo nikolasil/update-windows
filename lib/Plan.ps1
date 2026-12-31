@@ -158,27 +158,36 @@ function Get-PlanTimes($Plan, [int]$Slots, [string[]]$Runs = @($Plan | ForEach-O
 function Get-PlanView($Plan, [int]$Slots, [string[]]$Runs, [hashtable]$Usual = @{}) {
     $times = Get-PlanTimes $Plan $Slots $Runs
     $i = 0
-    $rows = @(foreach ($p in @($Plan)) { if ($Runs -contains $p.Name) { [pscustomobject]@{ Name = $p.Name; Start = [double]$times.Starts[$p.Name]; At = $i++ } } })
+    $rows = @(foreach ($p in @($Plan)) { if ($Runs -contains $p.Name) { [pscustomobject]@{ Name = $p.Name; Start = [double]$times.Starts[$p.Name]; At = $i++; Internal = [bool]$p.Step.Internal } } })
     foreach ($r in @($rows | Sort-Object Start, At)) {
         $s = [ordered]@{ Name = $r.Name; State = 'waiting'; Note = '' }
         if ($null -ne $Usual[$r.Name]) { $s.Usual = [math]::Round($Usual[$r.Name], 2) }
         $s.Rest = [math]::Round($times.Minutes - $times.Ends[$r.Name], 2)
+        if ($r.Internal) { $s.Internal = $true }
         $s
     }
 }
 
 # As a step starts: for the run's window, and for the menu and the tray (Set-RunProgress), which name one step: the update that
-# has been going on longest, or else the check. Also: the others going on, for when the run is cut off.
+# has been going on longest, or else the check. Also: the others going on, for when the run is cut off (Others: how many).
 function Start-PlanStep([hashtable]$Step, [int]$Total) {
     if (-not $Run.Began) { $Run.Began = [ordered]@{} }
     $Run.Began[$Step.Name] = @{ At = Get-Date; Update = "$($Step.Phase)" -in 'prepare', 'update', '' }
+    $Run.Total = $Total
     Set-RunViewStep $Step.Name 'running'
-    $on = @(if ($Run.View) { @($Run.View.Steps | Where-Object { $_.State -eq 'running' } | ForEach-Object { $_.Name }) } else { $Step.Name })
+    Save-PlanProgress
+}
+
+# The same as a step ends (Save-StepResult): one that is done isn't what the run is on.
+function Save-PlanProgress {
+    if (-not $Run.Began -or -not $Run.Began.Count) { return }
+    $on = @(if ($Run.View) { @($Run.View.Steps | Where-Object { $_.State -eq 'running' } | ForEach-Object { $_.Name }) } else { @($Run.Began.Keys)[-1] })
     $on = @($Run.Began.Keys | Where-Object { $on -contains $_ })
+    if (-not $on.Count) { return }
     $main = @(@($on | Where-Object { $Run.Began[$_].Update }) + $on)[0]
     Save-StateFile (Get-ProgressPath) (ConvertTo-Json ([ordered]@{
-        Run = $Run.Started.ToString('s'); Step = $main; Number = $Run.Began.Count; Total = [math]::Max($Run.Began.Count, $Total)
-        StepStarted = $Run.Began[$main].At.ToString('s'); Also = "$(@($on | Where-Object { $_ -ne $main }) -join ', ')" }))
+        Run = $Run.Started.ToString('s'); Step = $main; Number = $Run.Began.Count; Total = [math]::Max($Run.Began.Count, [int]$Run.Total)
+        StepStarted = $Run.Began[$main].At.ToString('s'); Also = "$(@($on | Where-Object { $_ -ne $main }) -join ', ')"; Others = $on.Count - 1 }))
 }
 
 # ----- The lists of installed apps, before and after -----
