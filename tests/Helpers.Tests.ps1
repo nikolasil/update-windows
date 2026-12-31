@@ -168,6 +168,29 @@ Describe 'Folder sizes' {
         $sizes[(Join-Path $tree 'big\a')] | Should -Be 3000
         $sizes[(Join-Path $tree 'big\b')] | Should -Be 1000
     }
+    It 'counts each file once: no links, long paths too, any number of threads' {
+        $odd = Join-Path $TestTemp 'odd'; New-Item -ItemType Directory -Force "$odd\a\b" | Out-Null
+        foreach ($i in 1..40) { New-Item -ItemType Directory -Force "$odd\a\b\$i" | Out-Null; [IO.File]::WriteAllBytes("$odd\a\b\$i\f", (New-Object byte[] 10)) }
+        cmd /c mklink /J "$odd\a\loop" "$odd" | Out-Null
+        $long = "\\?\$odd\long\$('x' * 200)\$('y' * 200)"
+        cmd /c mkdir "$long" 2>&1 | Out-Null
+        try {
+            cmd /c "echo 12345678> ""$long\f""" 2>&1 | Out-Null
+            foreach ($threads in 1, 8) {
+                $s = [UpdateWindows.FolderSizer]::MeasureMany([string[]]@($odd), $threads)[$odd]
+                $s["$odd\a"] | Should -Be 400
+                $s["$odd\a\b"] | Should -Be 400
+                $s["$odd\long"] | Should -Be 10
+                $s.ContainsKey("$odd\a\loop") | Should -BeFalse
+            }
+        } finally { [IO.Directory]::Delete("$odd\a\loop"); cmd /c rmdir /s /q "\\?\$odd\long" }
+    }
+    It 'knows how many threads a disk is good for' {
+        [UpdateWindows.Disk]::Threads("$env:SystemDrive\", 8) | Should -BeIn 1, 2, 4, 8
+        [UpdateWindows.Disk]::Threads("$env:SystemDrive\", 1) | Should -Be 1
+        [UpdateWindows.Disk]::Threads('\\nowhere\share', 8) | Should -Be 1
+        [UpdateWindows.Disk]::Threads('', 8) | Should -Be 1
+    }
     It 'lists empty folders' { $sizes[(Join-Path $tree 'empty')] | Should -Be 0 }
     It 'puts the biggest first' {
         $top = @(Show-BiggestFolders $tree 2 1 6>$null)
@@ -375,15 +398,17 @@ Describe 'What the cleanup cleans' {
         AfterAll { if (Test-Path -LiteralPath "$root\link") { [IO.Directory]::Delete("$root\link") } }   # only the link
         BeforeAll { Add-FolderSizesType }
         It 'finds those old by both dates, hidden ones too, and never goes through a link' {
-            @(([UpdateWindows.FileWalker]::Old($root, $cutoff)) | ForEach-Object Name | Sort-Object) | Should -Be @('deep.tmp', 'hidden.tmp', 'old.tmp')
             $m = Measure-Files $root $cutoff
             $m.Bytes | Should -Be 500
             $m.Old | Should -Be 300
+            $record = New-CleanupRecord
+            (Remove-OldFilesUnder $root $cutoff $record 'Temp files').Bytes | Should -Be 300
+            @($record.Largest($record.Groups[0]) | ForEach-Object { Split-Path $_.Path -Leaf } | Sort-Object) | Should -Be @('deep.tmp', 'hidden.tmp', 'old.tmp')
         }
         It 'takes a single file, and a path that is not there' {
-            [UpdateWindows.FileWalker]::Old("$root\old.tmp", $cutoff).Count | Should -Be 1
-            [UpdateWindows.FileWalker]::Old("$root\edited.tmp", $cutoff).Count | Should -Be 0
-            [UpdateWindows.FileWalker]::Old("$root\none", $cutoff).Count | Should -Be 0
+            (Measure-Files "$root\old.tmp" $cutoff).Old | Should -Be 100
+            (Measure-Files "$root\edited.tmp" $cutoff).Old | Should -Be 0
+            (Remove-OldFilesUnder "$root\none" $cutoff).Count | Should -Be 0
             (Measure-Files "$root\none").Bytes | Should -Be 0
         }
         It 'a folder swapped for a link while it works leads nowhere' {
@@ -408,14 +433,30 @@ Describe 'What the cleanup cleans' {
             try { (Remove-OldFilesUnder "$root\old.tmp" $cutoff).Count | Should -Be 0 } finally { $open.Dispose() }
             (Remove-OldFilesUnder "$root\old.tmp" $cutoff).Count | Should -Be 1
         }
+        It 'several threads delete each file of a big folder once, and leave the new ones' {
+            $many = Join-Path $TestTemp 'manyold'; New-Item -ItemType Directory -Force "$many\sub" | Out-Null
+            foreach ($i in 1..700) {
+                $f = $(if ($i % 7) { "$many\$i.tmp" } else { "$many\sub\$i.tmp" })
+                [IO.File]::WriteAllBytes($f, (New-Object byte[] 10))
+                if ($i -gt 50) { [IO.File]::SetCreationTime($f, (Get-Date).AddDays(-30)); [IO.File]::SetLastWriteTime($f, (Get-Date).AddDays(-30)) }
+            }
+            $record = New-CleanupRecord
+            $gone = [UpdateWindows.SafeDelete]::Old($many, $cutoff, $record, 'Temp files', 4)
+            $gone.Wait(60000) | Should -BeTrue
+            $gone.Count | Should -Be 650
+            $gone.Bytes | Should -Be 6500
+            $record.Groups[0].Count | Should -Be 650
+            @(Get-ChildItem -LiteralPath $many -Recurse -File).Count | Should -Be 50
+            Test-Path -LiteralPath "$many\sub" | Should -BeTrue   # folders stay
+        }
         It 'the Disk cleanup step deletes those and nothing else' {
             # Only its function: the step itself would clean this PC.
             $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $RepoRoot 'steps\900-disk-cleanup.ps1'), [ref]$null, [ref]$null)
             $code = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-OldFiles' }, $true).Extent.Text
-            $record = New-Object 'System.Collections.Generic.List[object]'
+            $record = New-CleanupRecord; $notDone = 'x'; $saved = $null
             . ([scriptblock]::Create($code))
             Remove-OldFiles @($root, "$root\none") 'Temp files' | Should -Be 300
-            $record.Count | Should -Be 3
+            $record.Groups[0].Count | Should -Be 3
             foreach ($gone in 'old.tmp', 'a [1]\b\deep.tmp', 'hidden.tmp') { Test-Path -LiteralPath "$root\$gone" | Should -BeFalse }
             foreach ($kept in "$root\unzipped.tmp", "$root\edited.tmp", "$outside\keep.txt") { Test-Path -LiteralPath $kept | Should -BeTrue }
         }
@@ -467,8 +508,10 @@ Describe 'Drivers, duplicates, backups, games, reinstalling and logs' {
         [IO.File]::WriteAllBytes("$dir\a\small.bin", [byte[]](1..10))
         $files = @(Get-LargeFiles $dir 100)
         $files | Should -HaveCount 3   # Windows is left out, small.bin is too small
-        (Get-FileFingerprint "$dir\a\x.bin") | Should -Be (Get-FileFingerprint "$dir\b\x copy.bin")
-        (Get-FileFingerprint "$dir\a\x.bin") | Should -Not -Be (Get-FileFingerprint "$dir\b\y.bin")
+        $prints = [UpdateWindows.BigFiles]::Fingerprints(@("$dir\a\x.bin", "$dir\b\x copy.bin", "$dir\b\y.bin", "$dir\none"), 4)
+        $prints[0] | Should -Be $prints[1]
+        $prints[0] | Should -Not -Be $prints[2]
+        $prints[3] | Should -BeNullOrEmpty   # can't be read
         $d = @(Find-DuplicateFiles $files)
         $d | Should -HaveCount 1
         $d[0].Count | Should -Be 2
@@ -598,12 +641,29 @@ Describe 'Cleanup records' {
         foreach ($i in $items) { $list.Add($i) }
         @(Format-CleanupRecord $list 'x') | Should -Contain 'Temp files: 2 item(s), 5 MB'
 
+        # Totals of everything, names of the largest thousand.
+        $many = New-CleanupRecord
+        foreach ($i in 1..9000) { $many.Add('Temp files', "f$i", $i) }
+        $many.Add('Caches', 'all of it', -1)
+        $text = @(Format-CleanupRecord $many 'x')
+        $text -match '^Temp files: 9000 item' | Should -Not -BeNullOrEmpty
+        $text | Should -Contain '  ... and 8000 smaller ones'
+        @($text -match '  f\d+$')[0] | Should -BeLike '*  f9000'
+        @($text -match '  f\d+$')[-1] | Should -BeLike '*  f8001'
+
         $LogRoot = Join-Path $TestTemp 'record-logs'
         $file = Save-CleanupRecord $items 'x'
         Test-Path -LiteralPath $file | Should -BeTrue
         $records = @(Get-CleanupRecords $LogRoot)
         $records.Count | Should -Be 1
         $records[0].Path | Should -Be $file
+        # Again into the same file; one that can't be written leaves the one before.
+        Save-CleanupRecord $many 'finished' $file | Should -Be $file
+        @(Get-CleanupRecords $LogRoot).Count | Should -Be 1
+        Get-Content -LiteralPath $file -TotalCount 1 | Should -BeLike '* - finished'
+        Mock Write-FileSafely { throw 'no' }
+        Save-CleanupRecord $items 'x' $file | Should -Be $file
+        Get-Content -LiteralPath $file -TotalCount 1 | Should -BeLike '* - finished'
     }
     It 'removes the old dashboard page and nothing else' {
         $root = Join-Path $TestTemp 'retired-page'
