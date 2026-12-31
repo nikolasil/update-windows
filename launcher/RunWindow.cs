@@ -41,7 +41,7 @@ namespace UpdateWindowsApp
         public static string Arguments(string[] options)
         {
             string line = "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(App.Root, "update.ps1") + "\" -Windowed";
-            foreach (string o in options) if (!string.IsNullOrEmpty(o)) line += " " + (Regex.IsMatch(o, @"^-\w+$") ? o : "\"" + o.Replace("\"", "") + "\"");
+            foreach (string o in options) if (!string.IsNullOrEmpty(o)) line += " " + (Regex.IsMatch(o, @"^-\w+$") ? o : "\"" + o.Replace("\"", "").TrimEnd('\\') + "\"");
             return line;
         }
 
@@ -129,7 +129,13 @@ namespace UpdateWindowsApp
         // One look at the run: what it wrote since the last one, and whether it ended.
         public void Look()
         {
-            if (HasEnded) return;
+            if (HasEnded)
+            {
+                // What it still prints after it said how it went.
+                bool over = Worker != null ? Worker.HasExited : !Runs.Going();
+                if (!Follow(view != null ? view.Log : null) && over && timer != null) timer.Stop();
+                return;
+            }
             // Nobody sees it: less often.
             if (timer != null) timer.Interval = TimeSpan.FromSeconds(Window.WindowState == WindowState.Minimized ? 2 : 0.4);
             bool gone = Worker != null ? Worker.HasExited : !Runs.Going();   // before reading, so nothing written last is missed
@@ -140,6 +146,8 @@ namespace UpdateWindowsApp
             stamp = read != null ? now : DateTime.MinValue;   // one that couldn't be read is read again
             // Only the run this window started; one left by an earlier run doesn't count.
             if (read != null && Worker != null && read.Process != Worker.Id) read = null;
+            // Nor does one that is over while another run is just starting.
+            if (!gone && Worker == null && read != null && read.Done && (view == null || view.Process != read.Process) && !Runs.Alive(read.Process)) { stamp = DateTime.MinValue; return; }
             if (read != null) { view = read; Follow(read.Log); }
             if (gone && (read == null || !read.Done))
             {
@@ -177,7 +185,6 @@ namespace UpdateWindowsApp
                 KeepButton.Visibility = v.Restart && OwnSettings.Word("RestartWhenNeeded", "never", "auto", "ask", "never").Equals("auto", StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
                 if (bar != null) { bar.ProgressState = end.Tone == "Bad" ? TaskbarItemProgressState.Error : TaskbarItemProgressState.None; bar.ProgressValue = 1; }
                 HasEnded = true;
-                if (timer != null) timer.Stop();
                 return;
             }
             if (bar != null && v.Steps.Count > 0) { bar.ProgressState = TaskbarItemProgressState.Normal; bar.ProgressValue = (double)ended / v.Steps.Count; }

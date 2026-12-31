@@ -236,6 +236,7 @@ namespace UpdateWindowsApp
                 if (icon.Icon == null) { icon.Icon = StatusIcon.Make("gray", SystemInformation.SmallIconSize.Width, App.TaskbarDark()); icon.Text = App.Name; }
                 icon.Visible = true;   // (NotifyIcon puts it back by itself when Explorer starts again.)
                 timer.Start();
+                if (MorningSummary.Left) Safely(delegate { App.Start(new[] { "-MorningSummary" }); });
                 Application.Run();
             }
             finally

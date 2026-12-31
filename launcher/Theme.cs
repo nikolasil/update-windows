@@ -100,7 +100,7 @@ namespace UpdateWindowsApp
             if (watching) return;
             watching = true;
             // An error in a handler would end the program; one in a task that nobody waits for would be lost.
-            Dispatcher.CurrentDispatcher.UnhandledException += delegate(object sender, DispatcherUnhandledExceptionEventArgs e) { e.Handled = true; App.WriteError("Window", e.Exception); };
+            Dispatcher.CurrentDispatcher.UnhandledException += delegate(object sender, DispatcherUnhandledExceptionEventArgs e) { if (e.Handled) return; e.Handled = true; App.WriteError("Window", e.Exception); };
             TaskScheduler.UnobservedTaskException += delegate(object sender, UnobservedTaskExceptionEventArgs e) { e.SetObserved(); App.WriteError("Task", e.Exception); };
         }
 

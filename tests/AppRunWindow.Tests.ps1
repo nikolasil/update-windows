@@ -22,7 +22,7 @@ BeforeAll {
     function Stop-FakeRun { if ($script:lock) { $script:lock.Dispose(); $script:lock = $null } }
     # What a run writes for its window ($Steps: name, state, note).
     function Write-View([object[]]$Steps, [hashtable]$More = @{}) {
-        $v = [ordered]@{ Run = 'x'; Process = 1; Kind = 'run'; Phase = ''; Log = ''; Steps = @($Steps | ForEach-Object { [ordered]@{ Name = $_[0]; State = $_[1]; Note = $_[2] } }); Done = $false; Outcome = ''; Messages = @(); Report = ''; Restart = $false; Health = $null }
+        $v = [ordered]@{ Run = 'x'; Process = $PID; Kind = 'run'; Phase = ''; Log = ''; Steps = @($Steps | ForEach-Object { [ordered]@{ Name = $_[0]; State = $_[1]; Note = $_[2] } }); Done = $false; Outcome = ''; Messages = @(); Report = ''; Restart = $false; Health = $null }
         foreach ($k in $More.Keys) { $v[$k] = $More[$k] }
         $Run.View = $v; Save-RunView; $Run.View = $null
     }
@@ -124,6 +124,39 @@ Describe 'The run''s window of the program' {
         Invoke-Click $p.DetailsButton
         "$($p.Text.Visibility) $($p.Scroll.Visibility) $($p.DetailsButton.Content)" | Should -Be 'Collapsed Visible Show details'
     }
+    It 'keeps a line of stars that a step prints itself' {
+        Open-Run
+        $log = Join-Path $TestTemp 'stars.log'; $star = '*' * 30
+        Set-Content $log @($star, 'head', $star, 'a', $star, 'its own', $star, 'b', 'c', $star, 'foot', 'time', $star)
+        [void]$p.Follow($log)
+        $p.Text.Text -split "`r`n" | Where-Object { $_ } | Should -Be @('a', $star, 'its own', $star, 'b', 'c')
+    }
+    It 'shows only the end of a very long log, soon' {
+        Open-Run
+        $log = Join-Path $TestTemp 'long.log'; $star = '*' * 30
+        [IO.File]::WriteAllText($log, "$star`r`nhead`r`n$star`r`n" + ("a line of the log that is not short at all`r`n" * 700000) + "the last one`r`n")
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $p.Follow($log) | Should -BeTrue
+        $clock.Elapsed.TotalSeconds | Should -BeLessThan 5
+        $p.Follow($log) | Should -BeFalse
+        $p.Text.Text | Should -BeLike "(Only the last part is shown. All of it is in $log)*the last one`r`n"
+        $p.Text.Text.Length | Should -BeLessThan 600000
+        foreach ($i in 1..4) { [IO.File]::AppendAllText($log, ("more of it, again and again`r`n" * 15000) + "end $i`r`n"); [void]$p.Follow($log) }
+        $p.Text.Text | Should -BeLike "(Only the last part*end 4`r`n"
+        $p.Text.Text.Length | Should -BeLessThan 1200000
+    }
+    It 'waits for the run that is just starting, instead of showing the end of the last one' {
+        Write-View @(, @('old one', 'FAILED (x)', '')) @{ Done = $true; Process = 1 }
+        $script:p = New-Object UpdateWindowsApp.RunPage (, [string[]]$null)
+        $script:w = New-Object UpdateWindowsApp.PageWindow $p, $false
+        [void]$w.Open($null)
+        $p.Look()
+        $p.HasEnded | Should -BeFalse
+        $p.Steps.Children.Count | Should -Be 0
+        Write-View @(, @('new one', 'running', '')) @{ Run = 'y' }
+        $p.Look()
+        (Get-Row 'new one').Spinner | Should -BeTrue
+    }
     It 'says so when the run ends without a word, or when there is none' {
         Write-View @(, @('npm', 'running', ''))
         Open-Run
@@ -149,7 +182,7 @@ Describe 'The run''s window of the program' {
     }
     It 'takes no notice of what an earlier run left behind' {
         Write-View @(, @('old', 'OK', '')) @{ Done = $true }
-        $RunWindow::StartRun = { $x = Start-Process cmd.exe '/c ping -n 30 127.0.0.1 >nul' -WindowStyle Hidden -PassThru; [void]$x.Handle; $x }
+        $RunWindow::StartRun = { $x = Start-Process powershell.exe '-NoProfile -Command Start-Sleep 30' -WindowStyle Hidden -PassThru; [void]$x.Handle; $x }
         Stop-FakeRun
         Open-Run @('-Check') -Fresh
         $worker = $p.Worker.Id

@@ -293,6 +293,17 @@ Describe 'The program''s main window' {
         Wait-Ui { $shell.Steps.Count -eq 2 }
         $shell.Ticks() -join ',' | Should -Be 'Disk cleanup'
     }
+    It 'says so when the steps cannot be looked up, and does not ask again and again' {
+        $global:Answers['Get-MenuSteps'] = { New-Object UpdateWindowsApp.EngineException 'lib is gone', $null }
+        $script:shell = New-Object UpdateWindowsApp.Shell (New-Reader), $false
+        $shell.Prepare((New-Data), 'Update', $null)
+        $script:closed = $shell.Open($null)
+        Wait-Ui { Test-Path (Join-Path $LogRoot 'window-errors.log') }
+        Wait-Ui
+        [void](Wait-App $shell.Refresh($true)); Wait-Ui
+        @($global:Calls -like 'Get-MenuSteps*').Count | Should -Be 1
+        Get-Errors | Should -BeLike '*lib is gone*'
+    }
     It 'looks nothing up again while nothing changes' {
         New-Shell -Open
         [void](Wait-App $shell.Refresh($false)); Wait-Ui { $shell.Steps.Count }; Wait-Ui
@@ -363,6 +374,22 @@ Describe 'Pages over the program''s own' {
         Get-Marked | Should -Be 'Settings'; "$($shell.Back.Visibility)" | Should -Be 'Collapsed'
         Invoke-Click $shell.Nav['Reports']; Wait-Ui { -not $shell.Pages.Top -and $shell.At -eq 'Reports' }
         Get-Marked | Should -Be 'Reports'
+    }
+    It 'do not open over where you have gone since' {
+        New-Shell -Open
+        $key = @($Pages.Keys | Where-Object { $_ -ne 'settings' })[0]; $was = $Pages[$key]
+        $later = New-Object 'Threading.Tasks.TaskCompletionSource[UpdateWindowsApp.Page]'
+        $Pages[$key] = { $later.Task }.GetNewClosure()
+        try {
+            $doing = $shell.Do($key, $null, $false)
+            Wait-Ui
+            Invoke-Click $shell.Nav['Clean up']
+            Wait-Ui { $shell.At -eq 'Clean up' }
+            $later.SetResult((New-Object UpdateWindowsApp.TextPage 'Late'))
+            [void](Wait-App $doing)
+            $shell.Pages.Top | Should -BeNullOrEmpty
+            $shell.At | Should -Be 'Clean up'
+        } finally { $Pages[$key] = $was }
     }
     It 'say why when there is nothing to open' {
         $was = [UpdateWindowsApp.MenuActions]::Pages['compare']

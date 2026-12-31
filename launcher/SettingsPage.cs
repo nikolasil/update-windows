@@ -536,7 +536,13 @@ namespace UpdateWindowsApp
         {
             if (sure || UnsavedCount == 0) return true;
             string answer = await Tell("Save your changes?\n\n" + Ui.Count(UnsavedCount, "setting") + " changed and not saved yet.", "YesNoCancel", "Question", "Save", "Don't save", "Stay");
-            return answer == "Yes" ? await SavePage() : answer == "No";
+            if (answer != "Yes") return answer == "No";
+            string wrong;
+            try { return await SavePage(); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception e) { App.WriteError("Settings (closing)", e); wrong = e.Message; }
+            await Tell("Couldn't save the settings: " + wrong, "OK", "Error");   // and it stays open, with the changes
+            return false;
         }
 
         // The schedule that's saved, to see whether it changed.

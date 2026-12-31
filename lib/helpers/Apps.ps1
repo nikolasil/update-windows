@@ -121,7 +121,7 @@ function Test-PackageText([string]$Name, [string]$Version) { $Name -match '^[@\w
 # Count; Command; LeftOut (how many have an odd name or version) } per list. $SameVersions: the versions from then; otherwise the newest.
 function Get-ReinstallCommands([string]$Dir, [bool]$SameVersions) {
     $file = { param($n) Join-Path $Dir $n }
-    $q = { param($s) "'$($s -replace "'", "''")'" }
+    $q = { param($s) ConvertTo-QuotedText $s }
     $good = { param($list) @($list.Keys | Where-Object { Test-PackageText $_ $(if ($SameVersions) { "$($list[$_])" }) } | Sort-Object) }
     if (Test-Path -LiteralPath (& $file 'winget.json')) {
         $n = @((Read-AppList (& $file 'winget.json')).Keys).Count

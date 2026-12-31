@@ -371,7 +371,7 @@ namespace UpdateWindowsApp
             Ui.On(Fix, Title, delegate { App.Open((string)Fix.Tag); });
             Again = AddButton("Run this step again");
             Ui.Tip(Again, "Starts a run of this step only, in its own window");
-            Ui.On(Again, Title, async delegate { await Engine.Call("Start-App", "Root", App.Root, "Options", new[] { "-Window", "Run", "-Only", Step.Replace(',', '?') }); });
+            Ui.On(Again, Title, async delegate { await Engine.Call("Start-App", "Root", App.Root, "Options", new[] { "-Window", "Run", "-Only", Menu.Pattern(Step) }); });
             FirstFocus = Steps;
             // Listing the days picks the newest one, which shows its log.
             Steps.SelectionChanged += delegate { Ui.Try(Title, ListDays); };

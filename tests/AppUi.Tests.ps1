@@ -590,3 +590,14 @@ Describe 'Pages over the main window''s own' {
         $Area.Children.Count | Should -Be 0
     }
 }
+
+Describe 'The programs of Windows that the program starts' {
+    BeforeAll { $App = [UpdateWindowsApp.App] }
+    It 'are found where Windows has them: <Name>' -ForEach @(@{ Name = 'taskschd.msc' }, @{ Name = 'cmd' }, @{ Name = 'explorer.exe' }) {
+        $App::Program($Name) | Should -BeLike "$env:windir\*"
+        $App::Program($Name) | Should -Exist
+    }
+    It 'are not looked for elsewhere: <Name>' -ForEach @(@{ Name = 'no-such-program.exe' }, @{ Name = '..\x.exe' }, @{ Name = 'C:x.exe' }, @{ Name = '\x.exe' }) { { $App::Program($Name) } | Should -Throw '*Windows has no program*' }
+    It 'keep a full path' { $App::Program('C:\a b\c.exe') | Should -Be 'C:\a b\c.exe' }
+    It 'get texts with every kind of quote doubled' { [UpdateWindowsApp.CommandPage]::Quoted("a'b$([char]0x2019)c") | Should -Be "a''b$([char]0x2019)$([char]0x2019)c" }
+}

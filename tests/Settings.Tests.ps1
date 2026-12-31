@@ -316,5 +316,39 @@ Describe 'Saving settings without losing any' {
         Get-Content -LiteralPath $kept[0].FullName -Raw | Should -BeLike '*MinFreeSpaceGB = 33*'
         (Read-Settings (Join-Path $root 'settings.psd1') $local).MinFreeSpaceGB | Should -Be 44
     }
+    It 'reads back what it wrote, whatever the quotes: <Text>' -ForEach @(
+        @{ Text = "Bob$([char]0x2019)s app" }, @{ Text = "$([char]0x2018)a$([char]0x2019)$([char]0x2019)" }, @{ Text = "it's `"x`" `$y ``z" }, @{ Text = "$([char]0x201A)$([char]0x201B)'" }, @{ Text = "$([char]0x3B1) $([char]0x201C)b$([char]0x201D)" }
+    ) {
+        Add-LocalSettingItems $root 'KeepPackages' @($Text, 'other') | Should -Be @($Text, 'other')
+        $s = Read-Settings (Join-Path $root 'settings.psd1') $local
+        $SettingsUnreadable | Should -BeNullOrEmpty
+        $s.KeepPackages | Should -Be @($Text, 'other')
+        [void](Save-LocalSettings $local @{ StepTimeouts = @{ $Text = 5 } } @{ StepTimeouts = @{} })
+        (Read-Settings (Join-Path $root 'settings.psd1') $local).StepTimeouts[$Text] | Should -Be 5
+    }
+    It 'saves a change of capitals only' {
+        [void](Save-LocalSettings $local @{ PushNotifyUrl = 'https://x/abc' } @{ PushNotifyUrl = 'https://x/AbC' })
+        Get-Content $local -Raw | Should -BeLike '*x/abc*'
+    }
+    It 'imports nothing from a file that is broken, gone or something else' {
+        $main = Join-Path $root 'settings.psd1'; $file = Join-Path $root 'import.psd1'
+        { Import-SettingsFile $file $main } | Should -Throw "*isn't there*"
+        Set-Content $file "@{ MinFreeSpaceGB = 'x }"
+        { Import-SettingsFile $file $main } | Should -Throw "it can't be read: import.psd1*"
+        Set-Content $file "@{ RootModule = 'x.psm1'; Author = 'y' }"
+        { Import-SettingsFile $file $main } | Should -Throw '*no settings of Update Windows*'
+        Set-Content $file '@{ }'
+        (Import-SettingsFile $file $main).Values.Count | Should -Be (Get-DefaultSettings).Count
+        Set-Content $file "@{ MinFreeSpaceGB = 33; Banana = 1 }"
+        $r = Import-SettingsFile $file $main
+        $r.Values.MinFreeSpaceGB | Should -Be 33; @($r.Problems).Count | Should -Be 1
+    }
+    It 'loses nothing when two programs save at the same time' {
+        $line = { param($Setting) "`$env:LOCALAPPDATA = '$TestTemp'; . '$RepoRoot\lib\Paths.ps1'; . '$RepoRoot\lib\StepHelpers.ps1'; . '$RepoRoot\lib\Session.ps1'; . '$RepoRoot\lib\Settings.ps1'; function Get-LocalSettingsPath { '$local' }; foreach (`$i in 1..15) { [void](Add-LocalSettingItems '$root' '$Setting' @(`"n`$i`")) }" }
+        $both = foreach ($n in 'KeepPackages', 'UnusedAppsIgnore') { Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((& $line $n)))) }
+        $both | ForEach-Object { $_.WaitForExit(60000) | Should -BeTrue; $_.Dispose() }
+        $s = Read-Settings (Join-Path $root 'settings.psd1') $local
+        @($s.KeepPackages | Where-Object { $_ -match '^n\d+$' }).Count | Should -Be 15
+        @($s.UnusedAppsIgnore | Where-Object { $_ -match '^n\d+$' }).Count | Should -Be 15
+    }
 }
-

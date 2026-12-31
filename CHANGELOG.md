@@ -10,6 +10,12 @@ What's new in each version, newest first. The release on GitHub shows its versio
 - **Less memory** while a window is open, and a waiting morning summary takes about 15 MB.
 - A run shows its progress on its icon in the taskbar.
 - The question before something is deleted for good no longer opens behind the window.
+- **A name with a curly apostrophe (Bob’s) in the settings** no longer makes the settings file unreadable.
+- **The morning summary comes after a restart or a sign-out too**, not only if the PC stayed on (with the icon by the clock).
+- A run that prints a lot no longer makes its window stop answering, and the last lines are always there.
+- Two windows that save settings at the same time no longer lose each other's changes, and closing the settings stays
+  open and says why when they can't be saved.
+- Importing a file that isn't one with settings says so, instead of setting everything back to the standard.
 
 ## 1.8.0
 

@@ -7,6 +7,15 @@ BeforeAll {
     $Ui = [UpdateWindowsApp.Ui]; $Morning = [UpdateWindowsApp.MorningSummary]
     $Ui::OffScreen = $true
     $realIdle = $Morning::Idle; $realFull = $Morning::FullScreen; $realCall = $Morning::InCall; $wasStart = [UpdateWindowsApp.App]::Start
+    # Another program that has this lock (a thread of its own: the same one could take it twice).
+    function Start-ThreadedLock([string]$Name) {
+        $shell = [PowerShell]::Create()
+        [void]$shell.AddScript('param($n) $script:m = New-Object Threading.Mutex $false, $n; $m.WaitOne(0)').AddArgument($Name)
+        $shell.Runspace = [RunspaceFactory]::CreateRunspace(); $shell.Runspace.ThreadOptions = 'ReuseThread'; $shell.Runspace.Open()
+        $shell.Invoke()[0] | Should -BeTrue
+        $shell
+    }
+    function Stop-ThreadedLock($Shell) { $Shell.Commands.Clear(); [void]$Shell.AddScript('$m.ReleaseMutex(); $m.Dispose()').Invoke(); $Shell.Runspace.Dispose(); $Shell.Dispose() }
     function Save-Summary([string]$Id, [string]$Title = 'T', [string[]]$Lines = @('a')) {
         New-Item -ItemType Directory -Force -Path (Split-Path (Get-MorningSummaryPath)) | Out-Null
         @{ Run = $Id; Title = $Title; Lines = $Lines; ReportPath = 'C:\r.html' } | ConvertTo-Json | Set-Content -LiteralPath (Get-MorningSummaryPath) -Encoding UTF8
@@ -108,6 +117,27 @@ Describe 'Waiting with the morning summary' {
         $script:started | Should -Be @('-MorningSummary')
         $script:slept | Should -Be 1
         Get-MorningSummaryPath | Should -Exist
+    }
+    It 'is one left over for the icon to start again only while it is not too old' {
+        $Morning::Left | Should -BeFalse
+        Save-Summary 'x'
+        $Morning::Left | Should -BeTrue
+        (Get-Item (Get-MorningSummaryPath)).LastWriteTime = (Get-Date).AddDays(-9)
+        $Morning::Left | Should -BeFalse
+    }
+    It 'waits once for a run, however often it is started' {
+        Save-Summary 'one-1'
+        $there = Start-ThreadedLock 'Local\UpdateWindowsSummary-one1'
+        try { $Morning::Run() | Should -Be 0; $script:shown | Should -BeNullOrEmpty; Get-MorningSummaryPath | Should -Exist } finally { Stop-ThreadedLock $there }
+        [void]$Morning::Run()
+        $script:shown | Should -HaveCount 1
+    }
+    It 'tries again when its file is in use, and shows it anyway in the end' {
+        Save-Summary 'x'
+        $file = [IO.File]::Open((Get-MorningSummaryPath), 'Open', 'Read', 'Read')
+        try { [void]$Morning::Run() } finally { $file.Dispose() }
+        $script:slept | Should -Be 3
+        $script:shown | Should -HaveCount 1
     }
     It 'asks Windows what the scripts ask' {
         [math]::Abs($realIdle.Invoke() - (Get-IdleMinutes)) | Should -BeLessThan 0.5

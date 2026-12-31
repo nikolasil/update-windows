@@ -408,6 +408,19 @@ Describe 'Saving on the settings page' {
         $r.Values.MinFreeSpaceGB | Should -Be 44
         (Get-Content $file)[0] | Should -BeLike '# Update Windows settings exported from*'
     }
+    It 'stays open and says why when saving on closing fails' {
+        Open-Settings
+        (Get-Editor 'ScheduleTime').Control.Text = '05:30'
+        $script:reply = 'Yes'
+        Set-Content $local '@{ }'
+        $lock = [IO.File]::Open($local, 'Open', 'Read', 'Read')   # another program has it open
+        try { Wait-App $w.TryClose() | Should -BeFalse } finally { $lock.Dispose() }
+        $asked[-1] | Should -BeLike "Couldn't save the settings: *"
+        $p.UnsavedCount | Should -Be 1
+        Remove-Item (Join-Path $folder 'update-logs\window-errors.log')
+        Wait-App $w.TryClose() | Should -BeTrue
+        Get-Saved 'ScheduleTime' | Should -Be '05:30'
+    }
     It 'asks about unsaved changes on closing, and saves values of sections never opened' {
         Save-Test @{ UnusedAppsIgnore = @('7-Zip'); StepTimeouts = @{ 'Old step' = 30 }; DisabledSteps = @('Docker') }
         $script:taskOn = $true
@@ -557,7 +570,7 @@ Describe 'Saving on the settings page' {
     It 'says which settings of the file were left out' {
         Set-Content -LiteralPath $local -Value '@{ MinFreeSpaceGB = 33; ScheduleTime = ''late'' }'
         Open-Settings -All
-        $asked[0] | Should -BeLike 'Some settings were left out.*ScheduleTime*What is used instead is shown here.'
+        $asked[0] | Should -BeLike 'Some settings were left out.*ScheduleTime*What is used instead is shown here. Save takes the ones left out of the file.'
         (Get-Editor 'MinFreeSpaceGB').Get() | Should -Be 33
     }
     It 'says so when it cannot save, and keeps the changes on the page' {

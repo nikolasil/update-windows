@@ -29,6 +29,8 @@ using Microsoft.Win32;
 static class Launcher
 {
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, int code);
     [DllImport("shell32.dll")] internal static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);
 
     // For what update.ps1 does.
@@ -193,7 +195,9 @@ static class Launcher
         // (One that's just starting gets some time. One that doesn't answer hangs: then this opens beside it.)
         try { code = UpdateWindowsApp.WindowStart.Run(wish, delegate { return request != null && request.Give(15000, 4000); }, signal); }
         catch (Exception e) { UpdateWindowsApp.App.WriteError("Start", e); MessageBox.Show("Update Windows could not start: " + e.Message, "Update Windows", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-        Environment.Exit(code);   // PowerShell's thread would keep it going
+        // PowerShell's thread would keep it going, and Environment.Exit waits two seconds for that. Nothing is left to write.
+        TerminateProcess(GetCurrentProcess(), code);
+        Environment.Exit(code);
         return code;
     }
 

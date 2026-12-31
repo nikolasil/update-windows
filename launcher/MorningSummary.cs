@@ -83,14 +83,35 @@ namespace UpdateWindowsApp
             catch (Exception e) { App.WriteError("Morning summary", e); return 1; }
         }
 
+        // Whether one was left waiting when Windows ended: the icon by the clock starts that again, at the next sign-in.
+        public static bool Left
+        {
+            get { var f = new FileInfo(FilePath); return f.Exists && DateTime.UtcNow - f.LastWriteTimeUtc < TimeSpan.FromDays(8); }
+        }
+
         static int Wait()
         {
             Dictionary<string, object> saved = Read();
             if (saved == null) return 0;
+            // One for each run.
+            Mutex one;
+            try { one = new Mutex(false, @"Local\UpdateWindowsSummary-" + Regex.Replace(JsonTree.Word(saved, "Run"), "[^0-9A-Za-z]", "")); }
+            catch (UnauthorizedAccessException) { return 0; }   // one that is administrator has it
+            using (one)
+            {
+                try { if (!one.WaitOne(0)) return 0; } catch (AbandonedMutexException) { }
+                try { return Wait(saved, one); } finally { try { one.ReleaseMutex(); } catch (ApplicationException) { } }
+            }
+        }
+
+        static int Wait(Dictionary<string, object> saved, Mutex one)
+        {
             string id = JsonTree.Word(saved, "Run"), stamp = Files.Stamp(FilePath), version = App.Version();
             DateTime began = Now(), until = began.AddDays(8);
+            int tries = 0;
             while (true)
             {
+                TimeZoneInfo.ClearCachedData();   // it may have changed
                 DateTime now = Now();
                 if (now >= until) return 0;
                 string changed = Files.Stamp(FilePath);
@@ -103,16 +124,23 @@ namespace UpdateWindowsApp
                 // Not in the quiet hours, even if the PC is used then. Nor on top of a game, a presentation or a call. (A microphone can
                 // stay marked as used for good after a crash: that counts for two hours.)
                 double? idle = Idle();
-                if (idle != null && idle < 1 && !Quiet(QuietHours, now) && !FullScreen() && !((now - began).TotalHours < 2 && InCall())) break;
+                if (idle != null && idle < 1 && !Quiet(QuietHours, now) && !FullScreen() && !((now - began).TotalHours < 2 && InCall()))
+                {
+                    // Gone before it's shown, so that it never comes twice. (Something may have it open for a moment.)
+                    try { File.Delete(FilePath); break; }
+                    catch (IOException) { if (++tries > 3) break; }
+                    catch (UnauthorizedAccessException) { if (++tries > 3) break; }
+                }
                 // An update of this program moved its file aside: the new one goes on waiting, so that the old one can be deleted.
                 if (Tray.Updated(version))
                 {
+                    one.ReleaseMutex();   // for that one
                     try { App.Start(new[] { "-MorningSummary" }); return 0; }
                     catch (System.ComponentModel.Win32Exception) { }   // it's still being put in its place
+                    if (!one.WaitOne(0)) return 0;
                 }
                 Sleep(20);
             }
-            File.Delete(FilePath);
             ShowIt(JsonTree.Word(saved, "Title"), JsonTree.List(saved, "Lines").ConvertAll(delegate(object line) { return line as string ?? ""; }).ToArray(), JsonTree.Word(saved, "ReportPath"));
             return 0;
         }

@@ -87,6 +87,8 @@ namespace UpdateWindowsApp
                 // Beside everything that has to load for the window.
                 reader = new HomeReader();
                 home = Task.Run(delegate { return reader.Read(false); });
+                // (With few processors it would be in the window's way: then once that is there.)
+                if (Environment.ProcessorCount >= 4) Engine.Load();
             }
             return Loop(delegate { return Show(wish, elsewhere, reader, home); }, ready);
         }
@@ -97,7 +99,7 @@ namespace UpdateWindowsApp
             Dispatcher d = Dispatcher.CurrentDispatcher;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(d));
             // An error in WPF itself would end the program.
-            d.UnhandledException += delegate(object from, DispatcherUnhandledExceptionEventArgs e) { e.Handled = true; App.WriteError("Window", e.Exception); };
+            d.UnhandledException += delegate(object from, DispatcherUnhandledExceptionEventArgs e) { if (e.Handled) return; e.Handled = true; App.WriteError("Window", e.Exception); };
             if (ready != null) EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent, new RoutedEventHandler(delegate(object w, RoutedEventArgs e)
             {
                 if (w == e.OriginalSource) d.BeginInvoke(DispatcherPriority.ContextIdle, new Action(delegate { ready.Set(); }));

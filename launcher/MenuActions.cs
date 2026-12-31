@@ -22,12 +22,13 @@ namespace UpdateWindowsApp
             { "biggest", BiggestFilesPage.Make }, { "duplicates", DuplicatesPage.Make }, { "restore", RestorePointsPage.Make }, { "settings", SettingsPage.Make } };
 
         // Starts one of Windows' own programs, or our uninstaller.
-        public static Action<string, string> Run = delegate(string file, string arguments) { using (Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = true })) { } };
+        public static Action<string, string> Run = delegate(string file, string arguments) { using (Process.Start(new ProcessStartInfo(App.Program(file), arguments) { UseShellExecute = true })) { } };
         // Runs a command in a page of its own, with its output.
         public static Func<IHost, string, string, string, string, bool, Task<CommandResult>> Commands = CommandPage.Show;
         const string ReleasePage = "https://github.com/nikolasil/update-windows/releases";   // $ReleasePage in lib\helpers\App.ps1
 
         readonly IHost host;   // null: no main window. Then nothing is done that asks first.
+        public DateTime RunStarts { get; private set; }   // until then a run asked for here may still be starting
         public MenuActions(IHost host) { this.host = host; }
 
         // Set when a new version is being installed: the window has to go.
@@ -66,8 +67,8 @@ namespace UpdateWindowsApp
             {
                 case "only": case "skip":
                     if (steps.Count == 0) return item.Key == "only" ? "Tick the steps to run first. They are on the Update page, under Choose steps." : "Tick the steps to leave out first. They are on the Update page, under Choose steps.";
-                    // (A comma in a name isn't one between names.)
-                    Start(item.Key == "only" ? "-Only" : "-Skip", string.Join(",", steps.ConvertAll(delegate(string s) { return s.Replace(',', '?'); }).ToArray()));
+                    // (A comma in a name isn't one between names, and brackets would be a pattern.)
+                    Start(item.Key == "only" ? "-Only" : "-Skip", string.Join(",", steps.ConvertAll(delegate(string s) { return Menu.Pattern(s); }).ToArray()));
                     return null;
                 case "progress":
                     if (!Runs.Going()) return "No run is going on.";
@@ -150,15 +151,16 @@ namespace UpdateWindowsApp
         }
 
         // A run, in a window of its own that goes on without this one. (Names with blanks: in quotes, as ConvertTo-OptionText does.)
-        static void Start(params string[] options)
+        void Start(params string[] options)
         {
+            RunStarts = DateTime.UtcNow.AddSeconds(8);
             var all = new List<string> { "-Window", "Run" };
-            foreach (string o in options) all.Add(System.Text.RegularExpressions.Regex.IsMatch(o, @"\A-\w+\z") ? o : "\"" + o.Replace("\"", "") + "\"");
+            foreach (string o in options) all.Add(System.Text.RegularExpressions.Regex.IsMatch(o, @"\A-\w+\z") ? o : "\"" + o.Replace("\"", "").TrimEnd('\\') + "\"");
             App.Start(all.ToArray());
         }
 
         // One of update.ps1's own lists, in a window.
-        Task<CommandResult> Command(string title, string option, string lead, string done) { return Commands(host, title, "& '" + Script.Replace("'", "''") + "' " + option, lead, done, true); }
+        Task<CommandResult> Command(string title, string option, string lead, string done) { return Commands(host, title, "& '" + CommandPage.Quoted(Script) + "' " + option, lead, done, true); }
 
         static string OpenPage(string path) { App.Open(path); return null; }
 

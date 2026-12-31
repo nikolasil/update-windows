@@ -317,6 +317,14 @@ namespace UpdateWindowsApp
             catch (Exception) { return false; }
         }
 
+        // Whether the program with this id is still there.
+        public static bool Alive(int id)
+        {
+            try { using (System.Diagnostics.Process.GetProcessById(id)) return true; }
+            catch (ArgumentException) { return false; }
+            catch (InvalidOperationException) { return false; }
+        }
+
         public static string StopPath { get { return Path.Combine(App.LogRoot, @"state\stop-requested"); } }
 
         // Request-RunStop.

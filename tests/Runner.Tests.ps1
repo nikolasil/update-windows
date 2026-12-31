@@ -92,6 +92,10 @@ Describe 'Step selection' {
     AfterAll { $Run.Only = @(); $Run.Skip = @() }
 
     It '-Only pip selects pip (Python 3.15)' { $Run.Only = @('pip'); Test-StepSelected 'pip (Python 3.15)' | Should -BeTrue }
+    It 'takes a name with brackets as it is' {
+        $Run.Only = @('My step [x]'); Test-StepSelected 'My step [x]' | Should -BeTrue
+        $Run.Only = @('My step ?x?'); Test-StepSelected 'My step [x]' | Should -BeTrue
+    }
     It '-Only pip leaves out winget apps' { $Run.Only = @('pip'); Test-StepSelected 'winget apps' | Should -BeFalse }
     It '-Skip 3.12 leaves out pip (Python 3.12)' { $Run.Skip = @('3.12'); Test-StepSelected 'pip (Python 3.12)' | Should -BeFalse }
     It 'DisabledSteps leaves a step out' {

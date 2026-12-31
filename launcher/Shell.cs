@@ -56,11 +56,12 @@ namespace UpdateWindowsApp
         readonly List<NavWord> navWords = new List<NavWord>();
         readonly RadioButton settings;
         bool marking, showing, laidOut;
+        int moves, movesThen;   // how often you went elsewhere, and what that was when the entry being done began
 
         public Shell(HomeReader reader = null, bool? dark = null) : base(App.Name, dark, 1116, 720, 860, 560)
         {
             Reader = reader ?? new HomeReader();
-            Actions = new MenuActions(this) { Passed = delegate { return next != null; } };
+            Actions = new MenuActions(this) { Passed = delegate { return next != null || moves != movesThen; } };
             var root = (Grid)Ui.Load(@"<Grid>
   <Grid.ColumnDefinitions><ColumnDefinition x:Name=""NavColumn"" Width=""248""/><ColumnDefinition Width=""*""/></Grid.ColumnDefinitions>
   <DockPanel x:Name=""NavPanel"" Margin=""8,8,8,4"" LastChildFill=""False"">
@@ -105,9 +106,9 @@ namespace UpdateWindowsApp
                 string name = p.Name;
                 RadioButton b = NavButton(name, p.Icon, name == "This tool" ? navBottom : navTop);
                 Nav[name] = b;
-                Ui.On(b, "Menu", delegate { if (Pages.Top != null && b.IsChecked != true) return Nothing; Search.Text = ""; return GoTo(name); });
+                Ui.On(b, "Menu", delegate { if (Pages.Top != null && b.IsChecked != true) return Nothing; moves++; Search.Text = ""; return GoTo(name); });
                 // Screen readers and voice control pick it without a click.
-                b.Checked += delegate { if (!marking && (At != name || Pages.Top != null)) Start(delegate { Search.Text = ""; return GoTo(name); }); };
+                b.Checked += delegate { if (!marking && (At != name || Pages.Top != null)) Start(delegate { moves++; Search.Text = ""; return GoTo(name); }); };
                 Places[name] = new StackPanel { Visibility = Visibility.Collapsed };
                 pageHost.Children.Add(Places[name]);
                 if (name != "Home") toMake.Add(p);
@@ -135,7 +136,7 @@ namespace UpdateWindowsApp
             }
             Ui.On(Ui.Find<Button>(root, "ClearTicks"), "Menu", delegate { foreach (StepBox s in Steps) s.Box.IsChecked = false; ShowTicks(); });
 
-            Search.TextChanged += delegate { Start(delegate { return Find(Search.Text); }); };
+            Search.TextChanged += delegate { if (Search.Text.Trim() != "") moves++; Start(delegate { return Find(Search.Text); }); };
             Window.SizeChanged += delegate { Lay(Window.ActualWidth); };
             // Back from the settings, or from the folder of your own steps.
             Window.Activated += delegate { if (drawn && !Leaving) Start(delegate { return Refresh(false); }); };
@@ -255,7 +256,7 @@ namespace UpdateWindowsApp
             foreach (string p in stepProblems) { TextBlock t = Ui.Text(p, "Caption", "Warning"); t.Margin = new Thickness(0, 0, 0, 8); stepParts.Add(t); }
             var all = new StackPanel();
             stepParts.Add(new Border { Style = Theme.Style("CardBorder"), Padding = new Thickness(16, 4, 16, 8), Child = all });
-            if (stepGroups == null) { TextBlock t = Ui.Text("Looking up the steps...", null, "Text2"); t.Margin = new Thickness(0, 10, 0, 10); all.Children.Add(t); }
+            if (stepGroups == null) { TextBlock t = Ui.Text(stepsProblem ?? "Looking up the steps...", null, "Text2"); t.TextWrapping = TextWrapping.Wrap; t.Margin = new Thickness(0, 10, 0, 10); all.Children.Add(t); }
             else foreach (PSObject g in stepGroups)
             {
                 TextBlock name = Ui.Text(Engine.Text(g, "Name")), about = Ui.Text(Engine.Text(g, "About"), "Caption");
@@ -520,7 +521,8 @@ namespace UpdateWindowsApp
                 card.Note.Text = about + "You can use the PC meanwhile. Show the run says more.";
                 card.Stop.IsEnabled = d.Running;
             }
-            foreach (ButtonBase b in Runners) { b.IsEnabled = !d.Running; b.ToolTip = d.Running ? "A run is going on. This works again once it has finished." : null; }
+            bool starting = DateTime.UtcNow < Actions.RunStarts;   // one that was just asked for: a second click starts no second one
+            foreach (ButtonBase b in Runners) { b.IsEnabled = !d.Running && !starting; b.ToolTip = d.Running || starting ? "A run is going on. This works again once it has finished." : null; }
         }
 
         Task reading;
@@ -552,15 +554,16 @@ namespace UpdateWindowsApp
 
         bool loaded, looking;
         string moreStamp;       // Data.Stamp when the tips and facts were looked up; null: they have to be
-        bool cleanupDue = true, measuring;
+        bool cleanupDue = true, measuring, cleanupFailed;   // failed: until the next run, or the next time this is opened
         string cleanupTotal, cleanupFree;
 
         // The steps, their tips, what Clean up's cards say, and how much the cleanup would free: what changed since the last time.
         async Task More()
         {
             if (Data.Running) cleanupDue = true;
-            if (looking) return;
+            if (looking || DateTime.UtcNow < lookAgain) return;
             looking = true;
+            bool well = false;
             try
             {
                 while (!Leaving && (stepGroups == null || stepStamp != Data.StepStamp))
@@ -572,7 +575,10 @@ namespace UpdateWindowsApp
                     stepGroups = Engine.List(r, "Groups");
                     stepProblems.Clear();
                     foreach (PSObject p in Engine.List(r, "Problems")) stepProblems.Add(Engine.Text(p));
-                    Reader.Correct(settings, Engine.List(r, "Disabled").ConvertAll(delegate(PSObject o) { return Engine.Text(o); }), (int)Engine.Number(r, "MinFree"));
+                    List<string> off = Engine.List(r, "Disabled").ConvertAll(delegate(PSObject o) { return Engine.Text(o); });
+                    int free = (int)Engine.Number(r, "MinFree");
+                    await Task.Run(delegate { Reader.Correct(settings, off, free); });   // it may be reading
+                    if (Leaving) return;
                     bool made = !toMake.Exists(delegate(MenuPage p) { return p.Name == "Update"; });
                     if (made) { ShowSteps(); ShowPages(Data); }
                     if (Found.Visibility == Visibility.Visible) await Find(Search.Text);
@@ -587,10 +593,22 @@ namespace UpdateWindowsApp
                     facts = Texts(Engine.Get(r, "Facts"));
                     ShowTips(); ShowFacts();
                 }
+                well = true;
             }
-            finally { looking = false; }
+            catch (EngineException e) { NotNow(e); throw; }
+            finally { looking = false; if (well) failures = 0; }
             if (cleanupDue && !measuring && !Data.Running && !Leaving) await Measure();
         }
+        // PowerShell didn't give it: it's asked again later, less and less often.
+        void NotNow(Exception e)
+        {
+            lookAgain = DateTime.UtcNow.AddSeconds(Math.Min(300, 30 * Math.Pow(2, failures++)));
+            stepsProblem = "The steps can't be looked up: " + e.Message + " It is tried again in a while. If it stays, install Update Windows again.";
+            if (stepGroups == null && !toMake.Exists(delegate(MenuPage p) { return p.Name == "Update"; })) ShowSteps();
+        }
+        DateTime lookAgain;
+        int failures;
+        string stepsProblem;
         static PSObject One(List<PSObject> found) { return found.Count > 0 ? found[found.Count - 1] : null; }
         static IDictionary<string, string> Texts(object table)
         {
@@ -607,7 +625,7 @@ namespace UpdateWindowsApp
         // again after each run.
         async Task Measure()
         {
-            measuring = true; cleanupDue = false;
+            measuring = true; cleanupDue = false; cleanupFailed = true;
             try
             {
                 PSObject ends = One(await Engine.Call("Start-MenuCleanup", "Root", App.Root));
@@ -622,16 +640,16 @@ namespace UpdateWindowsApp
                 PSObject r = One(await Engine.Call("Receive-MenuCleanup"));
                 if (Leaving || r == null) return;
                 cleanupTotal = Engine.Text(r, "Total"); cleanupFree = Engine.Text(r, "Free");
-                ShowCleanup();
+                cleanupFailed = false;
             }
-            finally { measuring = false; }
+            finally { measuring = false; if (!Leaving) ShowCleanup(); }
         }
 
         void ShowCleanup()
         {
             if (!Helps.ContainsKey("cleanup")) return;   // its page isn't made yet
-            Helps["cleanup"].Text = string.IsNullOrEmpty(cleanupTotal) ? Menu.Item("cleanup").Help : Menu.Item("cleanup").Help.Replace(Menu.Measuring, cleanupTotal);
-            Facts["cleanup"].Text = string.IsNullOrEmpty(cleanupFree) ? "Measuring..." : "Frees about " + cleanupFree;
+            Helps["cleanup"].Text = string.IsNullOrEmpty(cleanupTotal) && !(cleanupFailed && !measuring) ? Menu.Item("cleanup").Help : Menu.Item("cleanup").Help.Replace(Menu.Measuring, cleanupTotal ?? "").Trim();
+            Facts["cleanup"].Text = string.IsNullOrEmpty(cleanupFree) ? (cleanupFailed && !measuring ? "" : "Measuring...") : "Frees about " + cleanupFree;
             ShowFacts();
         }
 
@@ -681,9 +699,11 @@ namespace UpdateWindowsApp
             if (key == "dashboard") { StopWaiting(); Scroll.Visibility = Visibility.Visible; await GoTo("Home"); return; }
             MenuItem item = Menu.Item(key);
             if (atPage && key != "settings" && (At != item.Page || Found.Visibility == Visibility.Visible)) { Search.Text = ""; await GoTo(item.Page); }
-            bool on = item.Switch && Data != null && !IsOn(Data, key);
+            if (item.Switch && Data == null) return;   // not known yet whether it's on
+            bool on = item.Switch && !IsOn(Data, key);
             if (item.Switch) pending[key] = new Wanted { On = on, Until = DateTime.Now.AddMinutes(2) };
             string message = null;
+            movesThen = moves;
             try { message = await Actions.Do(item, Ticks(), pick, on); }
             catch (OperationCanceledException) { }
             catch (Exception e) { App.WriteError("Menu", e); message = "That didn't work: " + e.Message + "\n\nTry it once more. If it keeps happening, Check this setup (on the This tool page) may say why."; }

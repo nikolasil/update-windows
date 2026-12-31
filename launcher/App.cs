@@ -53,6 +53,19 @@ namespace UpdateWindowsApp
             using (Process.Start(new ProcessStartInfo(Path.Combine(Root, Name + ".exe"), string.Join(" ", options)) { WorkingDirectory = Root, UseShellExecute = false })) { }
         };
 
+        // The full path of one of Windows' own programs. (Given a name alone, Windows looks first where any program of yours can
+        // write what to start instead, and this window may be administrator.)
+        public static string Program(string file)
+        {
+            // (Not Path.IsPathRooted: that takes "\\x" and "C:x" too.)
+            if (System.Text.RegularExpressions.Regex.IsMatch(file, @"\A([A-Za-z]:\\|\\\\)")) return file;
+            if (file.IndexOfAny(new[] { '\\', '/', ':' }) < 0)
+                foreach (string folder in new[] { Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows) })
+                    foreach (string end in new[] { "", ".exe" })
+                        if (File.Exists(Path.Combine(folder, file + end))) return Path.Combine(folder, file + end);
+            throw new FileNotFoundException("Windows has no program " + file + ".");
+        }
+
         // Opens a page, a folder or a shortcut as you, also when this program is administrator.
         public static Action<string> Open = delegate(string path)
         {

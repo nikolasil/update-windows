@@ -54,7 +54,7 @@ function Get-StepNames([string]$Root) { [string[]]@(Get-AllSteps $Root | ForEach
 
 # True when the name matches -Only (if given) and matches neither -Skip nor DisabledSteps.
 function Test-StepSelected([string]$Name) {
-    $matchesAny = { param($patterns) foreach ($p in $patterns) { if ($p -and $Name -like "*$p*") { return $true } }; $false }
+    $matchesAny = { param($patterns) foreach ($p in $patterns) { if ($p -and ($Name -eq $p -or $Name -like "*$p*")) { return $true } }; $false }
     if ($Run.Only.Count -and -not (& $matchesAny $Run.Only)) { return $false }
     -not (& $matchesAny (@($Run.Skip) + @($Run.Settings.DisabledSteps)))
 }

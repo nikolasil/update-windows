@@ -460,6 +460,11 @@ function Get-SettingTitle([string]$Name) { if ($SettingCards[$Name]) { $SettingC
 # Reads an exported settings file over settings.psd1 ($MainPath): @{ Values; Problems } (Problems:
 # what in the file was ignored and why).
 function Import-SettingsFile([string]$Path, [string]$MainPath) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "$Path isn't there." }
+    $values = Read-Settings $null $Path
+    if ($script:SettingsUnreadable) { throw ($script:SettingsUnreadable -replace "^Your settings can't be read: ", "it can't be read: ") }
+    $standard = Get-DefaultSettings
+    if (@($script:SettingProblems -like '*: unknown setting *').Count -and -not @($values.Keys | Where-Object { (ConvertTo-SettingText $values[$_]) -cne (ConvertTo-SettingText $standard[$_]) }).Count) { throw 'there are no settings of Update Windows in it.' }
     $values = Read-Settings $MainPath $Path
     @{ Values = $values; Problems = @($script:SettingProblems) }
 }
@@ -472,7 +477,7 @@ function Get-SettingsPageData([string]$Root) {
     $current = Read-Settings $main (Get-LocalSettingsPath $Root)
     $problems = @($SettingProblems | Where-Object { $_ })
     $trouble = if ($SettingsUnreadable) { "$SettingsUnreadable`n`nThe standard settings are shown here instead. Save keeps the old file next to the new one, as settings.local.psd1.broken- and the time." }
-               elseif ($problems.Count) { "Some settings were left out.`n`n$(($problems | ForEach-Object { "- $_" }) -join "`n")`n`nWhat is used instead is shown here." } else { '' }
+               elseif ($problems.Count) { "Some settings were left out.`n`n$(($problems | ForEach-Object { "- $_" }) -join "`n")`n`nWhat is used instead is shown here. Save takes the ones left out of the file." } else { '' }
     $help = Get-SettingsHelp $main
     $all = foreach ($name in $help.Keys) {
         $kind = Get-SettingKind $name; $look = $SettingCards[$name]
@@ -509,17 +514,19 @@ function Save-SettingsPageValues([string]$Root, [Collections.IDictionary]$Values
     $local = Get-LocalSettingsPath $Root
     $write = [ordered]@{}
     foreach ($k in $Values.Keys) { $write[$k] = $Values[$k] }
-    $now = Read-Settings (Join-Path $Root 'settings.psd1') $local
-    if (-not $SettingsUnreadable) {
-        foreach ($k in @($write.Keys)) {
-            if ($Unsaved -notcontains $k) { $write[$k] = $now[$k] }
-            elseif ($k -in 'KeepPackages', 'UnusedAppsIgnore') {
-                $new = @($now[$k] | Where-Object { @($Known[$k]) -notcontains $_ })
-                $write[$k] = [string[]]@(@($write[$k]) + $new | Where-Object { $_ } | Select-Object -Unique)
+    Invoke-WithSettingsFile $local {
+        $now = Read-Settings (Join-Path $Root 'settings.psd1') $local
+        if (-not $SettingsUnreadable) {
+            foreach ($k in @($write.Keys)) {
+                if ($Unsaved -notcontains $k) { $write[$k] = $now[$k] }
+                elseif ($k -in 'KeepPackages', 'UnusedAppsIgnore') {
+                    $new = @($now[$k] | Where-Object { @($Known[$k]) -notcontains $_ })
+                    $write[$k] = [string[]]@(@($write[$k]) + $new | Where-Object { $_ } | Select-Object -Unique)
+                }
             }
         }
+        [void](Save-LocalSettings $local $write $Base)
     }
-    [void](Save-LocalSettings $local $write $Base)
     $write
 }
 

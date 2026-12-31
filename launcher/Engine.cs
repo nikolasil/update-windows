@@ -89,13 +89,14 @@ namespace UpdateWindowsApp
             var all = new List<object>(nameValue) { "Stop", stop };
             return Task.Run(delegate
             {
-                using (Runspace space = Open("param($Root) . \"$Root\\lib\\Paths.ps1\"; . \"$Root\\lib\\StepHelpers.ps1\""))
+                using (Runspace space = Open("param($Root) $ErrorActionPreference = 'Stop'; . \"$Root\\lib\\Paths.ps1\"; . \"$Root\\lib\\StepHelpers.ps1\"; $ErrorActionPreference = 'Continue'"))
                     return Invoke(space, command, true, all.ToArray(), stop);
             });
         }
 
         static List<PSObject> Invoke(Runspace space, string text, bool command, object[] args, CancellationToken stop)
         {
+            if (stop.IsCancellationRequested) throw new OperationCanceledException();
             using (PowerShell shell = PowerShell.Create())
             {
                 shell.Runspace = space;

@@ -87,8 +87,11 @@ try {
 if ($part) { $log.WriteLine($part) }
 if ($LASTEXITCODE) { $bad = $true; $log.WriteLine(""(It ended with code $LASTEXITCODE.)"") }
 $log.Dispose()
-exit [int]$bad".Replace("{LOG}", log.Replace("'", "''")).Replace("{COMMAND}", command);
+exit [int]$bad".Replace("{LOG}", Quoted(log)).Replace("{COMMAND}", command);
         }
+
+        // A text for between single quotes. (Curly ones end it too in PowerShell.)
+        public static string Quoted(string text) { return System.Text.RegularExpressions.Regex.Replace(text, "['\u2018-\u201B]", "$0$0"); }
 
         public override Task Opened()
         {
@@ -102,6 +105,7 @@ exit [int]$bad".Replace("{LOG}", log.Replace("'", "''")).Replace("{COMMAND}", co
             bool gone = Worker.HasExited;   // before reading, so nothing written last is missed
             Follow(Log);
             if (!gone) return;
+            while (Follow(Log)) { }
             HasEnded = true;
             timer.Stop();
             Well = Worker.ExitCode == 0;

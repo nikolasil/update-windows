@@ -12,6 +12,10 @@ function Get-ScriptFile([string]$Path) {
     if ($mistakes.Count) { $Path } else { $parsed.GetScriptBlock() }
 }
 
+# $Text in single quotes, for a script or a settings file. Curly quotes (Bob's, as phones and Word write it) end a text in
+# PowerShell too, so they are doubled as well.
+function ConvertTo-QuotedText([string]$Text) { "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Text) + "'" }
+
 # True when a command (program, cmdlet or function) with this name exists.
 function Test-Tool([string]$Name) {
     [bool](Get-Command $Name -ErrorAction SilentlyContinue)
@@ -79,7 +83,7 @@ function Set-StepTrend([string]$Measure, [string]$Item, [double]$Value) {
 function Write-FileSafely([string]$Path, [string[]]$Lines) {
     # .NET resolves a relative path against the process's folder, not PowerShell's.
     $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-    $tmp = "$Path.tmp"
+    $tmp = "$Path.$PID.tmp"
     try {
         $bytes = (New-Object Text.UTF8Encoding $true).GetPreamble() + [Text.Encoding]::UTF8.GetBytes((@($Lines | ForEach-Object { "$_`r`n" }) -join ''))
         $stream = [IO.File]::Open($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)

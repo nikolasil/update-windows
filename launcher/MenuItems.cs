@@ -26,6 +26,9 @@ namespace UpdateWindowsApp
 
     public static class Menu
     {
+        // A step's name as -Only and -Skip take it.
+        public static string Pattern(string step) { return step.Replace(',', '?').Replace('[', '?').Replace(']', '?'); }
+
         public const string Measuring = "Measuring how much space they take up...";
 
         public static readonly List<MenuItem> Items = Make(false, false, false);

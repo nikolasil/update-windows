@@ -21,7 +21,7 @@ namespace UpdateWindowsApp
         public static readonly CultureInfo En = CultureInfo.InvariantCulture;
 
         // Other ones for the tests: starting a program, and the window that shows what a command prints.
-        public static Func<string, string, Process> Run = delegate(string file, string arguments) { return Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = true }); };
+        public static Func<string, string, Process> Run = delegate(string file, string arguments) { return Process.Start(new ProcessStartInfo(App.Program(file), arguments) { UseShellExecute = true }); };
         public static Func<IHost, string, string, string, string, Task<CommandResult>> Command = delegate(IHost host, string title, string command, string lead, string done) { return CommandPage.Show(host, title, command, lead, done, false); };
 
         // The one thing a command gave, or null.

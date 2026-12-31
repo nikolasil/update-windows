@@ -173,7 +173,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
     Help     = 'Add-ons of PowerShell 7'
     Detect   = { (Test-Tool pwsh) -and @(Get-ChildItem -LiteralPath (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Modules'), "$env:ProgramFiles\PowerShell\Modules" -Directory -ErrorAction SilentlyContinue).Count }
     Run      = @'
-$keep = (@(Get-KeptPackages) | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ','
+$keep = (@(Get-KeptPackages) | ForEach-Object { ConvertTo-QuotedText $_ }) -join ','
 pwsh -NoProfile -NonInteractive -Command ('$keep = @(' + $keep + '); $bad = 0; Get-InstalledModule | Where-Object { $keep -notcontains $_.Name } | ForEach-Object { try { Update-Module -Name $_.Name -Force -ErrorAction Stop } catch { Write-Host $_; $bad = 1 } }; exit $bad')
 '@
     Note     = 'Modules installed for PowerShell 7 are separate from the ones the "PowerShell modules" step updates.'
