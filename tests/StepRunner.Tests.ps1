@@ -238,7 +238,7 @@ Describe 'Stopping' {
         Set-Content $script @"
 . '$PSScriptRoot\TestSetup.ps1'
 Invoke-RunPlan @((New-PlanItem 'Sleeps' { [IO.File]::WriteAllText('$Notes\sleeps', `$PID); Start-Sleep 90 })
-                 (New-PlanItem 'Installs' { `$app = Start-Process ping.exe -ArgumentList '-n 90 127.0.0.1' -WindowStyle Hidden -PassThru; [IO.File]::WriteAllText('$Notes\open app', `$app.Id); [IO.File]::WriteAllText('$Notes\installs', `$PID); cmd /c "ping -n 6 127.0.0.1 >nul & echo 1 >""$Notes\finished"""; [IO.File]::WriteAllText('$Notes\went on', '1'); Start-Sleep 60 })) 2
+                 (New-PlanItem 'Installs' { `$app = Start-Process ping.exe -ArgumentList '-n 90 127.0.0.1' -WindowStyle Hidden -PassThru; [IO.File]::WriteAllText('$Notes\open app', `$app.Id); [IO.File]::WriteAllText('$Notes\installs', `$PID); cmd /c "ping -n 6 127.0.0.1 >nul & echo 1 >""$Notes\finished"""; Start-Sleep 2; [IO.File]::WriteAllText('$Notes\went on', '1'); Start-Sleep 60 })) 2
 "@
         $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"" -WindowStyle Hidden -PassThru
         try {

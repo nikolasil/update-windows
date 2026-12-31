@@ -84,9 +84,11 @@ function Remove-RetiredPage([string]$LogRoot = $Run.LogRoot) {
 function Get-ProgressPath([string]$LogRoot = $Run.LogRoot) { Join-Path $LogRoot 'state\progress.json' }
 function Get-StopRequestPath([string]$LogRoot = $Run.LogRoot) { Join-Path $LogRoot 'state\stop-requested' }
 
-# Records the step that's running: its name, its number and how many steps the run has.
-function Set-RunProgress([string]$Step, [int]$Number, [int]$Total) {
-    Save-StateFile (Get-ProgressPath) (ConvertTo-Json ([ordered]@{ Run = $Run.Started.ToString('s'); Step = $Step; Number = $Number; Total = $Total; StepStarted = (Get-Date).ToString('s') }))
+# Records the step that's running: its name, its number, how many steps the run has, since when, and the others beside it.
+function Set-RunProgress([string]$Step, [int]$Number, [int]$Total, [datetime]$Since = (Get-Date), [string[]]$Others = @()) {
+    Save-StateFile (Get-ProgressPath) (ConvertTo-Json ([ordered]@{
+        Run = $Run.Started.ToString('s'); Step = $Step; Number = $Number; Total = $Total; StepStarted = $Since.ToString('s')
+        Also = $Others -join ', '; Others = $Others.Count }))
 }
 
 # At the start and the end of a run: no progress, and no request to stop left over.

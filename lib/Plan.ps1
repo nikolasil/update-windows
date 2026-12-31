@@ -185,9 +185,7 @@ function Save-PlanProgress {
     $on = @($Run.Began.Keys | Where-Object { $on -contains $_ })
     if (-not $on.Count) { return }
     $main = @(@($on | Where-Object { $Run.Began[$_].Update }) + $on)[0]
-    Save-StateFile (Get-ProgressPath) (ConvertTo-Json ([ordered]@{
-        Run = $Run.Started.ToString('s'); Step = $main; Number = $Run.Began.Count; Total = [math]::Max($Run.Began.Count, [int]$Run.Total)
-        StepStarted = $Run.Began[$main].At.ToString('s'); Also = "$(@($on | Where-Object { $_ -ne $main }) -join ', ')"; Others = $on.Count - 1 }))
+    Set-RunProgress $main $Run.Began.Count ([math]::Max($Run.Began.Count, [int]$Run.Total)) $Run.Began[$main].At @($on | Where-Object { $_ -ne $main })
 }
 
 # ----- The lists of installed apps, before and after -----

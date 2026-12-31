@@ -714,7 +714,8 @@ namespace UpdateWindowsApp
             catch (IOException) { }
             gone = true;
             // The run is gone. A program that the step has started (an installer) isn't cut off from this PowerShell: it may
-            // finish. The step itself doesn't go on after that.
+            // finish. The step itself doesn't go on after that: this thread comes before the step's as the program ends.
+            Thread.CurrentThread.Priority = ThreadPriority.Highest;
             if (busy) Native.WaitForLastChild(TimeSpan.FromMinutes(30));
             Native.End();
         }
