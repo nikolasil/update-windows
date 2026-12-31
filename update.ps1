@@ -42,23 +42,7 @@ param(
     [string]$Splash           # from Update Windows.exe: what tells it a window is on the screen
 )
 
-# PowerShell looks for modules in your Documents first, where any program of yours can put one: those of Windows and
-# Program Files first instead, as runs are administrator. (Not left out: PowerShell would put them back in front.)
-$folders = @(); $own = @()
-foreach ($p in $env:PSModulePath.Split(';')) {
-    if ($p -like "$env:ProgramFiles\*" -or $p -like "$env:SystemRoot\*") { $folders += $p } elseif ($p) { $own += $p }
-}
-$env:PSModulePath = ($folders + $own) -join ';'
-# Thailand, Saudi Arabia and Iran count years differently: files, logs and the history all use this one.
-$culture = [Globalization.CultureInfo]::CurrentCulture
-if ($culture.DateTimeFormat.Calendar -isnot [Globalization.GregorianCalendar]) {
-    try {
-        $culture = $culture.Clone()
-        $culture.DateTimeFormat.Calendar = New-Object Globalization.GregorianCalendar
-        [Threading.Thread]::CurrentThread.CurrentCulture = $culture
-        [Globalization.CultureInfo]::DefaultThreadCurrentCulture = $culture
-    } catch { }
-}
+. "$PSScriptRoot\lib\Paths.ps1"
 $libs = 'Session', 'Theme', 'Ui', 'Settings', 'SettingsWindow', 'Menu', 'MenuWindows', 'RunWindow', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray', 'FirstStart'
 $WarmUp = $null
 # (With fewer than four processors there is nothing to gain: they would be in its way.)

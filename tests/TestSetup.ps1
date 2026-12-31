@@ -79,6 +79,17 @@ function Add-AppCode {
     [UpdateWindowsApp.App]::Use($RepoRoot, $LogRoot)
 }
 
+# Waits for a task of that code (an async method), while its window's handlers run, and gives what it gives.
+function Wait-App($Task, [int]$Seconds = 20) {
+    $until = [datetime]::UtcNow.AddSeconds($Seconds)
+    while (-not $Task.IsCompleted) {
+        if ([datetime]::UtcNow -gt $until) { throw "The task didn't end in $Seconds seconds." }
+        [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{ }, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+        [Threading.Thread]::Sleep(5)
+    }
+    $Task.GetAwaiter().GetResult()
+}
+
 # Every text in a panel, from top to bottom.
 function Get-TestTexts($Element) {
     if ($Element -is [Windows.Controls.TextBlock]) { return $Element.Text }
