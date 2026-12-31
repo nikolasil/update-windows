@@ -11,6 +11,7 @@ foreach ($version in $pythons.Keys) {
     if ($dir -and ((Test-Path -LiteralPath (Join-Path $dir 'conda-meta')) -or (Test-Path -LiteralPath (Join-Path $dir 'Lib\EXTERNALLY-MANAGED')))) { continue }
     @{
         Name      = "pip (Python $version)"
+        Phase = 'update'; After = 'winget apps', 'Chocolatey packages', 'Node.js', 'Microsoft Store apps'; Locks = 'pip'   # (a Python can come from the Store)
         Variables = @{ Python = $pythons[$version] }
         Run       = {
             $done = @()

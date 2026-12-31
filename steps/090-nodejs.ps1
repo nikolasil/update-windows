@@ -3,6 +3,7 @@
 # (winget only updates within the installed major, e.g. OpenJS.NodeJS.20 stays on 20.x.)
 @{
     Name     = 'Node.js'
+    Phase = 'update'; After = 'winget apps', 'Chocolatey packages'; Locks = 'msi', 'winget'
     Requires = 'node', 'winget'
     When     = { $Settings.UpgradeNodeToLts }
     Run      = {

@@ -3,6 +3,7 @@
 # that has waited StoreWaitWarnDays or more gets a warning: the Store's own scan isn't getting to it.
 @{
     Name     = 'Store apps, second look'
+    Phase = 'check'; Locks = 'winget', 'network:shared'
     Requires = 'winget'
     Timeout  = 5
     Run      = {

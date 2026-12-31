@@ -144,6 +144,8 @@ function Write-HistoryPage {
     $steps = @($runs | ForEach-Object { $_.Group.Step } | Select-Object -Unique)
     $usual = Get-UsualMinutes $rows 1
     $byName = @{}; foreach ($g in @($rows | Group-Object Step)) { $byName[$g.Name] = $g.Group }
+    $trendRows = @(Get-TrendRows)
+    $minutes = Get-RunLengths $rows $trendRows
     $reports = Get-ReportLinks
     $nav = [ordered]@{}   # id -> link text, in page order
     $b = @()
@@ -152,7 +154,6 @@ function Write-HistoryPage {
     if ($runs.Count) {
         $last = $runs[0]
         $nav['last'] = 'Last run'
-        $total = [math]::Round((($last.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1)
         $bad = @($last.Group | Where-Object { (Get-StatusClass $_.Status) -ne 'ok' } | Sort-Object { (Get-StatusClass $_.Status) -ne 'fail' }, Step)
         $failed = @($bad | Where-Object { (Get-StatusClass $_.Status) -eq 'fail' }).Count
         $result = if ($failed) { "<span class=`"fail`">$failed failed</span>" }
@@ -160,7 +161,7 @@ function Write-HistoryPage {
                   else { '<span class="ok">all OK</span>' }
         $b += "<h2 id=`"last`">Last run: $(ConvertTo-HtmlText $last.Name)</h2>"
         $link = if ($reports[$last.Name]) { " <a href=`"$($reports[$last.Name])`">Open its report</a>" }
-        $b += "<p>$($last.Group.Count) steps, $total min, $result.$link</p>"
+        $b += "<p>$($last.Group.Count) steps, $($minutes[$last.Name]) min, $result.$link</p>"
         if ($bad.Count) {
             $b += '<ul class="card rows">'
             foreach ($x in $bad) {
@@ -218,16 +219,14 @@ function Write-HistoryPage {
     }
     $b += '</div>'
 
-    # How long runs take (history.csv) and how many apps they update (trends.csv).
+    # How long runs take and how many apps they update (trends.csv).
     $nav['runs'] = 'Runs'
     $b += '<h2 id="runs">Runs</h2>'
-    $length = @($runs | ForEach-Object {
-        [pscustomobject]@{ Date = [datetime]$_.Name; Value = [math]::Round((($_.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1) } })
+    $length = @($runs | ForEach-Object { [pscustomobject]@{ Date = [datetime]$_.Name; Value = $minutes[$_.Name] } })
     $b += "<div class=`"charts`"><div class=`"card`"><h3>Run length (minutes)</h3>$(ConvertTo-SvgChart $length 'min')</div>"
-    $b += "<div class=`"card`"><h3>Where the time went (minutes per step, last 30 runs)</h3>$(ConvertTo-SvgStackedBars (Get-RunTimeByStep $rows))</div>"
+    $b += "<div class=`"card`"><h3>Where the time went (minutes per step, last 30 runs)</h3><p class=`"sub`">Steps can run side by side: together they can take longer than the run.</p>$(ConvertTo-SvgStackedBars (Get-RunTimeByStep $rows))</div>"
 
     # Measurements from trends.csv; a chart shows up once its measure has been recorded.
-    $trendRows = @(Get-TrendRows)
     $charts = @(
         @{ Section = 'runs'; Title = 'Apps updated per week'; Measures = @('Apps updated'); By = 'Measure'; Weekly = $true; Unit = 'apps' }
         @{ Section = 'health'; Title = 'Health score (0-100)'; Measures = @('Health score'); By = 'Measure'; Unit = '' }
@@ -316,10 +315,9 @@ function Write-HistoryPage {
             $b += "<tr class=`"month`" id=`"m-$month`"><th colspan=`"$($steps.Count + 3)`">$(& $monthName $month)$summary</th></tr>"
         }
         $byStep = @{}; foreach ($x in $r.Group) { $byStep[$x.Step] = $x }
-        $total = [math]::Round((($r.Group | ForEach-Object { [double]$_.Minutes } | Measure-Object -Sum).Sum), 1)
         $name = ConvertTo-HtmlText $r.Name
         if ($reports[$r.Name]) { $name = "<a href=`"$($reports[$r.Name])`">$name</a>" }
-        $b += "<tr><td>$name</td><td>$total</td><td>$($apps[$r.Name])</td>"
+        $b += "<tr><td>$name</td><td>$($minutes[$r.Name])</td><td>$($apps[$r.Name])</td>"
         foreach ($s in $steps) {
             $x = $byStep[$s]
             if (-not $x) { $b += '<td></td>'; continue }

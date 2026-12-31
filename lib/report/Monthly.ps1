@@ -36,7 +36,7 @@ function Get-MonthSummary([string]$Month, $History, $Trends, $Space, $Changes) {
         $s = @($_.Group | Sort-Object Run); [pscustomobject]@{ Measure = $s[0].Measure; Item = $s[0].Item; First = [double]$s[0].Value; Last = [double]$s[-1].Value }
     })
     @{
-        Month = $Month; Runs = $runs.Count; Minutes = [math]::Round((@($mine | ForEach-Object { [double]$_.Minutes }) | Measure-Object -Sum).Sum)
+        Month = $Month; Runs = $runs.Count; Minutes = [math]::Round(((Get-RunLengths $mine $monthTrends).Values | Measure-Object -Sum).Sum)
         OK = @($runs | Where-Object { (& $classOf $_) -eq 'ok' }).Count; Warned = @($runs | Where-Object { (& $classOf $_) -eq 'warn' }).Count
         Failed = @($runs | Where-Object { (& $classOf $_) -eq 'fail' }).Count; RunNames = @($runs | ForEach-Object Name)
         Problems = $problems; Updated = @($updated.Values); Added = $added; Removed = $removed; Drives = $drives; Health = $health; Wear = $wear

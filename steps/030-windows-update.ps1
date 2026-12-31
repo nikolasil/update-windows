@@ -3,6 +3,7 @@
 # 'Optional updates' lists them. Never restarts by itself.
 @{
     Name    = 'Windows Update'
+    Phase = 'update'; Anytime = $true; Locks = 'wua'   # searches at once; Wait-StepGate before it installs
     Timeout = 180
     Run     = {
         if (-not (Get-Module -ListAvailable PSWindowsUpdate)) {

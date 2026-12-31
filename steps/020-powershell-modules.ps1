@@ -2,6 +2,7 @@
 # Runs before Windows Update so PSWindowsUpdate is current when that step uses it.
 @{
     Name = 'PowerShell modules'
+    Phase = 'update'
     Run  = {
         $installed = @(Get-InstalledModule -ErrorAction SilentlyContinue)
         if (-not $installed.Count) { Set-StepNote 'none installed from the PowerShell Gallery'; return }

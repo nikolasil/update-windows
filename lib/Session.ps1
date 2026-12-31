@@ -143,7 +143,7 @@ function Get-DefaultSettings {
         MorningSummary           = 'changes'
         RetryOnNetworkError      = $true
         NetworkRetryDelaySeconds = 60
-        ParallelChecks           = 4
+        StepsAtOnce              = 0
         DisabledSteps            = @()
         ExtraSteps               = @()
         WingetExclude            = @()
@@ -233,6 +233,11 @@ function Read-Settings([string]$Path, [string]$LocalPath) {
         foreach ($k in $fromFile.Keys) {
             # Most are as they were: nothing to check.
             $value = $fromFile[$k]
+            # Until 1.11.0 only the checks ran side by side. One after another stays that, and so does a low number.
+            if ($k -eq 'ParallelChecks') {
+                if ($value -is [int] -and $value -ge 0 -and $value -lt 4 -and -not $fromFile.ContainsKey('StepsAtOnce')) { $settings.StepsAtOnce = [math]::Max(1, $value) }
+                continue
+            }
             if (($value -is [bool] -or $value -is [int] -or $value -is [string]) -and $value.Equals($settings[$k])) { continue }
             if (-not $settings.ContainsKey($k)) {
                 $near = Get-ClosestSettingName $k

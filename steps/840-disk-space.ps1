@@ -6,6 +6,7 @@
 #   the big games on it that would fit on another drive, with how to move them.
 @{
     Name    = 'Disk space report'
+    Phase = 'check'; Anytime = $true; After = 'Driver backup'; Locks = 'disk'
     Timeout = 30
     Parallel = $true
     When    = { $Settings.TrackFolderGrowth -or $Settings.LargeFolderReportBelowGB -gt 0 }

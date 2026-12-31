@@ -4,6 +4,7 @@
 # installed (they ship identical files on purpose) and this script's driver backups and OneDrive are left out. Files count as the same when their size and samples of their content match.
 @{
     Name    = 'Duplicate files'
+    Phase = 'check'; Anytime = $true; After = 'Driver backup'; Locks = 'disk'
     Heavy   = $true   # waits for a run on the charger (LightRunOnBattery)
     Timeout = 60
     When    = { $Settings.DuplicateFilesEveryDays -gt 0 }

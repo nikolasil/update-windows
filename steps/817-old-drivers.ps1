@@ -5,6 +5,7 @@
 # driver versions" removes the ones you tick.
 @{
     Name    = 'Old driver versions'
+    Phase = 'check'; Locks = 'servicing'
     Timeout = 20
     Run     = {
         $old = @(Select-OldDrivers @(Get-WindowsDriver -Online -ErrorAction Stop))

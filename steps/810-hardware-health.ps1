@@ -6,6 +6,7 @@
 # update-logs\Battery report\.
 @{
     Name = 'Disk and battery health'
+    Phase = 'check'; Anytime = $true; Locks = 'disk:shared'
     Parallel = $true
     Run  = {
         $notes = @()

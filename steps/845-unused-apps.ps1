@@ -5,6 +5,7 @@
 # UnusedAppsIgnore leaves apps out, and runtimes, shell extensions and anti-cheat services never show.
 @{
     Name = 'Unused apps'
+    Phase = 'check'
     Parallel = $true
     When = { $Settings.UnusedAppDays -gt 0 }
     Run  = {
