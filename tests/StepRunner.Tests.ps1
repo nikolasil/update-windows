@@ -238,7 +238,7 @@ Describe 'Stopping' {
         Set-Content $script @"
 . '$PSScriptRoot\TestSetup.ps1'
 Invoke-RunPlan @((New-PlanItem 'Sleeps' { [IO.File]::WriteAllText('$Notes\sleeps', `$PID); Start-Sleep 90 })
-                 (New-PlanItem 'Installs' { [IO.File]::WriteAllText('$Notes\installs', `$PID); cmd /c "ping -n 6 127.0.0.1 >nul & echo 1 >""$Notes\finished"""; [IO.File]::WriteAllText('$Notes\went on', '1'); Start-Sleep 60 })) 2
+                 (New-PlanItem 'Installs' { `$app = Start-Process ping.exe -ArgumentList '-n 90 127.0.0.1' -WindowStyle Hidden -PassThru; [IO.File]::WriteAllText('$Notes\open app', `$app.Id); [IO.File]::WriteAllText('$Notes\installs', `$PID); cmd /c "ping -n 6 127.0.0.1 >nul & echo 1 >""$Notes\finished"""; [IO.File]::WriteAllText('$Notes\went on', '1'); Start-Sleep 60 })) 2
 "@
         $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"" -WindowStyle Hidden -PassThru
         try {
@@ -246,10 +246,63 @@ Invoke-RunPlan @((New-PlanItem 'Sleeps' { [IO.File]::WriteAllText('$Notes\sleeps
         } finally { $p.Kill(); $p.WaitForExit() }
         Wait-Until { -not (Test-Alive (Get-Noted 'sleeps')) } 4 | Should -BeTrue
         Test-Alive (Get-Noted 'installs') | Should -BeTrue
+        # The app that the step opened stays open, and doesn't keep the step going.
         Wait-Until { -not (Test-Alive (Get-Noted 'installs')) } | Should -BeTrue
+        Test-Alive (Get-Noted 'open app') | Should -BeTrue
+        Stop-Process -Id (Get-Noted 'open app') -Force
         Test-Path "$Notes\finished" | Should -BeTrue
         Test-Path "$Notes\went on" | Should -BeFalse
         Get-ChildItem ([IO.Path]::GetTempPath()) -Filter "update-windows-tests-$($p.Id)-*" | Remove-Item -Recurse -Force
+    }
+}
+
+Describe 'When something odd happens' {
+    BeforeAll {
+        $RealRunner = ${function:New-StepRunner}
+        $StepRunnerField = { param($Runner, $Name) $Runner.GetType().GetField($Name, [Reflection.BindingFlags]'Instance, NonPublic').GetValue($Runner) }
+    }
+    It 'replaces a PowerShell that does not get ready for another step' {
+        $StepHelpersPath = Join-Path $TestTemp 'hangs the second time.ps1'
+        Set-Content $StepHelpersPath "`$f = '$Notes\ready ' + `$PID; if (Test-Path `$f) { Start-Sleep 600 } else { Set-Content `$f 1 }"
+        Mock New-StepRunner { $r = & $RealRunner $Plan $Slots; $r.StartSeconds = 6; $r }
+        Invoke-RunPlan @((New-FakeStep 'R1' { }), (New-FakeStep 'R2' { } @{ WaitsFor = 'R1' }), (New-FakeStep 'R3' { 'came' } @{ WaitsFor = 'R2' })) 2 6>&1 | Out-Null
+        $Run.Output['R3'] | Should -Be @('came')
+        Wait-Until { -not (Get-Workers).Count } | Should -BeTrue
+    }
+    It 'ends a step whose PATH gets longer than Windows allows' {
+        $was = $env:PATH; $Run.Settings.StepTimeouts = @{ 'Long 1' = 0.1; 'Long 2' = 0.1 }
+        $code = { $env:PATH += ';' + (@(foreach ($i in 1..200) { "C:\$Me$i" + 'x' * 90 }) -join ';'); Start-Sleep 1; 'done' }
+        try { Invoke-RunPlan @((New-PlanItem 'Long 1' $code @{ Variables = @{ Me = 'a' } }), (New-PlanItem 'Long 2' $code @{ Variables = @{ Me = 'b' } })) 2 6>&1 | Out-Null }
+        finally { $env:PATH = $was; $Run.Settings.StepTimeouts = @{} }
+        $Run.Results['Long 1'], $Run.Results['Long 2'] | Should -Be @('OK', 'OK')
+    }
+    It 'loses at most the step whose variables cannot be sent' {
+        $odd = New-Object Collections.Specialized.OrderedDictionary; $odd.Add('a', 1); $odd.Add('A', 2)
+        Invoke-RunPlan @((New-PlanItem 'Odd' { 'ran' } @{ Variables = @{ Odd = $odd } }), (New-PlanItem 'Even' { 'ran' })) 2 6>&1 | Out-Null
+        $Run.Results.Contains('Odd') | Should -BeTrue
+        $Run.Output['Even'] | Should -Be @('ran')
+    }
+    It 'runs two steps of one name one after another' {
+        Invoke-RunPlan @((New-PlanItem 'Twin' { "$PID" }), (New-PlanItem 'Twin' { "$PID" })) 2 6>&1 | Out-Null
+        $Run.Output['Twin'] | Should -Be @("$PID")
+    }
+    It 'does not count the time the PC slept with its clock going on' {
+        Mock New-StepRunner { $r = & $RealRunner $Plan $Slots; $r.StillSeconds = 2; $script:sleeper = $r; $r }
+        $Run.Settings.StepTimeouts = @{ 'Sleeper' = 0.09 }
+        try {
+            Invoke-RunPlan @((New-PlanItem 'Sleeper' { Start-Sleep 7 }), (New-PlanItem 'Short' { Start-Sleep 1 }), (New-PlanItem 'Wakes' { } @{ WaitsFor = 'Short' })) 3 {
+                param($s)
+                if ($s.Name -ne 'Wakes') { return }
+                $sync = & $StepRunnerField $script:sleeper 'sync'
+                [Threading.Monitor]::Enter($sync); try { Start-Sleep 4 } finally { [Threading.Monitor]::Exit($sync) }   # nothing here goes on
+            } 6>&1 | Out-Null
+        } finally { $Run.Settings.StepTimeouts = @{} }
+        $Run.Results['Sleeper'] | Should -Be 'OK'
+    }
+    It 'leaves no PowerShell behind when it ends as it begins' {
+        foreach ($i in 1..5) { $r = New-StepRunner @(New-PlanItem 'Early' { }) 4; $r.Begin(); $r.Dispose() }
+        Start-Sleep 3
+        Wait-Until { -not (Get-Workers).Count } 10 | Should -BeTrue
     }
 }
 

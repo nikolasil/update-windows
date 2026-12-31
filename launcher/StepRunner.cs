@@ -165,12 +165,18 @@ namespace UpdateWindowsApp
         // copied like that goes as PowerShell's own copy, with its properties.
         public static byte[] Pack(object value)
         {
-            value = Plain(value, 0);
             if (value == null) return new byte[0];
-            var memory = new MemoryStream();
-            memory.WriteByte(1);
-            try { new BinaryFormatter().Serialize(memory, value); return memory.ToArray(); }
-            catch (System.Runtime.Serialization.SerializationException) { }
+            // (Whatever goes wrong with an odd one costs no run: at worst the step it is for fails.)
+            try
+            {
+                var plain = Plain(value, 0);
+                if (plain == null) return new byte[0];
+                var memory = new MemoryStream();
+                memory.WriteByte(1);
+                new BinaryFormatter().Serialize(memory, plain);
+                return memory.ToArray();
+            }
+            catch (Exception) { }
             return new byte[] { 2 }.Concat(Encoding.UTF8.GetBytes(PSSerializer.Serialize(value, 4))).ToArray();
         }
         public static object Unpack(byte[] data)
@@ -217,13 +223,14 @@ namespace UpdateWindowsApp
         class Worker
         {
             public NamedPipeServerStream Pipe; public IntPtr Job, Process; public int Id;
-            public bool Connected, Idle; public Step Step;
+            public bool Connected, Idle; public Step Step; public double ReadyBy;   // ReadyBy: when it has to be ready for the next step
             public Task Exited; public readonly SemaphoreSlim Sending = new SemaphoreSlim(1);
         }
 
         // How long a worker may take to start (an antivirus looks at it first), and how often that may fail.
         public double StartSeconds = 90;
         public int StartTries = 3;
+        public double StillSeconds = 60;    // a longer time without a Tick was sleep
         public bool Gentle;                 // the steps give way to other programs
         public string Warning = "", Ignored = "", Progress = "";   // the patterns of lib\Runner.ps1
         public int WorkersStarted;
@@ -241,6 +248,7 @@ namespace UpdateWindowsApp
         Timer timer;
         int failures, echoing;
         bool stopping, broken, closed, saidDone;
+        double ticked;
         string why;
 
         // $code: this assembly's bytes, for the workers. $script: what runs a step ($StepScript in lib\Runner.ps1).
@@ -254,7 +262,7 @@ namespace UpdateWindowsApp
         {
             var s = new Step { Index = steps.Count, Name = name, WaitsFor = waitsFor ?? new string[0], Gate = gate ?? new string[0], Alone = alone, Usual = usual, Locks = NewLocks(), GateLocks = NewLocks() };
             if (locks != null) foreach (DictionaryEntry e in locks) s.Locks["" + e.Key] = !string.Equals("" + e.Value, "shared", StringComparison.OrdinalIgnoreCase);
-            steps.Add(s); byName[name] = s;
+            byName.Add(name, s); steps.Add(s);   // (two of one name can't be told apart: an error, and they run one after another)
         }
         static Dictionary<string, bool> NewLocks() { return new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); }
 
@@ -459,16 +467,21 @@ namespace UpdateWindowsApp
             lock (sync)
             {
                 if (closed) return;
-                double now = Native.Now();
+                double now = Native.Now(), gap = ticked > 0 ? now - ticked : 0;
+                ticked = now;
                 bool over = false;
                 foreach (var s in steps)
                 {
+                    // This program itself stood still: a PC that sleeps with its clock going on (Modern Standby). That is no working time.
+                    if (gap > StillSeconds && s.State == State.Running) s.Run.Paused += gap;
                     if (s.State == State.Waiting && s.NotBefore > 0 && now >= s.NotBefore) { s.NotBefore = 0; over = true; }
                     if (s.State != State.Running && s.State != State.AtGate) continue;
                     if (s.GiveUpAt >= 0) { if (now >= s.GiveUpAt) { workers.Remove(s.Worker); Finish(s, s.Worker); over = true; } }   // stuck inside Windows: left behind
                     else if (s.KillAt >= 0) { if (now >= s.KillAt) Kill(s); }
                     else if (s.State == State.Running && s.Run.Worked(now) >= s.Run.Minutes * 60) { s.Run.TimedOut = true; Kill(s); }
                 }
+                // One that doesn't get ready for another step: it goes, and a new one comes.
+                foreach (var w in workers.Where(w => w.Connected && !w.Idle && w.Step == null && now >= w.ReadyBy).ToList()) { workers.Remove(w); Close(w); over = true; }
                 if (over) Schedule();
             }
         }
@@ -485,7 +498,7 @@ namespace UpdateWindowsApp
             if (s.State != State.Running && s.State != State.AtGate) return;
             s.Run.End(Native.Now());
             s.Run.Held = s.Run.Error != null && !s.Run.TimedOut && !s.Run.Stopped && !stopping && steps.Any(t => t.State != State.Done && t != s && t.WaitsFor.Concat(t.Gate).Contains(s.Name, StringComparer.OrdinalIgnoreCase));
-            s.State = s.Run.Held ? State.Held : State.Done; s.Worker = null; w.Step = null;
+            s.State = s.Run.Held ? State.Held : State.Done; s.Worker = null; w.Step = null; w.ReadyBy = Native.Now() + StartSeconds;
             Say(new StepEvent { Kind = "end", Name = s.Name, Run = s.Run });
         }
 
@@ -507,7 +520,7 @@ namespace UpdateWindowsApp
             lock (sync)
             {
                 failures = 0;
-                if (!closed && workers.Contains(w)) { w.Connected = w.Idle = true; Staff(); }
+                if (!closed && workers.Contains(w)) { w.Connected = w.Idle = true; Staff(); } else Close(w);   // (the run ended meanwhile)
             }
             try
             {
@@ -516,6 +529,7 @@ namespace UpdateWindowsApp
             catch (IOException) { }
             catch (ObjectDisposedException) { }
             catch (OperationCanceledException) { }
+            catch (Exception) { lock (sync) if (w.Step != null) Native.TerminateJobObject(w.Job, 1); }   // nobody hears its step any more: it fails, and nothing of it goes on beside the others
             uint exit = await Gone(w).ConfigureAwait(false);
             lock (sync)
             {
@@ -614,7 +628,11 @@ namespace UpdateWindowsApp
                     {
                         if (s == null) return;
                         s.Run.Error = Frames.ReadText(r);
-                        for (int n = r.ReadInt32(); n > 0; n--) TakeOver(r.ReadString(), Frames.ReadText(r), Frames.ReadText(r));
+                        for (int n = r.ReadInt32(); n > 0; n--)
+                        {
+                            string name = r.ReadString(), old = Frames.ReadText(r), value = Frames.ReadText(r);
+                            try { TakeOver(name, old, value); } catch (ArgumentException) { }   // longer than Windows allows: it stays as it was
+                        }
                         Finish(s, w);
                         Schedule();
                     }
@@ -697,7 +715,7 @@ namespace UpdateWindowsApp
             gone = true;
             // The run is gone. A program that the step has started (an installer) isn't cut off from this PowerShell: it may
             // finish. The step itself doesn't go on after that.
-            if (busy) Native.WaitForChildren(TimeSpan.FromMinutes(30));
+            if (busy) Native.WaitForLastChild(TimeSpan.FromMinutes(30));
             Native.End();
         }
 
@@ -913,16 +931,22 @@ namespace UpdateWindowsApp
             finally { Marshal.FreeHGlobal(data); }
         }
 
-        // Until the programs that this process itself has started have ended.
-        public static void WaitForChildren(TimeSpan most)
+        // Until the program that this process waits for has ended: the last one it started. (Not the others: the apps that a
+        // step started stay open, and the step would go on meanwhile.)
+        public static void WaitForLastChild(TimeSpan most)
         {
-            int me = System.Diagnostics.Process.GetCurrentProcess().Id;
-            var until = DateTime.UtcNow + most;
-            foreach (var child in Processes().Where(p => p.Parent == me && !IsConsole(p.File)))
+            using (var own = System.Diagnostics.Process.GetCurrentProcess())
             {
-                try { using (var p = System.Diagnostics.Process.GetProcessById(child.Id)) p.WaitForExit((int)Math.Max(0, (until - DateTime.UtcNow).TotalMilliseconds)); }
-                catch (ArgumentException) { }        // ended already
-                catch (Win32Exception) { }
+                System.Diagnostics.Process last = null;
+                var started = own.StartTime;   // (an older one has a parent that is long gone, and had this id)
+                foreach (var child in Processes().Where(p => p.Parent == own.Id && !IsConsole(p.File)))
+                {
+                    try { var p = System.Diagnostics.Process.GetProcessById(child.Id); if (p.StartTime >= started) { last = p; started = p.StartTime; } }
+                    catch (ArgumentException) { }            // ended already
+                    catch (InvalidOperationException) { }
+                    catch (Win32Exception) { }
+                }
+                try { if (last != null) last.WaitForExit((int)most.TotalMilliseconds); } catch (Win32Exception) { }
             }
         }
 
