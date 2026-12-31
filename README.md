@@ -214,6 +214,10 @@ A double-click opens the last report. The panel has:
 
 It runs without admin rights; what needs them asks for them. The arrow keys, Tab and Enter work in it.
 
+The icon is `Update Windows.exe` itself, without PowerShell, so it needs little memory: about {MB} MB, and more once the
+panel was opened. A copy without that program (one made with git) builds it when the icon first starts, with the
+compiler that comes with Windows, and again when its files changed.
+
 ## Settings
 
 **Settings** (or `settings.cmd`) opens every setting, in sections at the left, each with what it does, what its
@@ -351,8 +355,8 @@ and `-Doctor` show it.
 
 - **An installed copy** looks for a newer release at each run, downloads its installer to its own folder in Program
   Files, compares it with the checksum GitHub lists, and installs it when the run is over. A tray icon that is
-  running starts again as the new version, and Home says that it's new. When installing fails, the version before is
-  put back, and Home says so (`update-logs\installer.log` has the details).
+  running starts again as the new version right away, and Home says that it's new. When installing fails, the version
+  before is put back, and Home says so (`update-logs\installer.log` has the details).
 - **A git clone** is pulled instead, when none of its files were changed; it's used from the next run.
 
 To take a release back, delete it on GitHub but keep its tag, and raise `VERSION` for the next one: otherwise the next
@@ -377,11 +381,11 @@ Setup 6.7).
 | `lib\Settings.ps1`, `lib\SettingsWindow.ps1` | Checking and saving settings; the settings page (or window, opened by itself). |
 | `lib\Menu.ps1`, `lib\MenuWindows.ps1` | The menu, and its windows. |
 | `lib\RunWindow.ps1` | The window that shows a run, and the one that shows a command's output. |
-| `launcher\` | `Update Windows.exe`: starts it without a terminal and shows a spinner at once. `installer\Build-Launcher.ps1` builds it; a git copy works without it, but a terminal then shows for a moment. |
+| `launcher\` | `Update Windows.exe` (C#): starts it without a terminal and shows a spinner at once (`Launcher.cs`), and is the tray icon with its panel (the other files). `installer\Build-Launcher.ps1` builds it; a git copy works without it, but a terminal then shows for a moment, and the tray icon builds it. |
 | `lib\Ui.ps1` | The windows' look: colours, control styles, messages, and helpers to build a window with (how to use them is at its top). |
 | `lib\WarmUp.ps1` | Two threads that read scripts and load WPF ahead of `update.ps1`, so windows open sooner. |
 | `lib\Theme.ps1` | Whether Windows uses the dark theme. |
-| `lib\Tray.ps1` | The tray icon, and the desktop and sign-in shortcuts. |
+| `lib\Tray.ps1` | Starting the tray icon, and the desktop and sign-in shortcuts. |
 | `lib\FirstStart.ps1` | The page shown the first time. |
 | `VERSION`, `CHANGELOG.md`, `installer\` | The version, what changed, and the installer: its script, building, testing and publishing it. |
 | `lib\Logging.ps1` | Log files and the end-of-run summary. |

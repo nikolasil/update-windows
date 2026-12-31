@@ -618,6 +618,48 @@ function Show-TrayIcon([string]$Root, [string]$LockName = 'Local\UpdateWindowsTr
 }
 $script:TrayState = $null
 
+# ----- Starting the icon (update.ps1 -Tray) -----
+
+# What "Update Windows.exe" is built from in $Root (Stale in launcher\Launcher.cs looks at the same files); nothing in
+# an installed copy.
+function Get-LauncherSource([string]$Root) {
+    if ((Test-Installed $Root) -or -not (Test-Path -LiteralPath (Join-Path $Root 'launcher'))) { return }
+    Get-ChildItem -LiteralPath (Join-Path $Root 'launcher') -File
+    foreach ($f in 'Colors.csv', 'Styles.xaml', 'app.ico') { Get-Item -LiteralPath (Join-Path $Root "lib\$f") }
+}
+
+# Builds the program in a git copy that has none, or an older one than its files. Throws when that doesn't work.
+function Update-Launcher([string]$Root) {
+    $exe = Join-Path $Root $LauncherName
+    $newest = Get-LauncherSource $Root | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+    $now = Get-Item -LiteralPath $exe -ErrorAction SilentlyContinue
+    if ($now -and (-not $newest -or $newest.LastWriteTimeUtc -le $now.LastWriteTimeUtc)) { return }
+    if (-not $newest) { throw "$LauncherName is missing. Install Update Windows again." }
+    $dir = Join-Path ([IO.Path]::GetTempPath()) "update-windows-build-$PID-$(Get-Random)"
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    try {
+        $new = Join-Path $dir $LauncherName
+        $said = New-Object 'System.Collections.Generic.List[string]'
+        try { & (Join-Path $Root 'installer\Build-Launcher.ps1') -Out $new | ForEach-Object { $said.Add("$_") } } catch { throw "$_`n$($said | Select-Object -First 1)".Trim() }
+        # Never older than its files, whatever their dates say: it would be built at each start.
+        $built = Get-Item -LiteralPath $new
+        if ($built.LastWriteTimeUtc -lt $newest.LastWriteTimeUtc) { $built.LastWriteTimeUtc = $newest.LastWriteTimeUtc }
+        # The one there may be running: that can't be overwritten or deleted, but moved.
+        Remove-Item -Path (Join-Path ([Management.Automation.WildcardPattern]::Escape($Root)) 'Update Windows.old-*.exe') -Force -ErrorAction SilentlyContinue
+        if ($now) { Move-Item -LiteralPath $exe -Destination (Join-Path $Root "Update Windows.old-$(Get-Random).exe") -ErrorAction Stop }
+        Move-Item -LiteralPath $new -Destination $exe -ErrorAction Stop
+    } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# Starts the icon by the clock: "Update Windows.exe" is it (launcher\Tray.cs). Older versions' icons, and shortcuts from
+# before a git copy had that program, come this way.
+function Start-TrayIcon([string]$Root) {
+    try {
+        Update-Launcher $Root
+        Start-Process (Join-Path $Root $LauncherName) -ArgumentList '-Tray' -WorkingDirectory $Root -ErrorAction Stop
+    } catch { [void](Show-Message @("The icon by the clock can't be started.`n`n$_", 'Update Windows', 'OK', 'Warning')) }
+}
+
 # ----- Shortcuts -----
 
 # Shared: on every user's desktop, where the installers before 1.2.0 put it.

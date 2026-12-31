@@ -14,6 +14,7 @@ function Invoke-Setup([string]$File, [string]$Log, [string[]]$More) {
     $p.ExitCode
 }
 function Get-Entry { Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { "$($_.DisplayName)" -eq 'Update Windows' } }
+function Get-Icons { @(Get-CimInstance Win32_Process -Filter "Name = 'Update Windows.exe' OR Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like "*$app\*" -and "$($_.CommandLine)" -match ' -Tray\b' }) }
 function Invoke-App([string[]]$Options) { (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$app\update.ps1" @Options *>&1 | Out-String) }
 
 Add-Type -Namespace Test -Name Windows -MemberDefinition @'
@@ -132,6 +133,12 @@ Set-Theme 1
 # An update that can't be finished leaves the version before as it was.
 function Test-Whole { (Get-Content "$app\VERSION") -eq '0.0.1' -and (Test-Path "$app\Update Windows.exe") -and (Test-Path "$app\lib\Mark.ps1") -and (Test-Path "$app\steps\005-self-update.ps1") -and -not (Test-Path "$app\previous*") }
 Set-Content "$app\VERSION" '0.0.1'; Set-Content "$app\lib\Mark.ps1" '# of the version before'
+# The icon by the clock runs meanwhile, as on every PC that has it.
+[void](Start-Process "$app\Update Windows.exe" -ArgumentList '-Tray')
+Start-Sleep -Seconds 5
+$icon = @(Get-Icons)
+Assert-That 'the icon by the clock is one process, of the program itself' ($icon.Count -eq 1 -and $icon[0].Name -eq 'Update Windows.exe')
+if ($icon.Count) { Write-Host "       (the icon takes $([math]::Round((Get-Process -Id $icon[0].ProcessId).WorkingSet64 / 1MB)) MB)" }
 $held = [IO.File]::Open("$app\README.md", 'Open', 'Read', 'None')
 Assert-That 'stops when a file is in use' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\held.log") -ne 0)
 $held.Dispose()
@@ -140,11 +147,14 @@ Assert-That 'and the version before is whole' (Test-Whole)
 Remove-Item "$app\installed.txt"; New-Item -ItemType Directory "$app\installed.txt\x" -Force | Out-Null
 Assert-That 'stops when copying fails' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\broken.log") -ne 0)
 Assert-That 'and puts the version before back' (Test-Whole)
+Assert-That 'with its icon still there' (@(Get-Icons).Count -eq 1 -and @(Get-Icons)[0].ProcessId -eq $icon[0].ProcessId)
 Remove-Item "$app\installed.txt" -Recurse -Force
 New-Item -ItemType Directory "$app\updates" -Force | Out-Null; Set-Content "$app\updates\UpdateWindows-Setup-99.0.0.exe" 'x'
 
 Assert-That 'installs' ((Invoke-Setup $Setup "$env:RUNNER_TEMP\install.log") -eq 0)
 Assert-That 'cleans up after itself' (-not (Test-Path "$app\previous*") -and -not (Test-Path "$app\updates") -and -not (Test-Path "$app\lib\Mark.ps1"))
+foreach ($i in 1..20) { $new = @(Get-Icons); if ($new.Count -eq 1) { break }; Start-Sleep -Milliseconds 500 }
+Assert-That 'the icon by the clock started again as the new version' ($new.Count -eq 1 -and $new[0].Name -eq 'Update Windows.exe' -and $new[0].ProcessId -ne $icon[0].ProcessId)
 Assert-That "is version $version" ((Get-Content "$app\VERSION" -TotalCount 1).Trim() -eq $version)
 Assert-That 'is listed in Windows'' apps with its version' ((Get-Entry).DisplayVersion -eq $version)
 Assert-That 'is in the Start menu' (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Update Windows.lnk")
@@ -239,6 +249,8 @@ foreach ($i in 1..60) { $open = @([Test.Windows]::Visible() | Where-Object { $_ 
 Assert-That 'and opens again when asked to' ($open -ge 2)   # the one from before, and the new one
 Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like '*-Window*Dashboard*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 [void]$running.WaitForExit(15000)
+$last = @(Get-Icons)
+Assert-That 'the icon by the clock is the new one again, and nothing of the version before stays' ($last.Count -eq 1 -and $last[0].Name -eq 'Update Windows.exe' -and $last[0].ProcessId -ne $new[0].ProcessId -and -not (Test-Path "$app\previous*"))
 Assert-That 'the version is the new one' ((Get-Content "$app\VERSION" -TotalCount 1).Trim() -eq $version)
 Assert-That 'steps of your own stay' (Test-Path "$app\my-steps\145-asks.ps1")
 Assert-That 'files the new version lacks are gone' (-not (Test-Path "$app\lib\Gone.ps1"))
@@ -264,7 +276,8 @@ $code = Invoke-Setup "$app\unins000.exe" "$env:RUNNER_TEMP\uninstall.log"
 foreach ($i in 1..60) { if (-not (Test-Path "$app\unins000.exe")) { break }; Start-Sleep 1 }   # it finishes in a copy of itself
 Assert-That 'uninstalls' ($code -eq 0)
 Assert-That 'and closes its windows' (-not @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" | Where-Object { "$($_.CommandLine)" -like "*$app\update.ps1*" }).Count)
-Assert-That 'the program is gone, and steps of your own stay' (-not (Test-Path "$app\update.ps1") -and (Test-Path "$app\my-steps\145-asks.ps1"))
+Assert-That 'and the icon by the clock' (-not @(Get-Icons).Count)
+Assert-That 'the program is gone, and steps of your own stay' (-not (Test-Path "$app\update.ps1") -and -not (Test-Path "$app\Update Windows.exe") -and (Test-Path "$app\my-steps\145-asks.ps1"))
 Assert-That 'and so are the schedule and the Start menu entry' (-not (Get-ScheduledTask -TaskName 'Update Windows*' -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Update Windows.lnk") -and -not (Get-Entry))
 Assert-That 'settings and reports are kept' (Test-Path "$data\update-logs\history.csv")
 if ($failed) {

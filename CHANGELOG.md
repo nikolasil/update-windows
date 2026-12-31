@@ -3,6 +3,13 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.8.0
+
+- **The icon by the clock takes about {MB} MB of memory instead of 160 MB**: it's a small program of its own now, no
+  longer PowerShell. It looks and works the same. (Opening its panel takes more, as before.) Windows may put the icon
+  behind the arrow by the clock, as it's a new program to it: drag it back once.
+- **After an update the icon is the new version at once**, instead of within 20 seconds.
+
 ## 1.7.0
 
 - **Settings from the tray icon** open in the main window that is open already, not in a second one.

@@ -83,7 +83,7 @@ Name: "{autoprograms}\Update Windows"; Filename: "{app}\Update Windows.exe"; Wor
 ; (The desktop shortcut is asked for in the program: the first page, and This tool.)
 
 [Run]
-; The schedule and shortcuts an older version made start it the new way.
+; The schedule and shortcuts an older version made start it the new way, and the icon by the clock starts again.
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\update.ps1"" -AfterInstall"; Flags: runhidden waituntilterminated
 ; /OPENAFTER=1: from the main window's "Check for a new version".
 Filename: "{app}\Update Windows.exe"; Flags: nowait; Check: OpenAfter
@@ -203,7 +203,8 @@ begin
     Names.CommaText := Files;
     for I := 0 to Names.Count - 1 do
       if FileExists(Previous + '\' + Names[I]) then begin
-        DeleteFile(AppDir + '\' + Names[I]);
+        { The new one may be running already (the icon by the clock): out of the way then, until the next update. }
+        if FileExists(AppDir + '\' + Names[I]) and not DeleteFile(AppDir + '\' + Names[I]) then RenameFile(AppDir + '\' + Names[I], Previous + '\new-' + Names[I]);
         if not MoveWithPatience(Previous + '\' + Names[I], AppDir + '\' + Names[I]) then Log('Could not put back ' + Names[I]);
       end;
   finally
@@ -214,9 +215,9 @@ begin
   Previous := '';
 end;
 
-{ Moves the files of the version before aside. (A running program can't be overwritten but can be moved: a
-  scheduled run waits in Update Windows.exe while it starts this installer.) Until the new ones are all there,
-  PutBack can undo it. This also takes away the files a newer version no longer has. }
+{ Moves the files of the version before aside. (A running program can't be overwritten but can be moved: the icon by
+  the clock is one, and a scheduled run waits in Update Windows.exe while it starts this installer.) Until the new
+  ones are all there, PutBack can undo it. This also takes away the files a newer version no longer has. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Names: TStringList;
@@ -262,6 +263,21 @@ begin
   end;
 end;
 
+{ Deletes a folder with a version before, and waits up to 5 seconds for it: the icon by the clock runs from it until it
+  has started again as the new version (-AfterInstall, just before this, told it to). }
+procedure DeletePrevious(Folder: String);
+var
+  I: Integer;
+begin
+  DelTree(Folder, True, True, True);
+  for I := 1 to 20 do begin
+    if not DirExists(Folder) then exit;
+    Sleep(250);
+    DelTree(Folder, True, True, True);
+  end;
+  Log('Still in use, the next update deletes it: ' + Folder);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Found: TFindRec;
@@ -273,7 +289,7 @@ begin
   if FindFirst(AppDir + '\previous*', Found) then
     try
       repeat
-        if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then DelTree(AppDir + '\' + Found.Name, True, True, True);
+        if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then DeletePrevious(AppDir + '\' + Found.Name);
       until not FindNext(Found);
     finally
       FindClose(Found);

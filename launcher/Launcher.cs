@@ -5,6 +5,8 @@
 // The spinner goes away when update.ps1's first window is on the screen (it sets the event it gets with
 // -Splash, see Close-Splash in lib\Ui.ps1), when a main window that was open already shows what was asked for, or
 // when update.ps1 ends without a window.
+//
+// With -Tray it is the icon by the clock itself (Tray.cs), without PowerShell.
 
 using System;
 using System.Collections.Generic;
@@ -30,7 +32,7 @@ using Microsoft.Win32;
 static class Launcher
 {
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
-    [DllImport("shell32.dll")] static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);
+    [DllImport("shell32.dll")] internal static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);
 
     static readonly string[] NoAdmin = { "-List", "-Settings", "-EditSettings", "-MorningSummary", "-Tray", "-Doctor" };
     static readonly string[] NoWindow = { "-Unattended", "-Tray", "-MorningSummary", "-Quiet", "-AfterInstall" };
@@ -41,8 +43,28 @@ static class Launcher
         return false;
     }
 
+    // Whether this program is older than the files it's built from, in a git copy: update.ps1 -Tray builds it then. (The
+    // same files as Get-LauncherSource in lib\Tray.ps1. An installed copy has none of them to build with.)
+    internal static bool Stale(string root, string exe)
+    {
+        if (File.Exists(Path.Combine(root, "installed.txt")) || !Directory.Exists(Path.Combine(root, "launcher"))) return false;
+        DateTime built = File.GetLastWriteTimeUtc(exe);
+        foreach (string f in Directory.GetFiles(Path.Combine(root, "launcher"))) if (File.GetLastWriteTimeUtc(f) > built) return true;
+        foreach (string f in new[] { "Colors.csv", "Styles.xaml", "app.ico" }) if (File.GetLastWriteTimeUtc(Path.Combine(root, "lib", f)) > built) return true;
+        return false;
+    }
+
     [STAThread]
     static int Main(string[] args)
+    {
+        // Apart from the rest, so that the icon loads nothing of it.
+        string root = UpdateWindowsApp.App.Root;
+        if (Has(args, new[] { "-Tray" }) && File.Exists(Path.Combine(root, "update.ps1")) && !Stale(root, Path.Combine(root, UpdateWindowsApp.App.Name + ".exe")))
+            return UpdateWindowsApp.Tray.Run(@"Local\UpdateWindowsTray");
+        return Open(args);
+    }
+
+    static int Open(string[] args)
     {
         string script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "update.ps1");
         if (!File.Exists(script))

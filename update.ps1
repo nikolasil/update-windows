@@ -32,7 +32,7 @@ param(
     [switch]$Uninstall,
     [switch]$Unattended,
     [switch]$MorningSummary,  # used by scheduled runs: show the last run's results once someone is back
-    [switch]$Tray,            # the status icon by the clock (tray.cmd)
+    [switch]$Tray,            # the status icon by the clock (tray.cmd): "Update Windows.exe" is it, built first if need be
     [switch]$Doctor,          # quick checks of what runs depend on (winget, internet, schedule, ...)
     [string]$Link,            # an update-windows: link (the report's Go back links)
     [switch]$Quiet,           # with -Uninstall: don't ask, and leave the logs (the installer's uninstaller)
@@ -120,7 +120,7 @@ if ($MorningSummary) {
     exit
 }
 if ($Tray) {
-    Show-TrayIcon $PSScriptRoot
+    Start-TrayIcon $PSScriptRoot
     exit
 }
 
