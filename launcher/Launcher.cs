@@ -49,8 +49,8 @@ static class Launcher
     {
         if (File.Exists(Path.Combine(root, "installed.txt")) || !Directory.Exists(Path.Combine(root, "launcher"))) return false;
         DateTime built = File.GetLastWriteTimeUtc(exe);
-        foreach (string f in Directory.GetFiles(Path.Combine(root, "launcher"))) if (File.GetLastWriteTimeUtc(f) > built) return true;
-        foreach (string f in new[] { "Colors.csv", "Styles.xaml", "app.ico" }) if (File.GetLastWriteTimeUtc(Path.Combine(root, "lib", f)) > built) return true;
+        foreach (string f in Directory.GetFiles(Path.Combine(root, "launcher"), "*.cs")) if (File.GetLastWriteTimeUtc(f) > built) return true;
+        foreach (string f in new[] { @"launcher\app.manifest", @"lib\Colors.csv", @"lib\Styles.xaml", @"lib\app.ico" }) if (File.GetLastWriteTimeUtc(Path.Combine(root, f)) > built) return true;
         return false;
     }
 
@@ -59,7 +59,10 @@ static class Launcher
     {
         // Apart from the rest, so that the icon loads nothing of it.
         string root = UpdateWindowsApp.App.Root;
-        if (Has(args, new[] { "-Tray" }) && File.Exists(Path.Combine(root, "update.ps1")) && !Stale(root, Path.Combine(root, UpdateWindowsApp.App.Name + ".exe")))
+        // update.ps1 -Tray starts it with this set: it has looked already whether the program is old, so never back to it.
+        bool looked = Environment.GetEnvironmentVariable("UPDATE_WINDOWS_TRAY") != null;
+        Environment.SetEnvironmentVariable("UPDATE_WINDOWS_TRAY", null);   // not for what this starts
+        if (Has(args, new[] { "-Tray" }) && File.Exists(Path.Combine(root, "update.ps1")) && (looked || !Stale(root, Path.Combine(root, UpdateWindowsApp.App.Name + ".exe"))))
             return UpdateWindowsApp.Tray.Run(@"Local\UpdateWindowsTray");
         return Open(args);
     }

@@ -81,7 +81,7 @@ Describe 'Shortcuts' {
         Mock Start-Process { }
         Mock Test-IsAdmin { $true }
         Open-AsUser 'C:\a b\t.lnk'
-        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'explorer.exe' -and "$ArgumentList" -eq '"C:\a b\t.lnk"' }
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq "$env:SystemRoot\explorer.exe" -and "$ArgumentList" -eq '"C:\a b\t.lnk"' }
         Mock Test-IsAdmin { $false }
         Open-AsUser 'C:\a b\t.lnk'
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'C:\a b\t.lnk' }

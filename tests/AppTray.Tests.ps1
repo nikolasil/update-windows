@@ -153,6 +153,34 @@ Describe 'Starting the icon by the clock' {
         Should -Invoke Show-Message -Times 1 -Exactly
         Get-Content $exe | Should -Be 'x'
     }
+    It 'starts the one there when a newer one cannot be built' {
+        Start-TrayIcon $copy
+        Set-Content "$copy\launcher\Tray.cs" 'not C#'
+        (Get-Item "$copy\launcher\Tray.cs").LastWriteTimeUtc = [datetime]::UtcNow.AddDays(1)
+        Start-TrayIcon $copy
+        Should -Invoke Start-Process -Times 2 -Exactly
+        Should -Invoke Show-Message -Times 0 -Exactly
+    }
+    It 'never goes round in circles with a program that comes back' {
+        Mock Start-Process { $script:mark = $env:UPDATE_WINDOWS_TRAY }
+        Mock Update-Launcher { }
+        Start-TrayIcon $copy
+        $script:mark | Should -Be '1'
+        $env:UPDATE_WINDOWS_TRAY | Should -BeNullOrEmpty
+        $env:UPDATE_WINDOWS_TRAY = '1'   # it came back: built again, whatever the dates say
+        Start-TrayIcon $copy
+        $script:mark | Should -Be '2'
+        Should -Invoke Update-Launcher -Times 1 -Exactly -ParameterFilter { $Force }
+        $env:UPDATE_WINDOWS_TRAY = '2'
+        Start-TrayIcon $copy
+        Should -Invoke Start-Process -Times 2 -Exactly
+        Should -Invoke Show-Message -Times 1 -Exactly
+        # A file that has nothing to do with it doesn't count, on either side.
+        [IO.File]::WriteAllText("$copy\launcher\desktop.ini", 'x'); (Get-Item "$copy\launcher\desktop.ini").Attributes = 'Hidden'
+        @(Get-LauncherSource $copy).Name | Should -Not -Contain 'desktop.ini'
+        Set-Content $exe 'x'; (Get-Item $exe).LastWriteTimeUtc = [datetime]::UtcNow.AddHours(1); (Get-Item "$copy\launcher\desktop.ini" -Force).LastWriteTimeUtc = [datetime]::UtcNow.AddHours(2)
+        Test-Stale | Should -BeFalse
+    }
     It 'builds nothing in an installed copy' {
         Set-Content "$copy\installed.txt" 'x'
         Start-TrayIcon $copy

@@ -68,7 +68,7 @@ function Start-App([string]$Root, [string[]]$Options) {
 # Opens a file, shortcut or address the way a double-click does. From an administrator's window, what it starts
 # would be administrator too; the desktop (explorer.exe) starts it as you.
 function Open-AsUser([string]$Path) {
-    if (Test-IsAdmin) { Start-Process explorer.exe -ArgumentList "`"$Path`"" } else { Start-Process $Path }
+    if (Test-IsAdmin) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$Path`"" } else { Start-Process $Path }
 }
 
 # Opens a page this tool wrote. Only a page: where it is comes from files that any program of yours can change, and

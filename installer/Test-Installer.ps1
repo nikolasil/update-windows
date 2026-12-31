@@ -280,6 +280,19 @@ Assert-That 'and the icon by the clock' (-not @(Get-Icons).Count)
 Assert-That 'the program is gone, and steps of your own stay' (-not (Test-Path "$app\update.ps1") -and -not (Test-Path "$app\Update Windows.exe") -and (Test-Path "$app\my-steps\145-asks.ps1"))
 Assert-That 'and so are the schedule and the Start menu entry' (-not (Get-ScheduledTask -TaskName 'Update Windows*' -ErrorAction SilentlyContinue) -and -not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Update Windows.lnk") -and -not (Get-Entry))
 Assert-That 'settings and reports are kept' (Test-Path "$data\update-logs\history.csv")
+
+# From 1.6.0, whose icon by the clock was PowerShell: the last version that had it so.
+$old = "$env:RUNNER_TEMP\UpdateWindows-Setup-1.6.0.exe"
+Invoke-WebRequest 'https://github.com/nikolasil/update-windows/releases/download/v1.6.0/UpdateWindows-Setup-1.6.0.exe' -OutFile $old -UseBasicParsing
+if ((Get-FileHash $old).Hash -ne '28A81E69986313559F01D307C7150556086C7BA7132203FD5FB00C736730973C') { throw 'The installer of 1.6.0 is not the one published.' }
+[void](Invoke-Setup $old "$env:RUNNER_TEMP\old.log")
+[void](Start-Process "$app\Update Windows.exe" -ArgumentList '-Tray')
+foreach ($i in 1..40) { $icon = @(Get-Icons | Where-Object { $_.Name -eq 'powershell.exe' }); if ($icon.Count) { break }; Start-Sleep -Milliseconds 500 }
+Start-Sleep -Seconds 10   # it has read its version by then
+[void](Invoke-Setup $Setup "$env:RUNNER_TEMP\from-old.log")
+foreach ($i in 1..90) { $new = @(Get-Icons); if ($new.Count -eq 1 -and $new[0].Name -eq 'Update Windows.exe') { break }; Start-Sleep -Milliseconds 500 }
+Assert-That 'updated from 1.6.0, its PowerShell icon makes way for the new one' ($icon.Count -eq 1 -and $new.Count -eq 1 -and $new[0].Name -eq 'Update Windows.exe')
+Assert-That 'which goes with the program too' ((Invoke-Setup "$app\unins000.exe" "$env:RUNNER_TEMP\uninstall2.log") -eq 0 -and -not @(Get-Icons).Count)
 if ($failed) {
     Write-Host $list; Write-Host $doctor
     Get-ChildItem "$data\update-logs\Full run" -Recurse -Filter *.log | Sort-Object Name | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 80 }

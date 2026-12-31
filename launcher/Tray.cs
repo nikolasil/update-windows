@@ -70,12 +70,14 @@ namespace UpdateWindowsApp
             if (!Going()) { Tip("No run is going on."); return; }
             RunProgress p = Read(false).Progress;
             string now = p == null ? "" : "It's on " + Words.Progress(p, DateTime.Now) + ". ";
+            bool was = asking;   // asked a second time while the first question is open
             asking = true;
             try
             {
                 if (!Ask("Stop the run?\n\n" + now + "That step is stopped where it is, so what it was installing may be half done, and the steps after it are not run. What is already updated stays. Run it again later for the rest.", "Stop the run")) return;
             }
-            finally { asking = false; }
+            finally { asking = was; }
+            if (!Going()) { Tip("No run is going on."); return; }   // it ended meanwhile
             AskToStop();
             Tip("Stopping the run. Its window says when it's done; the report lists what was stopped.");
         }
@@ -89,11 +91,11 @@ namespace UpdateWindowsApp
         [MethodImpl(MethodImplOptions.NoInlining)]
         static void ClosePanel() { panel.Close(); }
         [MethodImpl(MethodImplOptions.NoInlining)]
-        static void FillPanel(Status s) { panel.Fill(s); panel.Refresh(); }
+        static void FillPanel(Status s) { panel.Fill(s); panel.Refresh(); panel.HideIfBehind(); }
 
         // Pressing the button on the icon while the panel is open already closes it (it's a click elsewhere).
         [MethodImpl(MethodImplOptions.NoInlining)]
-        static bool JustHidden() { return (DateTime.UtcNow - panel.HiddenAt).TotalMilliseconds < 300; }
+        static bool JustHidden() { double ms = (DateTime.UtcNow - panel.HiddenAt).TotalMilliseconds; return ms >= 0 && ms < 300; }   // (below 0: the clock was put back)
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         static void ShowPanel()
@@ -157,15 +159,38 @@ namespace UpdateWindowsApp
             if (open) FillPanel(s);
             int wait = open ? Fast : Slow;
             if (timer.Interval != wait) timer.Interval = wait;
+            if (icon.Visible && !There()) { icon.Visible = false; icon.Visible = true; }
         }
 
-        // told: by the installer, which waits for this program to end. Otherwise not while its panel is being looked at.
+        // Whether the taskbar has the icon. One that is busy, as at sign-in, may not take it, and NotifyIcon doesn't notice.
+        // (Changes nothing: a change without anything to change fails when there is no such icon.)
+        static bool There()
+        {
+            const BindingFlags own = BindingFlags.Instance | BindingFlags.NonPublic;
+            var d = new IconData();
+            d.Size = Marshal.SizeOf(typeof(IconData));
+            d.Window = ((NativeWindow)typeof(NotifyIcon).GetField("window", own).GetValue(icon)).Handle;
+            d.Id = (int)typeof(NotifyIcon).GetField("id", own).GetValue(icon);
+            return Shell_NotifyIcon(1, ref d);
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIcon(int message, ref IconData data);
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct IconData
+        {
+            public int Size; public IntPtr Window; public int Id, Flags, Message; public IntPtr Icon;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Tip; public int State, Mask;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string Info; public int Version;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string Title; public int InfoFlags; public Guid Guid; public IntPtr Balloon;
+        }
+
+        // told: by the installer, which waits for this program to end, also when it put the same version there again.
+        // Otherwise not while its panel is being looked at.
         static void Look(bool told)
         {
             try
             {
-                if (!asking && (told || panel == null || !PanelShows()) && Updated(version)) { again = true; Application.ExitThread(); return; }
-                if (!told) Update();
+                if (!asking && (told || ((panel == null || !PanelShows()) && Updated(version)))) { again = true; Application.ExitThread(); return; }
+                Update();
                 lastError = null;
             }
             catch (Exception e)
@@ -255,6 +280,7 @@ namespace UpdateWindowsApp
                     who.AddAccessRule(new EventWaitHandleAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize, AccessControlType.Allow));
                     bool made;
                     signal = new EventWaitHandle(false, EventResetMode.AutoReset, SignalName(System.Diagnostics.Process.GetCurrentProcess().Id), out made, who);
+                    if (!made) { signal.Dispose(); return; }   // somebody else's: it could say anything
                 }
                 catch (Exception e) { App.WriteError("Tray icon", e); return; }   // then it notices within 20 seconds
                 new Thread(delegate() { while (signal.WaitOne()) PostMessage(window, Told, IntPtr.Zero, IntPtr.Zero); }, 65536) { IsBackground = true }.Start();

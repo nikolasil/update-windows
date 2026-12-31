@@ -56,7 +56,8 @@ namespace UpdateWindowsApp
         // Opens a page, a folder or a shortcut as you, also when this program is administrator.
         public static Action<string> Open = delegate(string path)
         {
-            if (IsAdmin()) using (Process.Start("explorer.exe", "\"" + path + "\"")) { }
+            // (Its full path: a name alone is looked up where any program can write.)
+            if (IsAdmin()) using (Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + path + "\"") { UseShellExecute = false })) { }
             else using (Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })) { }
         };
 

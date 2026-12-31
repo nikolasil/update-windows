@@ -22,16 +22,17 @@ function Test-RunInProgress([string]$LockName = 'Global\UpdateWindowsScript') {
 # an installed copy.
 function Get-LauncherSource([string]$Root) {
     if ((Test-Installed $Root) -or -not (Test-Path -LiteralPath (Join-Path $Root 'launcher'))) { return }
-    Get-ChildItem -LiteralPath (Join-Path $Root 'launcher') -File
-    foreach ($f in 'Colors.csv', 'Styles.xaml', 'app.ico') { Get-Item -LiteralPath (Join-Path $Root "lib\$f") }
+    Get-ChildItem -LiteralPath (Join-Path $Root 'launcher') -Filter '*.cs' -File -Force
+    foreach ($f in 'launcher\app.manifest', 'lib\Colors.csv', 'lib\Styles.xaml', 'lib\app.ico') { Get-Item -LiteralPath (Join-Path $Root $f) -Force }
 }
 
-# Builds the program in a git copy that has none, or an older one than its files. Throws when that doesn't work.
-function Update-Launcher([string]$Root) {
+# Builds the program in a git copy that has none, or an older one than its files (-Force: whatever the dates say).
+# Throws when that doesn't work.
+function Update-Launcher([string]$Root, [switch]$Force) {
     $exe = Join-Path $Root $LauncherName
     $newest = Get-LauncherSource $Root | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
     $now = Get-Item -LiteralPath $exe -ErrorAction SilentlyContinue
-    if ($now -and (-not $newest -or $newest.LastWriteTimeUtc -le $now.LastWriteTimeUtc)) { return }
+    if ($now -and -not $Force -and (-not $newest -or $newest.LastWriteTimeUtc -le $now.LastWriteTimeUtc)) { return }
     if (-not $newest) { throw "$LauncherName is missing. Install Update Windows again." }
     $dir = Join-Path ([IO.Path]::GetTempPath()) "update-windows-build-$PID-$(Get-Random)"
     New-Item -ItemType Directory -Path $dir | Out-Null
@@ -49,13 +50,25 @@ function Update-Launcher([string]$Root) {
     } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+# Whether this "Update Windows.exe" has the icon in it.
+function Test-TrayProgram([string]$Path) {
+    try { [version][Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -ge [version]'1.8.0' } catch { $false }
+}
+
 # Starts the icon by the clock: "Update Windows.exe" is it (launcher\Tray.cs). Older versions' icons, and shortcuts from
 # before a git copy had that program, come this way.
 function Start-TrayIcon([string]$Root) {
+    # The program takes this away. Is it still there, an old program (before 1.8.0) came back here instead of being the icon.
+    $back = [int]$env:UPDATE_WINDOWS_TRAY
+    $exe = Join-Path $Root $LauncherName
     try {
-        Update-Launcher $Root
-        Start-Process (Join-Path $Root $LauncherName) -ArgumentList '-Tray' -WorkingDirectory $Root -ErrorAction Stop
+        if ($back -ge 2) { throw "$exe is an older version than the files beside it. Delete it, then try again." }
+        try { Update-Launcher $Root -Force:($back -eq 1) }
+        catch { if ($back -or -not (Test-TrayProgram $exe)) { throw } }   # the one there does it too
+        $env:UPDATE_WINDOWS_TRAY = $back + 1
+        Start-Process $exe -ArgumentList '-Tray' -WorkingDirectory $Root -ErrorAction Stop
     } catch { [void](Show-Message @("The icon by the clock can't be started.`n`n$_", 'Update Windows', 'OK', 'Warning')) }
+    finally { $env:UPDATE_WINDOWS_TRAY = $null }
 }
 
 # ----- Shortcuts -----

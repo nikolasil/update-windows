@@ -123,7 +123,8 @@ function Set-UiColor($Control, [string]$Property, [string]$Name) {
 
 # ----- Styles -----
 
-# (The XAML is a file of its own: "Update Windows.exe" has it in it too.)
+# (A file of its own: "Update Windows.exe" has it in it too. Read now, as an update may replace it before the first window.)
+$script:UiStylesXaml = [IO.File]::ReadAllText("$PSScriptRoot\Styles.xaml")
 # One element from XAML. The WPF and x: namespaces are added when missing.
 function ConvertFrom-UiXaml([string]$Xaml) {
     Initialize-Ui
@@ -135,7 +136,7 @@ function ConvertFrom-UiXaml([string]$Xaml) {
 
 # The styles above; Get-UiStyle gives one by name, for elements made in code.
 function Get-UiStyleSet {
-    if (-not $script:UiStyles) { $script:UiStyles = ConvertFrom-UiXaml ([IO.File]::ReadAllText("$PSScriptRoot\Styles.xaml")) }
+    if (-not $script:UiStyles) { $script:UiStyles = ConvertFrom-UiXaml $script:UiStylesXaml }
     $script:UiStyles
 }
 function Get-UiStyle([string]$Name) { (Get-UiStyleSet)[$Name] }

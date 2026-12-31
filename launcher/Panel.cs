@@ -330,10 +330,21 @@ namespace UpdateWindowsApp
             Root.InvalidateMeasure();
         }
 
+        // Windows may not have let it come to the front, and then a click elsewhere doesn't close it. Seen twice in a row, so
+        // that it doesn't go away under the pointer.
+        public void HideIfBehind()
+        {
+            if (GetForegroundWindow() == new WindowInteropHelper(Window).Handle) behind = 0;
+            else if (++behind >= 2) { behind = 0; Hide(); }
+        }
+        int behind;
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+
         // By the clock, on the screen where the pointer is.
         [MethodImpl(MethodImplOptions.NoInlining)]
         public void Show()
         {
+            behind = 0;
             if (screen == null)
             {
                 // Without this, keys don't reach a WPF window in a Windows Forms program (the tray icon is one).

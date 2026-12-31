@@ -57,6 +57,7 @@ namespace UpdateWindowsApp
 
         public Status Read(bool panel)
         {
+            TimeZoneInfo.ClearCachedData();   // this runs for weeks: a laptop may travel meanwhile
             ReadHistory();
             var s = new Status { Running = Runs.Going(), Last = last };
             if (s.Running) s.Progress = ReadProgress();
