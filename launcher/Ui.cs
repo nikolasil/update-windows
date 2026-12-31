@@ -33,7 +33,7 @@ namespace UpdateWindowsApp
     {
         public char Icon;
         public string Title = "", Help = "", Fact = "", ButtonText;
-        public bool Chevron, Accent, Switch;
+        public bool Chevron, Accent, Switch, Shield;   // Shield: it needs an administrator
         public FrameworkElement Control, Below;
     }
     // Button: what to click (the whole card with a Chevron), or null.
@@ -175,6 +175,21 @@ namespace UpdateWindowsApp
             return b;
         }
 
+        // The mark of what needs an administrator: Windows asks first. (As administrator already: nothing.)
+        public const char ShieldIcon = '\uEA18';
+        public static void Shield(ContentControl button)
+        {
+            var text = button.Content as string;
+            if (App.IsAdmin() || string.IsNullOrEmpty(text)) return;
+            TextBlock mark = Icon(ShieldIcon, 14);
+            mark.Margin = new Thickness(0, 0, 8, 0);
+            button.Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { mark, Text(text) } };
+            AutomationProperties.SetName(button, text);
+            AutomationProperties.SetHelpText(button, ShieldHelp);
+            if (button.ToolTip == null) Tip(button, ShieldHelp);
+        }
+        public const string ShieldHelp = "Windows asks for permission first";
+
         // What a button does, or why it's off: a tooltip that's there when the button is off, too.
         public static void Tip(FrameworkElement button, string text)
         {
@@ -279,6 +294,16 @@ namespace UpdateWindowsApp
             }
         }
 
+        // The shield before an arrow or a switch.
+        static FrameworkElement Marked(CardOptions o, FrameworkElement end)
+        {
+            if (!o.Shield || App.IsAdmin()) return end;
+            TextBlock mark = Icon(ShieldIcon, 14, "Text2");
+            mark.ToolTip = ShieldHelp; mark.VerticalAlignment = VerticalAlignment.Center; mark.Margin = new Thickness(0, 0, 12, 0);
+            end.VerticalAlignment = VerticalAlignment.Center;
+            return new StackPanel { Orientation = Orientation.Horizontal, Children = { mark, end } };
+        }
+
         public static Card Card(CardOptions o)
         {
             var body = new Body(o.Icon, null, o.Title, o.Help, 20, new Thickness(16, 10, 16, 10), 62);
@@ -287,7 +312,7 @@ namespace UpdateWindowsApp
             FrameworkElement end = o.Control;
             if (o.Chevron)
             {
-                body.End(Icon('\uE76C', 12, "Text2"));
+                body.End(Marked(o, Icon('\uE76C', 12, "Text2")));
                 end = card.Button = new Button { Style = Theme.Style("CardButton"), Content = body.Grid };
                 card.Root = end;
             }
@@ -295,7 +320,8 @@ namespace UpdateWindowsApp
             {
                 if (!string.IsNullOrEmpty(o.ButtonText)) end = Button(o.ButtonText, o.Accent ? "AccentButton" : null);
                 else if (o.Switch) end = new ToggleButton { Style = Theme.Style("Switch") };
-                if (end != null) body.End(end);
+                if (o.Shield && !string.IsNullOrEmpty(o.ButtonText)) Shield((ContentControl)end);
+                if (end != null) body.End(o.Switch ? Marked(o, end) : end);
                 card.Button = end as ButtonBase;
                 var root = new Border { Style = Theme.Style("CardBorder"), Child = body.Grid };
                 if (o.Below != null)
@@ -311,7 +337,7 @@ namespace UpdateWindowsApp
             // For screen readers: a switch or a button says what card it's on.
             bool named = !string.IsNullOrEmpty(o.ButtonText);
             AutomationProperties.SetName(end, !named ? o.Title ?? "" : !string.IsNullOrEmpty(o.Title) && !o.ButtonText.TrimEnd('.').Equals(o.Title, StringComparison.OrdinalIgnoreCase) ? o.ButtonText + ": " + o.Title : o.ButtonText);
-            AutomationProperties.SetHelpText(end, named ? o.Title + ". " + o.Help : o.Help ?? "");
+            AutomationProperties.SetHelpText(end, (named ? o.Title + ". " + o.Help : o.Help ?? "") + (o.Shield && !App.IsAdmin() ? " " + ShieldHelp + "." : ""));
             return card;
         }
 

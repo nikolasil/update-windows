@@ -1,8 +1,8 @@
 // "Update Windows.exe": the windows (ShellStart.cs) and with -Tray the icon by the clock (Tray.cs). Its options are update.ps1's;
 // none opens the main window. Built by installer\Build-Launcher.ps1 with the compiler that comes with Windows (C# 5).
 //
-// The main window and runs need an administrator: then a window with a spinner says why Windows asks, while the program starts
-// itself once more as one. It goes away when the first window of that one is on the screen (which sets the event it gets with
+// Runs need an administrator, and so do a few entries of the main window (Wish.NeedsAdmin): then a window with a spinner says why
+// Windows asks, while the program starts itself once more as one. It goes away when the first window of that one is on the screen (which sets the event it gets with
 // -Splash), or when it ends without a window. What has no window of ours goes on to update.ps1 beside it.
 
 using System;

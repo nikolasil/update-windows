@@ -45,6 +45,8 @@ namespace UpdateWindowsApp
         public async Task<string> Do(MenuItem item, List<string> steps, MenuPick pick, bool on)
         {
             NewSettings();
+            // The window opens again as administrator, at this entry. (The schedule and the folder for your own steps: below, without that.)
+            if (host != null && !App.IsAdmin() && Menu.NeedsAdmin(item.Key) && item.Key != "schedule" && item.Key != "ownsteps") { await host.AsAdmin(item.Key, pick); return null; }
             Func<MenuPick, Task<Page>> make;
             if (Pages.TryGetValue(item.Key, out make))
             {
@@ -80,9 +82,17 @@ namespace UpdateWindowsApp
                 case "newversion": return await NewVersion(item);
                 case "whatsnew": App.Open(ReleasePage); HomeReader.VersionSeen(); return null;
                 case "schedule":
+                    if (!App.IsAdmin())
+                    {
+                        string other = on ? null : First(await Waiting(Engine.Call("Get-OtherTaskOwner")));
+                        if (other != null && !await Ask(item, OthersSchedule(other))) return null;
+                        await Change(AsAdmin.Start(new[] { "-Window", on ? "Schedule" : "Unschedule" }, false, null));   // (it says itself what went wrong)
+                        return null;
+                    }
                     if (on) return First(await Change(Engine.Script("param($Root) if (Test-OtherAccount) { return Get-OtherAccountText }; Update-RunSettings $Root; [void](Register-UpdateTask (Join-Path $Root 'update.ps1') $Run.Settings)", App.Root)));
                     string owner = First(await Waiting(Engine.Call("Get-OtherTaskOwner")));
-                    if (owner != null && !await Ask(item, "Switch the scheduled runs off?\n\n" + owner + " set them up, for the whole PC. After this, nobody's do that any more.")) return null;
+                    // (Without a window: the one that started this has asked.)
+                    if (owner != null && host != null && !await Ask(item, OthersSchedule(owner))) return null;
                     await Change(Engine.Call("Unregister-UpdateTask"));
                     return null;
                 case "desktop": case "tray":
@@ -109,11 +119,21 @@ namespace UpdateWindowsApp
                     if (zip == null) return "There are no runs yet: a support bundle holds the last run's logs.";
                     Run("explorer.exe", "/select,\"" + zip + "\"");
                     return null;
-                case "ownsteps": App.Open(First(await Waiting(Engine.Call("New-OwnStepsFolder", "Root", App.Root)))); return null;
+                case "ownsteps":
+                    if (!App.IsAdmin())
+                    {
+                        // The folder is the program's, so only an administrator can make it. Once it's there it only opens.
+                        string folder = First(await Waiting(Engine.Script("param($Root) $folder = Join-Path $Root $OwnStepsName; if (Test-Path -LiteralPath $folder) { $folder }", App.Root)));
+                        if (folder != null) App.Open(folder); else await Waiting(AsAdmin.Start(new[] { "-Window", item.Action }, false, null));
+                        return null;
+                    }
+                    App.Open(First(await Waiting(Engine.Call("New-OwnStepsFolder", "Root", App.Root)))); return null;
                 case "clear": return await Clear(item);
             }
             return null;
         }
+
+        static string OthersSchedule(string owner) { return "Switch the scheduled runs off?\n\n" + owner + " set them up, for the whole PC. After this, nobody's do that any more."; }
 
         // ----- Asking and working -----
 
@@ -198,6 +218,8 @@ namespace UpdateWindowsApp
             if (!Installed) return outNow + " This copy wasn't made by the installer: get the new version with git pull, in " + App.Root;
             if (Engine.Text(release, "Url") == "") return outNow + " Its installer can't be downloaded yet: try again in a few minutes.";
             if (Runs.Going()) return outNow + " A run is going on: try again once it has finished.";
+            // Installing it needs an administrator: that window asks whether to.
+            if (host != null && !App.IsAdmin()) { await host.AsAdmin(item.Key, null); return null; }
 
             foreach (PSObject n in Engine.List(release, "News")) news += "\n- " + Engine.Text(n);
             if (news != "") news = "\n\nWhat's new:" + news;

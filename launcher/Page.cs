@@ -30,6 +30,9 @@ namespace UpdateWindowsApp
         Task<bool> CloseViews();          // goes back from every page; false: one stays
         void Invoke(string key);          // does an entry of the main window
         void ChangedSomething();          // what the main window says may be different now
+        // Has Windows ask for administrator rights, and opens the window again with them, at this entry. False: the answer was No,
+        // and this window stays; true: this one has closed.
+        Task<bool> AsAdmin(string key, MenuPick pick);
     }
 
     public abstract class Page
@@ -102,6 +105,16 @@ namespace UpdateWindowsApp
             Before = null;
             left.TrySetResult(true);
             ended.TrySetResult(true);
+        }
+
+        // For a button whose work needs an administrator. True: go on. False: Windows was asked, and either the window has opened
+        // again at this page, with pick ticked, or the answer was No.
+        protected async Task<bool> MayChange(MenuPick pick)
+        {
+            if (App.IsAdmin() || Host == null || Entry == null) return true;
+            pick.Again = true;
+            await Host.AsAdmin(Entry, pick);
+            return false;
         }
 
         // Asks once what to do with changes that aren't applied yet, for MayClose. apply: false when that didn't work.
@@ -472,6 +485,34 @@ namespace UpdateWindowsApp
             // Not before what's in it had the key: an open list closes on Esc.
             if (e.Key == System.Windows.Input.Key.Escape && Pages.Top != null) { e.Handled = true; if (!Pages.Top.Escape()) Pages.Top.Close(); return; }
             if (KeyAfter(e)) e.Handled = true;
+        }
+
+        // ----- As administrator -----
+
+        public virtual async Task<bool> AsAdmin(string key, MenuPick pick)
+        {
+            object content = Window.Content;
+            IInputElement at = FocusManager.GetFocusedElement(Window);
+            // The other one is the main window from then on.
+            bool main = OneWindow.Mine, opened = false;
+            string wrong = null;
+            OneWindow.Exit();
+            Window.IsEnabled = false;
+            try { opened = await UpdateWindowsApp.AsAdmin.Start(UpdateWindowsApp.AsAdmin.Options(Menu.Item(key), pick), true, delegate { if (!closed) Window.Content = Ui.Waiting("Opening again as administrator..."); }); }
+            catch (Exception e) { App.WriteError("As administrator", e); wrong = e.Message; }
+            if (opened || closed)
+            {
+                // (Nothing asks about changes here: the other window has them.)
+                sure = true;
+                if (!closed) Window.Close();
+                return true;
+            }
+            if (main) OneWindow.Enter(0);
+            Window.Content = content;
+            Window.IsEnabled = true;
+            if (at != null) at.Focus();
+            if (wrong != null) await Message.Show(Window, "Update Windows couldn't open as administrator: " + wrong, App.Name, "OK", "Error");
+            return false;
         }
 
         // ----- Closing -----

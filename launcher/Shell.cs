@@ -1,5 +1,5 @@
-// The main window, with everything in one place. Its pages are at the left; Home says how the PC is. It runs as administrator, so
-// the runs it starts don't ask again; what else opens is a page over the one it's on (Page.cs). Home is drawn from C# alone; what
+// The main window, with everything in one place. Its pages are at the left; Home says how the PC is. It opens without administrator
+// rights: what needs them has a shield, and Windows asks then (AsAdmin.cs). What opens is a page over the one it's on (Page.cs). Home is drawn from C# alone; what
 // needs PowerShell comes a moment later (Engine).
 //
 // Its parts: MenuItems.cs (the entries), HomeData.cs and HomeView.cs (Home), MenuActions.cs (what the entries do), ShellMain.cs
@@ -131,6 +131,7 @@ namespace UpdateWindowsApp
             {
                 Button b = Ui.Button(key == "skip" ? "Run all but these" : "Run only these");
                 b.Margin = new Thickness(8, 0, 0, 0);
+                Ui.Shield(b);
                 Connect(b, key);
                 Ui.Find<StackPanel>(root, "BarButtons").Children.Add(b);
             }
@@ -204,7 +205,7 @@ namespace UpdateWindowsApp
                     place.Children.Add(head);
                     if (!any) head.Margin = new Thickness(0, 4, 0, 8);
                 }
-                Card card = Ui.Card(new CardOptions { Icon = i.Icon, Title = i.Title, Help = i.Help, ButtonText = i.Button, Accent = i.Accent, Switch = i.Switch, Chevron = i.Button == null && !i.Switch });
+                Card card = Ui.Card(new CardOptions { Icon = i.Icon, Title = i.Title, Help = i.Help, ButtonText = i.Button, Accent = i.Accent, Switch = i.Switch, Chevron = i.Button == null && !i.Switch, Shield = Menu.Asks(i) });
                 Helps[i.Key] = card.Help; Facts[i.Key] = card.Fact;
                 Connect(card.Button, i.Key);
                 place.Children.Add(card.Root);
@@ -248,7 +249,7 @@ namespace UpdateWindowsApp
             DockPanel.SetDock(link, Dock.Right);
             Buttons.Remove("list");
             Connect(link, "list");
-            TextBlock head = Ui.Heading("Choose steps"), lead = Ui.Text("A run does all of these, one after another, and passes over tools this PC does not have. Tick some to run only those, or all but those. Point at one for how it went last time.", "Caption");
+            TextBlock head = Ui.Heading("Choose steps"), lead = Ui.Text("A run does all of these, several at a time where it can, and passes over tools this PC does not have. Tick some to run only those, or all but those. Point at one for how it went last time.", "Caption");
             head.Margin = new Thickness(0); lead.Margin = new Thickness(0, 2, 0, 8);
             top.Children.Add(link); top.Children.Add(head);
             stepParts.Add(top); stepParts.Add(lead);
@@ -522,7 +523,7 @@ namespace UpdateWindowsApp
                 card.Stop.IsEnabled = d.Running;
             }
             bool starting = DateTime.UtcNow < Actions.RunStarts;   // one that was just asked for: a second click starts no second one
-            foreach (ButtonBase b in Runners) { b.IsEnabled = !d.Running && !starting; b.ToolTip = d.Running || starting ? "A run is going on. This works again once it has finished." : null; }
+            foreach (ButtonBase b in Runners) { b.IsEnabled = !d.Running && !starting; b.ToolTip = d.Running || starting ? "A run is going on. This works again once it has finished." : App.IsAdmin() ? null : Ui.ShieldHelp; }
         }
 
         Task reading;
@@ -649,7 +650,7 @@ namespace UpdateWindowsApp
         {
             if (!Helps.ContainsKey("cleanup")) return;   // its page isn't made yet
             Helps["cleanup"].Text = string.IsNullOrEmpty(cleanupTotal) && !(cleanupFailed && !measuring) ? Menu.Item("cleanup").Help : Menu.Item("cleanup").Help.Replace(Menu.Measuring, cleanupTotal ?? "").Trim();
-            Facts["cleanup"].Text = string.IsNullOrEmpty(cleanupFree) ? (cleanupFailed && !measuring ? "" : "Measuring...") : "Frees about " + cleanupFree;
+            Facts["cleanup"].Text = string.IsNullOrEmpty(cleanupFree) ? (cleanupFailed && !measuring ? "" : "Measuring...") : (App.IsAdmin() ? "Frees about " : "Frees at least ") + cleanupFree;   // (some folders are closed to who isn't)
             ShowFacts();
         }
 

@@ -8,6 +8,7 @@ BeforeAll {
     $App = [UpdateWindowsApp.App]; $Engine = [UpdateWindowsApp.Engine]; $Message = [UpdateWindowsApp.Message]; $Tools = [UpdateWindowsApp.PageTools]
     [UpdateWindowsApp.Ui]::OffScreen = $true
     [UpdateWindowsApp.HostWindow]::Quick = $true
+    $App::Admin = New-TestAnswer $true
     function Invoke-Click($Button) { $Button.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))); Wait-Page }
     # A click on a check box, as the mouse does it: the tick changes, then the click is told.
     function Invoke-Tick($Box, [bool]$On) { $Box.IsChecked = $On; Invoke-Click $Box }
@@ -421,6 +422,51 @@ Describe 'Pages with lists and tools' {
             $p.Fix.Content | Should -Be $StepFixes['Backups'][0]
             Invoke-Click $p.Fix
             $script:did | Should -Be @("opens: $($StepFixes['Backups'][1])")
+        }
+    }
+
+    Context 'opened without administrator rights' {
+        BeforeAll { $start = [UpdateWindowsApp.AsAdmin]::Start }
+        BeforeEach {
+            $App::Admin = New-TestAnswer $false
+            $script:allow = $true; $script:asAdmin = @()
+            [UpdateWindowsApp.AsAdmin]::Start = { $script:asAdmin += , $args[0]; [Threading.Tasks.Task]::FromResult([bool]$script:allow) }
+            Mock Get-StartupApps {
+                @{ Key = 'mine'; Name = 'Mine'; Where = 'Run (you)'; Command = 'a'; Enabled = $true; Switch = @{ Hive = 'HKCU' } }
+                @{ Key = 'all'; Name = 'Everyone'; Where = 'Run (all users)'; Command = 'b'; Enabled = $true; Switch = @{ Hive = 'HKLM' } }
+                @{ Key = 'task'; Name = 'Task'; Where = 'Scheduled task'; Command = 'c'; Enabled = $false; Switch = @{ TaskName = 'Task' } }
+            }
+            Mock Set-StartupAppEnabled { $script:did += "$($App.Name): $Enabled" }
+            function Open-Startup($Pick = @{}) { $p = New-Page StartupApps $Pick; $p.Entry = 'startup'; Show-Page $p }
+        }
+        AfterEach { $App::Admin = New-TestAnswer $true }
+        AfterAll { [UpdateWindowsApp.AsAdmin]::Start = $start }
+        It 'switches what starts only for you without a question' {
+            $p = Open-Startup
+            ($p.Rows | Where-Object { $_.Cells[0] -eq 'Mine' }).Ticked = $false
+            Invoke-Click $p.ApplyButton
+            $asAdmin.Count | Should -Be 0
+            $did[0] | Should -Be 'Mine: False'
+        }
+        It 'asks for what starts for everyone, keeps the switches after a No, and brings them over after a Yes' {
+            $p = Open-Startup
+            foreach ($r in $p.Rows) { $r.Ticked = -not $r.Ticked }
+            $script:allow = $false
+            Invoke-Click $p.ApplyButton
+            "$($asAdmin.Count) $($did.Count) $($p.IsGone) $($p.Changes.Count)" | Should -Be '1 0 False 3'
+            $script:allow = $true
+            Invoke-Click $p.ApplyButton
+            $p.IsGone | Should -BeTrue
+            $questions.Count | Should -Be 0   # about the changes: they are in the other window
+            $script:window = $null
+            # There: the same switches, and nothing is done before Apply.
+            $App::Admin = New-TestAnswer $true
+            $wish = [UpdateWindowsApp.Wish]::Of($asAdmin[1])
+            $p = Open-Startup @{ Ticks = $wish.Pick.Ticks; Again = $true }
+            "$($wish.Key) $($p.Changes.Count) $($did.Count)" | Should -Be 'startup 3 0'
+            $p.CountNote.Text | Should -Be 'Windows gave permission. Press Apply to go on.'
+            Invoke-Click $p.ApplyButton
+            @($did | Where-Object { $_ -notlike 'says*' } | Sort-Object) | Should -Be @('Everyone: False', 'Mine: False', 'Task: True')
         }
     }
 

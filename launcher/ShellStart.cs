@@ -1,5 +1,5 @@
 // Which window the program was started for, and showing it: until the last one closes, or for the morning summary until someone is
-// back. (Launcher.cs has made this process administrator by then, when that window needs it.)
+// back. (Launcher.cs has made this process administrator by then, when what it was started for needs it.)
 
 using System;
 using System.Collections.Generic;
@@ -19,7 +19,18 @@ namespace UpdateWindowsApp
         public string Kind, Key;
         public MenuPick Pick;
         public string[] Options = new string[0];
-        public bool NeedsAdmin { get { return Kind == "Main" || Kind == "Run" || Kind == "Do"; } }
+        public bool Off;   // "Do" with a switch: off instead of on
+        // Runs do. The main window doesn't by itself: only for an entry that can't do without, the first time (its choices
+        // set up the schedule), and for an account that can't become administrator itself (AsAdmin.SameAccount).
+        public bool NeedsAdmin
+        {
+            get
+            {
+                if (Kind == "Run") return true;
+                if (Kind != "Main" && Kind != "Do") return false;
+                return Menu.NeedsAdmin(Key) || !AsAdmin.SameAccount() || (Kind == "Main" && Key == null && HomeReader.FirstStart());
+            }
+        }
 
         static bool Is(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
 
@@ -59,13 +70,24 @@ namespace UpdateWindowsApp
                 }
                 return new Wish { Kind = "Run", Options = options.ToArray() };
             }
+            if (args.Length == 4 && Is(args[2], "-Pick"))
+            {
+                // From this program itself, opening again as administrator.
+                MenuItem at = Menu.Items.Find(delegate(MenuItem x) { return Is(x.Action, args[1]); });
+                MenuPick picked = MenuPick.Unpack(args[3]);
+                return at == null || picked == null || !InWindow(at.Key) ? null : new Wish { Kind = "Main", Key = at.Key, Pick = picked };
+            }
             if (args.Length > 2) return null;
             if (Is(args[1], "Progress")) return new Wish { Kind = "Progress" };
             if (Is(args[1], "Dashboard")) return new Wish { Kind = "Main" };
             MenuItem item = Menu.Items.Find(delegate(MenuItem x) { return Is(x.Action, args[1]); });
+            if (Is(args[1], "Unschedule")) return new Wish { Kind = "Do", Key = "schedule", Off = true };
             if (item == null) return new Wish { Kind = "Do", Key = args[1] };
-            return new Wish { Kind = Array.IndexOf(Menu.FromOutside, item.Key) >= 0 ? "Main" : "Do", Key = item.Key };
+            return new Wish { Kind = InWindow(item.Key) ? "Main" : "Do", Key = item.Key };
         }
+
+        // The entries that open in the main window: the ones that show a page, and the ones that ask something there first.
+        static bool InWindow(string key) { return Array.IndexOf(Menu.FromOutside, key) >= 0 || Array.IndexOf(Menu.AskFirst, key) >= 0; }
     }
 
     public static class WindowStart
@@ -133,7 +155,7 @@ namespace UpdateWindowsApp
                 case "Progress": await RunWindow.Open(null); return;
                 case "Do":
                     MenuItem item = Menu.Item(wish.Key);
-                    string said = item == null ? "No menu entry '" + wish.Key + "'." : await new MenuActions(null).Do(item, new List<string>(), null, true);
+                    string said = item == null ? "No menu entry '" + wish.Key + "'." : await new MenuActions(null).Do(item, new List<string>(), null, !wish.Off);
                     if (said != null) await Message.Show(null, said);
                     return;
             }

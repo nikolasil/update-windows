@@ -66,13 +66,13 @@ Describe 'Panel of the C# icon' {
         [int][char]$panel.Mark.Text | Should -Be $Icon
         "$($panel.Mark.Foreground.Color)" | Should -Be "#FF$((Get-TestColor $Color -Dark:$false).Substring(1))"
     }
-    It 'explains each row, and says what asks for admin rights only when it does' {
+    It 'explains each row, and says that a run has Windows ask, only when it does' {
         foreach ($k in $panel.Helps.Keys) { $panel.Helps[$k].Text | Should -Not -BeNullOrEmpty; $Automation::GetHelpText($panel.Buttons[$k]) | Should -Be $panel.Helps[$k].Text }
-        $panel.Helps['home'].Text | Should -BeLike '*admin rights*'
-        $panel.StartNote.Text | Should -BeLike '*admin rights*'
+        $panel.Helps['home'].Text | Should -Be 'Everything in one window'
+        $panel.StartNote.Text | Should -BeLike '*Windows asks for permission first.'
         $panel.Helps['close'].Text | Should -Be 'Updates still run on schedule. Back at sign-in.'
         $panel.Fill((New-Status @{ Admin = $true; SignIn = $false; ScheduleOn = $false; NextRun = $null }))
-        foreach ($t in @($panel.Helps.Values | ForEach-Object Text) + $panel.StartNote.Text) { $t | Should -Not -BeLike '*admin*' }
+        foreach ($t in @($panel.Helps.Values | ForEach-Object Text) + $panel.StartNote.Text) { $t | Should -Not -BeLike '*permission*' }
         $panel.Helps['close'].Text | Should -Be ''
         $panel.NextRun.Text | Should -Be 'none, scheduled runs are off'
         $panel.Fill((New-Status @{ ScheduleOn = $null; NextRun = $null }))

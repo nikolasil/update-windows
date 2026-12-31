@@ -98,7 +98,7 @@ namespace UpdateWindowsApp
         public readonly CheckBox Skip;
         public readonly Button Look, OpenButton;
 
-        public static Task<Page> Make(MenuPick pick) { return Task.FromResult<Page>(new BiggestFilesPage(Drives())); }
+        public static Task<Page> Make(MenuPick pick) { return Task.FromResult<Page>(new BiggestFilesPage(Drives(), pick)); }
 
         // The drives in the PC, Windows' own first.
         static List<string> Drives()
@@ -108,12 +108,12 @@ namespace UpdateWindowsApp
                 .Select(delegate(DriveInfo d) { return d.Name.TrimEnd('\\'); }).OrderBy(delegate(string d) { return !d.Equals(own, StringComparison.OrdinalIgnoreCase); }).ThenBy(delegate(string d) { return d; }, StringComparer.Ordinal).ToList();
         }
 
-        public BiggestFilesPage(List<string> drives) : base("Biggest files", 1000, 640)
+        public BiggestFilesPage(List<string> drives, MenuPick pick = null) : base("Biggest files", 1000, 640)
         {
             AddColumn("File", 290); AddColumn("Folder"); AddColumn("Size", 90, right: true); AddColumn("Changed", 150);
             Drive = Ui.Combo(drives, null, "Drive");
             Drive.MinWidth = 80;
-            if (drives.Count > 0) Drive.SelectedIndex = 0;
+            if (drives.Count > 0) Drive.SelectedIndex = pick != null && pick.Name != null ? Math.Max(0, drives.IndexOf(pick.Name)) : 0;
             AddFilter("Drive", Drive);
             Skip = Ui.CheckBox("leave out programs and games", false);
             AddFilter("", Skip);
@@ -123,6 +123,7 @@ namespace UpdateWindowsApp
             OpenButton = AddButton("Open its folder");
             OpenButton.IsEnabled = false;
             Ui.Tip(OpenButton, "Shows the file picked in File Explorer");
+            AddSeeAll();
             Summary.Text = "See what fills a drive: pick it and press Look to list its 200 biggest files (50 MB or more). It can take a minute, and nothing is deleted.";
             Empty.Text = "No drive looked at yet: press Look.";
             FirstFocus = Look;
@@ -138,6 +139,8 @@ namespace UpdateWindowsApp
             });
             Sort(2, true);
         }
+
+        protected override MenuPick SeeAll() { return new MenuPick { Name = Drive.SelectedItem as string }; }
 
         public void Fill(List<PSObject> files, string drive)
         {
