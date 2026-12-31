@@ -1,12 +1,9 @@
-// "Update Windows.exe": starts update.ps1 (beside it) without a terminal, and shows the window with a spinner
-// at once, because Windows PowerShell takes a few seconds to load. Its options are update.ps1's; none opens the
-// main window. Built by installer\Build-Launcher.ps1 with the compiler that comes with Windows (C# 5).
+// "Update Windows.exe": the windows (ShellStart.cs) and with -Tray the icon by the clock (Tray.cs). Its options are update.ps1's;
+// none opens the main window. Built by installer\Build-Launcher.ps1 with the compiler that comes with Windows (C# 5).
 //
-// The spinner goes away when update.ps1's first window is on the screen (it sets the event it gets with
-// -Splash, see Close-Splash in lib\Ui.ps1), when a main window that was open already shows what was asked for, or
-// when update.ps1 ends without a window.
-//
-// With -Tray it is the icon by the clock itself (Tray.cs), without PowerShell.
+// The main window and runs need an administrator: then a window with a spinner says why Windows asks, while the program starts
+// itself once more as one. It goes away when the first window of that one is on the screen (which sets the event it gets with
+// -Splash), or when it ends without a window. What has no window of ours goes on to update.ps1 beside it.
 
 using System;
 using System.Collections.Generic;
@@ -16,9 +13,9 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
-using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
@@ -34,8 +31,9 @@ static class Launcher
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
     [DllImport("shell32.dll")] internal static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string id);
 
-    static readonly string[] NoAdmin = { "-List", "-Settings", "-EditSettings", "-MorningSummary", "-Tray", "-Doctor" };
-    static readonly string[] NoWindow = { "-Unattended", "-Tray", "-MorningSummary", "-Quiet", "-AfterInstall" };
+    // For what update.ps1 does.
+    static readonly string[] NoAdmin = { "-List", "-Tray", "-Doctor" };
+    static readonly string[] NoWindow = { "-Unattended", "-Tray", "-Quiet", "-AfterInstall" };
 
     static bool Has(string[] args, string[] names)
     {
@@ -43,7 +41,7 @@ static class Launcher
         return false;
     }
 
-    // Whether this program is older than the files it's built from, in a git copy: update.ps1 -Tray builds it then. (The
+    // Whether this program is older than the files it's built from, in a git copy: update.ps1 builds it then. (The
     // same files as Get-LauncherSource in lib\Tray.ps1. An installed copy has none of them to build with.)
     internal static bool Stale(string root, string exe)
     {
@@ -59,46 +57,59 @@ static class Launcher
     {
         // Apart from the rest, so that the icon loads nothing of it.
         string root = UpdateWindowsApp.App.Root;
-        // update.ps1 -Tray starts it with this set: it has looked already whether the program is old, so never back to it.
-        bool looked = Environment.GetEnvironmentVariable("UPDATE_WINDOWS_TRAY") != null;
+        // update.ps1 starts it with one of these set: it has looked already whether the program is old, so never back to it.
+        bool looked = Environment.GetEnvironmentVariable("UPDATE_WINDOWS_TRAY") != null || Environment.GetEnvironmentVariable("UPDATE_WINDOWS_STARTED") != null;
         Environment.SetEnvironmentVariable("UPDATE_WINDOWS_TRAY", null);   // not for what this starts
-        if (Has(args, new[] { "-Tray" }) && File.Exists(Path.Combine(root, "update.ps1")) && (looked || !Stale(root, Path.Combine(root, UpdateWindowsApp.App.Name + ".exe"))))
-            return UpdateWindowsApp.Tray.Run(@"Local\UpdateWindowsTray");
-        return Open(args);
+        Environment.SetEnvironmentVariable("UPDATE_WINDOWS_STARTED", null);
+        bool current = File.Exists(Path.Combine(root, "update.ps1")) && (looked || FromItself(args) || !Stale(root, Path.Combine(root, UpdateWindowsApp.App.Name + ".exe")));
+        if (Has(args, new[] { "-Tray" }) && current) return UpdateWindowsApp.Tray.Run(@"Local\UpdateWindowsTray");
+        return Open(args, current);
     }
 
-    static int Open(string[] args)
+    // Whether this program started it, as administrator.
+    static bool FromItself(string[] args) { return args.Length > 1 && string.Equals(args[args.Length - 2], "-Splash", StringComparison.OrdinalIgnoreCase); }
+
+    static int Open(string[] args, bool current)
     {
-        string script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "update.ps1");
+        string script = Path.Combine(UpdateWindowsApp.App.Root, "update.ps1");
         if (!File.Exists(script))
         {
             MessageBox.Show("update.ps1 is missing beside this program. Install Update Windows again.", "Update Windows", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
+        // Started by itself as administrator: the event that ends the other one's spinner.
+        string ready = null;
+        if (FromItself(args)) { ready = args[args.Length - 1]; Array.Resize(ref args, args.Length - 2); }
         if (args.Length == 0) args = new[] { "-Window", "Dashboard" };
         foreach (string a in args) if (a.IndexOf('"') >= 0) return 1;
-        // A link comes from outside (a web page can open one): it is one value, never more options.
-        if (string.Equals(args[0], "-Link", StringComparison.OrdinalIgnoreCase) && args.Length != 2) return 1;
+        UpdateWindowsApp.Wish wish = UpdateWindowsApp.Wish.Of(args);
+        if (wish != null && wish.Kind == "Nothing") return 0;
 
         // A main window that is open already shows it at once: no question from Windows, and nothing to load.
         Request request = Request.For(args);
-        if (request != null && request.Give(700)) return 0;
+        if (request != null && ready == null && request.Give(700)) return 0;
 
-        bool admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
-        bool elevate = !admin && !Has(args, NoAdmin);
-        bool splash = !Has(args, NoWindow);
+        bool admin = UpdateWindowsApp.App.IsAdmin(), windows = wish != null && current;
+        // (Never asked for a second time.)
+        if (windows && (admin || !wish.NeedsAdmin || ready != null)) return Windows(wish, request, ready);
+
+        // (An old program in a git copy, for one of its windows: update.ps1 only builds the new one and starts that.)
+        bool elevate = !admin && (wish != null ? windows : !Has(args, NoAdmin));
+        bool splash = !Has(args, NoWindow) && (wish == null || wish.Kind != "Summary");
         string signal = "UpdateWindows-" + Guid.NewGuid().ToString("N");
 
-        var line = new List<string> { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Quote(script) };
+        var line = new List<string>();
+        if (!windows) line.AddRange(new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Quote(script) });
         foreach (string a in args) line.Add(a.StartsWith("-") ? a : Quote(a));
-        if (splash) { line.Add("-Splash"); line.Add(signal); }
+        if (splash && (windows || wish == null)) { line.Add("-Splash"); line.Add(signal); }
         var start = new ProcessStartInfo
         {
-            FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+            FileName = windows ? Application.ExecutablePath : Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
             Arguments = string.Join(" ", line.ToArray()),
-            WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory,
-            UseShellExecute = true,                    // hidden from its first moment, also as administrator
-            WindowStyle = ProcessWindowStyle.Hidden
+            WorkingDirectory = UpdateWindowsApp.App.Root,
+            UseShellExecute = true,
+            // PowerShell is hidden from its first moment, also as administrator.
+            WindowStyle = windows ? ProcessWindowStyle.Normal : ProcessWindowStyle.Hidden
         };
         if (elevate) start.Verb = "runas";
 
@@ -125,7 +136,7 @@ static class Launcher
 
         SetCurrentProcessExplicitAppUserModelID("nikolasil.UpdateWindows");   // one taskbar button with the windows of lib\Ui.ps1
         Application.EnableVisualStyles();
-        using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, @"Local\" + signal))
+        using (EventWaitHandle shown = UpdateWindowsApp.OneWindow.NewSignal(@"Local\" + signal, EventResetMode.ManualReset))
         using (var window = new Splash(SizeFor(args), elevate && !soon))
         {
             string problem = null;
@@ -145,9 +156,9 @@ static class Launcher
                         if (p != null)
                         {
                             AllowSetForegroundWindow(p.Id);   // so its window comes in front
-                            for (int i = 0; i < 1200 && !p.HasExited; i++) if (ready.WaitOne(100)) break;
+                            for (int i = 0; i < 1200 && !p.HasExited; i++) if (shown.WaitOne(100)) break;
                             // These always show a window.
-                            if (p.HasExited && !ready.WaitOne(0) && p.ExitCode != 0 && Has(args, new[] { "-Window", "-Menu", "-Settings", "-EditSettings" }))
+                            if (p.HasExited && !shown.WaitOne(0) && p.ExitCode != 0 && Has(args, new[] { "-Window", "-Menu", "-Settings", "-EditSettings" }))
                                 problem = "it stopped before its window opened. If it happens again, install it again; your settings and reports stay.";
                         }
                     }
@@ -168,6 +179,20 @@ static class Launcher
         }
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int Windows(UpdateWindowsApp.Wish wish, Request request, string ready)
+    {
+        SetCurrentProcessExplicitAppUserModelID("nikolasil.UpdateWindows");
+        EventWaitHandle signal = null;
+        if (ready != null) try { signal = EventWaitHandle.OpenExisting(@"Local\" + ready, EventWaitHandleRights.Modify); } catch (Exception) { }   // the other one is gone
+        int code = 1;
+        // (One that's just starting gets some time. One that doesn't answer hangs: then this opens beside it.)
+        try { code = UpdateWindowsApp.WindowStart.Run(wish, delegate { return request != null && request.Give(15000, 4000); }, signal); }
+        catch (Exception e) { UpdateWindowsApp.App.WriteError("Start", e); MessageBox.Show("Update Windows could not start: " + e.Message, "Update Windows", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        Environment.Exit(code);   // PowerShell's thread would keep it going
+        return code;
+    }
+
     static string Quote(string s) { return "\"" + (s.EndsWith("\\") ? s + "\\" : s) + "\""; }
 
     // As big as the window that comes, so that one takes its place.
@@ -184,8 +209,8 @@ static class Launcher
     }
 }
 
-// What a main window that is there already is asked for, the way update.ps1 does it: see "Only one main window" in
-// lib\Menu.ps1, which also decides what may be asked for.
+// What a main window that is there already is asked for, see OneWindow in
+// ShellMain.cs, and Menu.FromOutside for what may be asked for.
 class Request
 {
     // -Window's names for the pages, and what the window calls them ("": only come to the front).
@@ -196,7 +221,7 @@ class Request
 
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
 
-    readonly string what, file, id;
+    readonly string what, file;
 
     public static Request For(string[] args)
     {
@@ -215,19 +240,13 @@ class Request
     Request(string what)
     {
         this.what = what;
-        string root = AppDomain.CurrentDomain.BaseDirectory, version = "";
-        string data = File.Exists(Path.Combine(root, "installed.txt")) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Update Windows") : root;
-        string logs = Path.Combine(data, "update-logs");
-        if (File.Exists(Path.Combine(root, "VERSION"))) using (var r = new StreamReader(Path.Combine(root, "VERSION"))) version = (r.ReadLine() ?? "").Trim();
-        using (var sha = SHA256.Create())
-            id = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(Path.GetFullPath(logs).TrimEnd('\\').ToLowerInvariant() + "|" + version)), 0, 8).Replace("-", "");
-        file = Path.Combine(logs, @"state\open-" + Process.GetCurrentProcess().Id + ".txt");
+        file = Path.Combine(UpdateWindowsApp.App.LogRoot, @"state\open-" + Process.GetCurrentProcess().Id + ".txt");
     }
 
     EventWaitHandle Signal()
     {
         EventWaitHandle signal;
-        try { return EventWaitHandle.TryOpenExisting(@"Local\UpdateWindows-Open-" + id, EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize, out signal) ? signal : null; }
+        try { return EventWaitHandle.TryOpenExisting(UpdateWindowsApp.OneWindow.Name("Open"), EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize, out signal) ? signal : null; }
         catch (UnauthorizedAccessException) { return null; }
     }
 
@@ -237,16 +256,18 @@ class Request
         get
         {
             Mutex main;
-            try { if (!Mutex.TryOpenExisting(@"Local\UpdateWindows-Main-" + id, MutexRights.Synchronize, out main)) return false; }
+            try { if (!Mutex.TryOpenExisting(UpdateWindowsApp.OneWindow.Name("Main"), MutexRights.Synchronize, out main)) return false; }
             catch (UnauthorizedAccessException) { return false; }
             main.Dispose();
             return true;
         }
     }
 
-    // True: it has taken the request. limit: milliseconds.
-    public bool Give(int limit)
+    // True: it has taken the request. In milliseconds: start, to wait for one that is just starting, and answer, for it to take this.
+    public bool Give(int limit) { return Give(limit, limit); }
+    public bool Give(int start, int answer)
     {
+        long limit = start;
         Stopwatch clock = Stopwatch.StartNew();
         bool given = false;
         try
@@ -262,6 +283,7 @@ class Request
                         AllowSetForegroundWindow(-1);   // Windows lets only the program in use bring a window to the front
                         signal.Set();
                         given = true;
+                        if (start != answer) limit = clock.ElapsedMilliseconds + answer;
                     }
                     if (signal == null) given = false;   // it closed meanwhile: a next one is asked anew
                 }

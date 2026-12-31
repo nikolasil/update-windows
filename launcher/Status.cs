@@ -112,7 +112,7 @@ namespace UpdateWindowsApp
         }
 
         // The newest run's rows and each step's newest row (of two with the same time, the later one); no more is kept.
-        static void Load(string path, List<RunRow> rows, Dictionary<string, RunRow> newest)
+        internal static void Load(string path, List<RunRow> rows, Dictionary<string, RunRow> newest)
         {
             using (StreamReader file = Files.Open(path, Encoding.UTF8))
             {
@@ -135,10 +135,10 @@ namespace UpdateWindowsApp
                 }
             }
         }
-        static int Find(List<string> names, string name) { return names.FindIndex(delegate(string n) { return n.Equals(name, StringComparison.OrdinalIgnoreCase); }); }
-        static string At(List<string> fields, int i) { return i >= 0 && i < fields.Count ? fields[i] : ""; }
+        internal static int Find(List<string> names, string name) { return names.FindIndex(delegate(string n) { return n.Equals(name, StringComparison.OrdinalIgnoreCase); }); }
+        internal static string At(List<string> fields, int i) { return i >= 0 && i < fields.Count ? fields[i] : ""; }
 
-        static RunProgress ReadProgress()
+        internal static RunProgress ReadProgress()
         {
             string path = Path.Combine(App.LogRoot, @"state\progress.json");
             Dictionary<string, string> p = Json.Read(Files.Text(path));
@@ -164,29 +164,14 @@ namespace UpdateWindowsApp
             if ((sharedText != null || !File.Exists(shared)) && (ownText != null || !File.Exists(own))) settingsStamp = stamp;
         }
 
-        // Asked of Task Scheduler directly, as Get-TraySchedule in lib\Tray.ps1 did.
         void ReadSchedule()
         {
-            scheduleOn = null; nextRun = null;
-            object service = null, folder = null, task = null;
-            try
-            {
-                service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true));
-                Ask(service, "Connect", BindingFlags.InvokeMethod);
-                folder = Ask(service, "GetFolder", BindingFlags.InvokeMethod, "\\");
-                task = Ask(folder, "GetTask", BindingFlags.InvokeMethod, TaskName);
-                bool on = (bool)Ask(task, "Enabled", BindingFlags.GetProperty);
-                var next = (DateTime)Ask(task, "NextRunTime", BindingFlags.GetProperty);
-                scheduleOn = on;
-                if (on && next.Year > 2000) nextRun = next;
-            }
-            catch (Exception e) { if (e is FileNotFoundException || e.InnerException is FileNotFoundException) scheduleOn = false; }   // there's no such task
-            finally { foreach (object o in new[] { task, folder, service }) if (o != null) Marshal.ReleaseComObject(o); }
+            UpdateTask task = UpdateTask.Read(TaskName);
+            scheduleOn = task.On; nextRun = task.On == true ? task.Next : null;
         }
-        static object Ask(object of, string name, BindingFlags how, params object[] with) { return of.GetType().InvokeMember(name, how, null, of, with, CultureInfo.InvariantCulture); }
 
         // Get-LastReportPath. A folder that can't be read is passed over.
-        static string NewestReport(string root)
+        internal static string NewestReport(string root)
         {
             FileInfo newest = null;
             var folders = new Stack<DirectoryInfo>();
@@ -207,6 +192,39 @@ namespace UpdateWindowsApp
             }
             return newest == null ? null : newest.FullName;
         }
+    }
+
+    // The scheduled runs' task in Windows (Get-UpdateTask), asked of Task Scheduler directly.
+    public class UpdateTask
+    {
+        public bool There;          // there is one
+        public bool? On;            // null: Windows doesn't say
+        public DateTime? Next, Last;
+        public int Result;          // how the last run ended: 0 is fine
+
+        public static UpdateTask Read(string name)
+        {
+            var t = new UpdateTask();
+            object service = null, folder = null, task = null;
+            try
+            {
+                service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true));
+                Ask(service, "Connect", BindingFlags.InvokeMethod);
+                folder = Ask(service, "GetFolder", BindingFlags.InvokeMethod, "\\");
+                task = Ask(folder, "GetTask", BindingFlags.InvokeMethod, name);
+                t.There = true;
+                var on = (bool)Ask(task, "Enabled", BindingFlags.GetProperty);
+                t.Next = Date(Ask(task, "NextRunTime", BindingFlags.GetProperty)); t.Last = Date(Ask(task, "LastRunTime", BindingFlags.GetProperty));
+                t.Result = (int)Ask(task, "LastTaskResult", BindingFlags.GetProperty);
+                t.On = on;
+            }
+            catch (Exception e) { if (e is FileNotFoundException || e.InnerException is FileNotFoundException) t.On = false; }   // there's no such task
+            finally { foreach (object o in new[] { task, folder, service }) if (o != null) Marshal.ReleaseComObject(o); }
+            return t;
+        }
+        // (Before 2000: never.)
+        static DateTime? Date(object value) { var d = (DateTime)value; return d.Year > 2000 ? d : (DateTime?)null; }
+        static object Ask(object of, string name, BindingFlags how, params object[] with) { return of.GetType().InvokeMember(name, how, null, of, with, CultureInfo.InvariantCulture); }
     }
 
     // The words, the same as the windows use (lib\Menu.ps1, lib\Logging.ps1).
@@ -231,14 +249,15 @@ namespace UpdateWindowsApp
         }
 
         // Get-MenuHeadline.
-        public static string Headline(Status s)
+        public static string Headline(Status s) { return Headline(s.LastRun, s.Problems, s.SecurityUnchecked); }
+        public static string Headline(string lastRun, List<RunRow> problems, bool securityUnchecked)
         {
-            if (string.IsNullOrEmpty(s.LastRun)) return "No runs yet";
-            int all = s.Problems.Count, failed = s.Problems.FindAll(Failed).Count;
+            if (string.IsNullOrEmpty(lastRun)) return "No runs yet";
+            int all = problems.Count, failed = problems.FindAll(Failed).Count;
             if (failed > 0) return failed + (failed == 1 ? " step failed" : " steps failed") + (all > failed ? ", " + Look(all - failed) : "");
             if (all > 0) return "Nothing failed, " + Look(all);
-            if (LongAgo(s.LastRun)) return "No run in the last 30 days";
-            return s.SecurityUnchecked ? "Not everything has been checked yet" : "Everything is fine";
+            if (LongAgo(lastRun)) return "No run in the last 30 days";
+            return securityUnchecked ? "Not everything has been checked yet" : "Everything is fine";
         }
         static string Look(int count) { return count + (count == 1 ? " thing needs a look" : " things need a look"); }
 
@@ -412,8 +431,27 @@ namespace UpdateWindowsApp
     // Reads the two small .json files in state\ (the library for it takes megabytes).
     class Json
     {
-        string text;
+        string text, list;
         int at;
+        List<Dictionary<string, string>> rows;
+        List<string> texts;
+        bool wanted;   // in that list now
+
+        // The objects in the list of that name, right in the file's object: none when it isn't there, null when the file isn't whole.
+        public static List<Dictionary<string, string>> Rows(string text, string name)
+        {
+            var j = new Json { text = text ?? "", list = name };
+            var found = j.rows = new List<Dictionary<string, string>>();
+            return j.Next() == '{' && j.Group(null, 0) && j.Next() == '\0' ? found : null;
+        }
+
+        // The same for the texts in such a list.
+        public static List<string> Texts(string text, string name)
+        {
+            var j = new Json { text = text ?? "", list = name };
+            var found = j.texts = new List<string>();
+            return j.Next() == '{' && j.Group(null, 0) && j.Next() == '\0' ? found : null;
+        }
 
         // An object's texts and numbers by name (null for what's a list or an object itself), or null when it isn't a whole one.
         public static Dictionary<string, string> Read(string text)
@@ -445,7 +483,17 @@ namespace UpdateWindowsApp
                 string name = null, value = null;
                 if (named) { if (Next() != '"' || !Quoted(out name) || Next() != ':') return false; at++; }
                 char c = Next();
-                if (c == '{' || c == '[') { if (!Group(null, depth + 1)) return false; }
+                if (c == '{' && !named && depth == 1 && rows != null && wanted)
+                {
+                    var row = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    if (!Group(row, depth + 1)) return false;
+                    rows.Add(row);
+                }
+                else if (c == '{' || c == '[')
+                {
+                    if (depth == 0) wanted = c == '[' && list != null && list.Equals(name, StringComparison.OrdinalIgnoreCase);
+                    if (!Group(null, depth + 1)) return false;
+                }
                 else if (c == '"') { if (!Quoted(out value)) return false; }
                 else
                 {
@@ -456,6 +504,7 @@ namespace UpdateWindowsApp
                     else if (value != "true" && value != "false" && !double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out n)) return false;
                 }
                 if (values != null) values[name] = value;
+                if (texts != null && wanted && !named && depth == 1 && c != '{' && c != '[') texts.Add(value ?? "");
                 c = Next(); at++;
                 if (c == end) return true;
                 if (c != ',') return false;
@@ -487,19 +536,35 @@ namespace UpdateWindowsApp
         }
     }
 
-    // Reads one list of words from a settings file (.psd1); nothing in it is run.
+    // Reads one setting from a settings file (.psd1); nothing in it is run.
     static class SettingsFile
     {
         // The words of this setting, or null when the file or the setting can't be read or isn't there.
         public static List<string> Words(string text, string name)
         {
-            List<string> all = text == null ? null : Parts(text);
-            if (all == null) return null;
+            List<string> all; int at = Find(text, name, out all);
+            return at < 0 ? null : List(all, at);
+        }
+
+        // The same for a whole number that isn't negative.
+        public static int? Number(string text, string name)
+        {
+            List<string> all; int at = Find(text, name, out all), n;
+            if (at < 0) return null;
+            while (at < all.Count && all[at] == "\n") at++;
+            return at + 1 < all.Count && (all[at + 1] == "\n" || all[at + 1] == ";" || all[at + 1] == "}") && int.TryParse(all[at], NumberStyles.None, CultureInfo.InvariantCulture, out n) ? n : (int?)null;
+        }
+
+        // Where its value begins in the file's parts; -1 when the file can't be read, or doesn't have it.
+        static int Find(string text, string name, out List<string> all)
+        {
+            all = text == null ? null : Parts(text);
+            if (all == null) return -1;
             var open = new Stack<string>();
-            List<string> found = null;
+            int found = -1;
             int i = 0;
             while (i < all.Count && all[i] == "\n") i++;
-            if (i == all.Count || all[i] != "@{") return null;
+            if (i == all.Count || all[i] != "@{") return -1;
             for (; i < all.Count; i++)
             {
                 string p = all[i];
@@ -507,18 +572,18 @@ namespace UpdateWindowsApp
                 if (p == "@{" || p == "@(" || p == "(") open.Push(p == "@{" ? "}" : ")");
                 else if (p == "}" || p == ")")
                 {
-                    if (open.Count == 0 || open.Pop() != p) return null;
-                    if (open.Count == 0) { while (++i < all.Count) if (all[i] != "\n") return null; return found; }
+                    if (open.Count == 0 || open.Pop() != p) return -1;
+                    if (open.Count == 0) { while (++i < all.Count) if (all[i] != "\n") return -1; return found; }
                 }
                 else if (key && open.Count == 1 && p.TrimStart('\'').Equals(name, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (found != null) return null;   // twice: PowerShell doesn't take that either
-                    if ((found = List(all, i + 2)) == null) return null;
+                    if (found >= 0) return -1;   // twice: PowerShell doesn't take that either
+                    found = i + 2;
                 }
                 // Outside quotes there are only names, numbers and these three; anything else is a mistake, or code.
-                else if (!key && !Mark(p) && p[0] != '\'' && !Regex.IsMatch(p, @"^(\$(true|false|null)|[-+]?\d+(\.\d+)?)$", RegexOptions.IgnoreCase)) return null;
+                else if (!key && !Mark(p) && p[0] != '\'' && !Regex.IsMatch(p, @"^(\$(true|false|null)|[-+]?\d+(\.\d+)?)$", RegexOptions.IgnoreCase)) return -1;
             }
-            return null;   // it isn't closed
+            return -1;   // it isn't closed
         }
 
         static bool Mark(string part) { return part == "\n" || part == ";" || part == "," || part == "="; }

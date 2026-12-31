@@ -1,5 +1,35 @@
 # What the windows of "Update Windows.exe" (launcher\) list, look up and change. Nothing here shows a window.
 
+# ----- Opening them (update.ps1 -Menu, -Settings, -Window, -Link and -MorningSummary) -----
+
+# Whether this "Update Windows.exe" has the windows in it. (Loaded from its bytes: it may be replaced.)
+function Test-WindowProgram([string]$Path) {
+    try { [bool][Reflection.Assembly]::Load([IO.File]::ReadAllBytes($Path)).GetType('UpdateWindowsApp.WindowStart') } catch { $false }
+}
+
+# Has "Update Windows.exe" show a window, and doesn't wait for it: shortcuts, links and scheduled tasks of older versions
+# come this way. A git copy's program is built first if need be. $Options: update.ps1's.
+function Start-AppWindow([string]$Root, [hashtable]$Options) {
+    $all = @(if ($Options.Window) { '-Window', $Options.Window } elseif ($Options.Link) { '-Link', $Options.Link } elseif ($Options.MorningSummary) { '-MorningSummary' } elseif ($Options.EditSettings) { '-Settings' } else { '-Menu' })
+    if ($Options.Window -eq 'Run') {
+        if ($Options.Check) { $all += '-Check' }
+        foreach ($k in 'Only', 'Skip') { if ($Options[$k]) { $all += "-$k", ((Split-StepPatterns $Options[$k]) -join ',').TrimEnd('\') } }
+    }
+    $exe = Join-Path $Root $LauncherName
+    try {
+        $problem = $null
+        try { Update-Launcher $Root } catch { $problem = $_ }   # the one there does it too, if it has the windows
+        if (-not (Test-Installed $Root) -and -not (Test-WindowProgram $exe)) {
+            if ($problem) { throw $problem }
+            Update-Launcher $Root -Force
+            if (-not (Test-WindowProgram $exe)) { throw "$exe is an older version than the files beside it. Delete it, then try again." }
+        }
+        $env:UPDATE_WINDOWS_STARTED = 1   # the program takes this away: it isn't to come back here
+        Start-Process $exe -ArgumentList (ConvertTo-OptionText $all) -WorkingDirectory $Root -ErrorAction Stop
+    } catch { [void](Show-Message @("Update Windows can't open its window.`n`n$_", 'Update Windows', 'OK', 'Warning')) }
+    finally { $env:UPDATE_WINDOWS_STARTED = $null }
+}
+
 # ----- The main window -----
 
 # The newest run report, or $null.
@@ -99,6 +129,35 @@ function Format-When([datetime]$When, [datetime]$Now = (Get-Date)) {
            elseif ([math]::Abs($days) -lt 7) { "on $($When.ToString('dddd', $en))" }
            elseif ($When.Year -eq $Now.Year) { "on $($When.ToString('d MMMM', $en))" } else { "on $($When.ToString('d MMMM yyyy', $en))" }
     "$day at $($When.ToString('HH:mm', $en))"
+}
+
+# What there is to tick on the Update page: @{ Groups (Name; About; Steps: Name, Help); Problems; Disabled; MinFree }, the
+# last two for the health score.
+function Get-MenuSteps([string]$Root) {
+    Update-RunSettings $Root
+    $all = @(Get-AllSteps $Root)
+    $groups = @(foreach ($g in Get-StepGroups $all) {
+        $steps = @(foreach ($name in $g.Steps) {
+            $d = @($all | Where-Object { $_.Name -eq $name })[0]
+            @{ Name = $name; Help = if ($d.Help) { "$($d.Help)" } else { Get-StepHelp $name "$($d.File)" "$($d.Own)" } }
+        })
+        @{ Name = $g.Name; About = $g.About; Steps = $steps }
+    })
+    @{ Groups = $groups; Problems = @($Run.StepProblems | Where-Object { $_ }); Disabled = @($Run.Settings.DisabledSteps); MinFree = [int]$Run.Settings.MinFreeSpaceGB }
+}
+
+# Measures in the background what the cleanup would free, and gives what is set when that's done; then Receive-MenuCleanup
+# gives it in words: @{ Total; Free }.
+function Start-MenuCleanup([string]$Root) {
+    Update-RunSettings $Root
+    $Run.Cleanup = Start-CleanupSizes $Run.Settings
+    $Run.Cleanup.Handle.AsyncWaitHandle
+}
+function Receive-MenuCleanup {
+    $sizes = Receive-CleanupSizes $Run.Cleanup
+    if ($null -eq $sizes) { return }
+    $Run.Cleanup = $null
+    @{ Total = (Format-CleanupTotal $sizes) -replace '; the cleanup would free about .*$', '.'; Free = Format-Size ($sizes | Measure-Object Freeable -Sum).Sum }
 }
 
 # When a run was, in words; what can't be read as a time stays as it is.
@@ -595,6 +654,14 @@ function Get-FirstStartChoices([string]$Root, [string]$Other) {
     }
     $had = Read-Settings (Join-Path $Root 'settings.psd1') (Join-Path $Other 'settings.local.psd1')
     @{ Schedule = $on; Owner = $owner; WrongAccount = $wrong; Tray = -not $wrong -and (Test-Shortcut 'Tray'); Desktop = -not $wrong -and (Test-Shortcut 'Desktop'); Pip = $had.UpgradeAllPipPackages; Bin = $had.RecycleBinAgeDays -gt 0 }
+}
+
+# All that the first page says: @{ Other; Choices; Days; Time; Wakes; WrongText }.
+function Get-FirstStartPage([string]$Root) {
+    $other = Get-OtherCopy $Root
+    $had = Read-Settings (Join-Path $Root 'settings.psd1') $(if ($other) { Join-Path $other 'settings.local.psd1' })
+    @{ Other = $other; Choices = Get-FirstStartChoices $Root $other; Days = $(if (@($had.ScheduleDays).Count -ge 7) { 'day' } else { $had.ScheduleDays -join ', ' })
+       Time = $had.ScheduleTime; Wakes = [bool]$had.ScheduleWakePC; WrongText = Get-OtherAccountText }
 }
 
 # Does what was chosen ($Choices: Bring, Schedule, Tray, Desktop, Pip, Bin); needs admin rights for the schedule.

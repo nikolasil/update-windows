@@ -1,0 +1,547 @@
+# The main window of "Update Windows.exe" (launcher\Shell*.cs, Menu*.cs, HomeView.cs): its entries, pages, search and keys, what the
+# entries do, only one window, and the morning summary. Off the screen, with answers instead of PowerShell.
+
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '', Justification = 'The program calls the answers from its own code')]
+param()
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'TestSetup.ps1')
+    Initialize-Ui
+    Add-AppCode
+    $SavedLocal = $env:LOCALAPPDATA; $env:LOCALAPPDATA = Join-Path $TestTemp 'local'   # never this PC's own data
+    $Root = Join-Path $TestTemp 'program'
+    $LogRoot = $Run.LogRoot = Join-Path $Root 'update-logs'
+    $App = [UpdateWindowsApp.App]; $App::Use($Root, $LogRoot)
+    $Menu = [UpdateWindowsApp.Menu]; $Ui = [UpdateWindowsApp.Ui]; $Engine = [UpdateWindowsApp.Engine]; $Message = [UpdateWindowsApp.Message]; $One = [UpdateWindowsApp.OneWindow]
+    $Automation = [Windows.Automation.AutomationProperties]
+    $Ui::OffScreen = $true; [UpdateWindowsApp.HostWindow]::Quick = $true
+    $RealLock = [UpdateWindowsApp.Runs]::LockName
+    [UpdateWindowsApp.Runs]::LockName = "Local\UpdateWindowsTest-$PID-$(Get-Random)"
+    $Saved = @{ Start = $App::Start; Open = $App::Open; Run = [UpdateWindowsApp.MenuActions]::Run }
+    $App::Start = { param($o) $global:Did.Add("start $($o -join ' ')") }
+    $App::Open = { param($p) $global:Did.Add("open $p") }
+    [UpdateWindowsApp.MenuActions]::Run = { param($f, $a) $global:Did.Add("run $f $a") }
+    $Message::Answer = { param($text, $buttons) $global:Did.Add("$(if ($buttons -eq 'OK') { 'says' } else { 'asks' }) $text"); $global:Reply }
+    $Engine::Fake = {
+        param($what, $with)
+        $global:Calls.Add("$what $($with -join ' ')".Trim())
+        foreach ($k in $global:Answers.Keys) { if ($what -like $k) { $a = $global:Answers[$k]; if ($a -is [scriptblock]) { return & $a }; return $a } }
+    }
+
+    # Lets the window's handlers run until $Until is true.
+    function Wait-Ui([scriptblock]$Until = { $true }, [int]$Seconds = 8) {
+        $end = [datetime]::UtcNow.AddSeconds($Seconds)
+        do {
+            [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{ }, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+            if (& $Until) { return }
+            Start-Sleep -Milliseconds 5
+        } while ([datetime]::UtcNow -lt $end)
+        throw "Waited for nothing: $Until"
+    }
+    function Invoke-Click($Button) { [void][Windows.Controls.Primitives.ButtonBase].GetMethod('OnClick', [Reflection.BindingFlags]'Instance,NonPublic').Invoke($Button, @()) }
+    function Send-Key($Window, [string]$Key, $Control = $Window) {
+        foreach ($on in 'PreviewKeyDown', 'KeyDown') {
+            $e = New-Object Windows.Input.KeyEventArgs ([Windows.Input.Keyboard]::PrimaryDevice), ([Windows.PresentationSource]::FromVisual($Window)), 0, ([Windows.Input.Key]$Key)
+            $e.RoutedEvent = [Windows.Input.Keyboard]::"${on}Event"
+            $Control.RaiseEvent($e)
+            if ($e.Handled) { return $true }
+        }
+        $false
+    }
+    function New-Data([hashtable]$With = @{}) {
+        $d = New-Object UpdateWindowsApp.HomeData
+        $d.Stamp = 'a'; $d.StepStamp = 'a'; $d.LastRun = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture); $d.LastSteps = 41; $d.LastUpdates = 1
+        foreach ($k in $With.Keys) { $d.$k = $With[$k] }
+        $d
+    }
+    function New-Problem([string]$Step, [string]$Status = 'OK (warnings)', [string]$Note = '') { [UpdateWindowsApp.RunRow]@{ Run = 'x'; Step = $Step; Status = $Status; Note = $Note } }
+    function New-Reader { $r = New-Object UpdateWindowsApp.HomeReader; $r.TaskName = "No such task $PID"; $r.TrayShortcut = Join-Path $Root 'tray.lnk'; $r.DesktopShortcuts = [string[]]@(Join-Path $Root 'a.lnk'); $r }
+    # The main window as the program makes it, not shown (-Open: shown), on made-up data.
+    function New-Shell([switch]$Open, $Data = (New-Data), $At = [NullString]::Value, $Pick) {
+        $script:shell = New-Object UpdateWindowsApp.Shell (New-Reader), $false
+        $shell.Prepare($Data, $At, $Pick)
+        if ($Open) { $script:closed = $shell.Open($null); Wait-Ui { $shell.Steps.Count -and -not @($shell.Places.Values | Where-Object { -not $_.Children.Count }).Count } }
+    }
+    function Close-Shell { if ($script:shell) { [void](Wait-App $shell.TryClose()); $shell.Window.Close(); $script:shell = $null; Wait-Ui } }
+    function Invoke-Entry([string]$Key, $Pick) { [void](Wait-App $shell.Do($Key, $Pick, $false)) }
+    function Get-Shown { @($shell.Places.Keys | Where-Object { "$($shell.Places[$_].Visibility)" -eq 'Visible' }) -join ',' }
+    function Get-Marked { @($shell.Nav.Keys | Where-Object { $shell.Nav[$_].IsChecked }) + @(if ($shell.Buttons['settings'].IsChecked) { 'Settings' }) -join ',' }
+    function Get-Errors { $f = Join-Path $LogRoot 'window-errors.log'; if (Test-Path $f) { [IO.File]::ReadAllText($f); Remove-Item $f } else { '' } }
+    function Set-Going([scriptblock]$Do) { $lock = New-Object Threading.Mutex($true, [UpdateWindowsApp.Runs]::LockName); try { & $Do } finally { $lock.ReleaseMutex(); $lock.Dispose() } }
+    function Start-Case {
+        Remove-Item -LiteralPath $Root -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force (Join-Path $LogRoot 'state') | Out-Null
+        Set-Content (Join-Path $Root 'VERSION') '1.9.0'; Set-Content (Join-Path $LogRoot 'history.csv') 'Run,Step,Status,Minutes,Note'
+        $One::Exit(); $One::Forget()
+        $global:Did = New-Object 'Collections.Generic.List[string]'; $global:Calls = New-Object 'Collections.Generic.List[string]'; $global:Reply = 'No'
+        $global:Answers = [ordered]@{ 'Get-MenuSteps' = $Groups; '*Get-StepTips*' = @{ Tips = @{ 'winget apps' = '3 of 3 runs OK' }; Facts = @{ unused = '7 apps' } }; 'Receive-MenuCleanup' = @{ Total = 'It takes up 8 GB.'; Free = '6.4 GB' } }
+    }
+    function Stop-Case { Close-Shell; Get-Errors | Should -BeNullOrEmpty }
+    $Groups = { @{ Groups = @(@{ Name = 'Updates'; About = 'Up to date.'; Steps = @(@{ Name = 'winget apps'; Help = 'Your apps' }, @{ Name = 'One, two'; Help = 'A driver of your own' }) }, @{ Name = 'Cleanup'; About = 'Space.'; Steps = @(@{ Name = 'Disk cleanup'; Help = 'Deletes' }) }); Problems = @('my-steps\x.ps1 is broken'); Disabled = @(); MinFree = 10 } }
+}
+AfterAll {
+    $App::Start = $Saved.Start; $App::Open = $Saved.Open; [UpdateWindowsApp.MenuActions]::Run = $Saved.Run
+    $Engine::Fake = $null; $Message::Answer = $null; $Ui::OffScreen = $false; [UpdateWindowsApp.HostWindow]::Quick = $false; [UpdateWindowsApp.Runs]::LockName = $RealLock; $One::Exit()
+    Remove-Variable Did, Calls, Answers, Reply -Scope Global -ErrorAction SilentlyContinue
+    $env:LOCALAPPDATA = $SavedLocal
+    Remove-TestFolder
+}
+
+Describe 'The entries of the program''s main window' {
+    BeforeEach { Start-Case }
+    AfterEach { Stop-Case }
+    It 'are the same as before, in each state' {
+        foreach ($on in $false, $true) {
+            $new = $Menu::Make($on, $on, $on, 'So much.'); $old = @(Get-MenuItems $on $on $on 'So much.')
+            $new.Count | Should -Be $old.Count
+            foreach ($i in 0..($old.Count - 1)) {
+                foreach ($k in 'Key', 'Page', 'Group', 'Title', 'Label', 'Button', 'Yes', 'Action') {
+                    if ($k -eq 'Action' -and $old[$i].Key -eq 'settings') { continue }   # the old window opened it itself
+                    "$($new[$i].$k)" | Should -BeExactly "$($old[$i].$k)" -Because "$($old[$i].Key) $k" }
+                $new[$i].Help.Replace($App::Version(), (Get-AppVersion)) | Should -BeExactly $old[$i].Help
+                [int]$new[$i].Icon | Should -Be ([int]$old[$i].Icon)
+                "$($new[$i].Accent) $($new[$i].Switch) $($new[$i].Opens)" | Should -Be "$([bool]$old[$i].Accent) $([bool]$old[$i].Switch) $(Test-MenuOpens $old[$i])"
+                if ($old[$i].Key -ne 'settings') { $new[$i].Args -join ' ' | Should -BeExactly ($old[$i].Args -join ' ') }
+            }
+        }
+    }
+    It 'are on the same pages' {
+        $new = $Menu::Pages(); $old = @(Get-MenuPages)
+        ($new | ForEach-Object { "$($_.Name) $([int]$_.Icon) $($_.Lead)" }) -join "`n" | Should -BeExactly (($old | ForEach-Object { "$($_.Name) $($_.Icon) $($_.Lead)" }) -join "`n").Replace((Get-AppVersion), $App::Version())
+    }
+    It 'are found by the same words: <_>' -ForEach 'driver', 'uninstall', 'xbox', ' slow  boot ', 'APPS remove', 'qwerty', '', '.*' { ($Menu::Find($_) | ForEach-Object Key) -join ' ' | Should -BeExactly (@(Find-MenuItems $_ | ForEach-Object Key) -join ' ') }
+    It 'that open a page all have one, and only those may be asked for from outside' {
+        @($Menu::FromOutside | Sort-Object) | Should -Be @($MenuPageKeys | Sort-Object)
+        @([UpdateWindowsApp.MenuActions]::Pages.Keys | Sort-Object) | Should -Be @($MenuPageKeys | Sort-Object)
+    }
+}
+
+Describe 'What the program may be asked from outside' {
+    BeforeEach { Start-Case }
+    AfterEach { Stop-Case }
+    It 'is read as before: <_>' -ForEach 'logs', 'settings', 'LOGS', 'logs ', 'cleanup', 'stop', 'uninstall', '', 'update-windows:dashboard', 'UPDATE-WINDOWS://Dashboard/', 'update-windows:undo?run=2026-12-01+03%3A00&name=Name%20%26%20more', 'update-windows://undo/?name=git&run=2026-12-01%2003:00', 'update-windows:undo?run=x&name=y', 'update-windows:undo?run=2026-12-01 03:00&name=', 'update-windows:undo?run=2026-12-01 03:00&name=a%0Ab', 'update-windows:cleanup', 'http://x' {
+        $pick = $null
+        $key = $Menu::Asked($_, [ref]$pick)
+        $old = ConvertFrom-MenuRequest $_
+        "$key|$($pick.Run)|$($pick.Name)" | Should -BeExactly "$($old.Key)|$($old.Pick.Run)|$($old.Pick.Name)"
+    }
+    It 'refuses a link with a line break at its end' { $pick = $null; $Menu::Asked("update-windows:dashboard`n", [ref]$pick) | Should -BeNullOrEmpty }
+    It 'opens <Kind> <Key> for: <Typed>' -ForEach @(
+        @{ Typed = ''; Kind = 'Main' }, @{ Typed = '-Menu'; Kind = 'Main' }, @{ Typed = '-window dashboard'; Kind = 'Main' }, @{ Typed = '-Window Logs'; Kind = 'Main'; Key = 'logs' }, @{ Typed = '-Window Settings'; Kind = 'Main'; Key = 'settings' }
+        @{ Typed = '-Settings'; Kind = 'Settings' }, @{ Typed = '-EditSettings'; Kind = 'Settings' }, @{ Typed = '-MorningSummary'; Kind = 'Summary' }, @{ Typed = '-Window Progress'; Kind = 'Progress' }
+        @{ Typed = '-Window Run -Only a,b -Check'; Kind = 'Run'; Options = '-Only a,b -Check' }, @{ Typed = '-Window Run'; Kind = 'Run' }, @{ Typed = '-Window Report'; Kind = 'Do'; Key = 'report' }, @{ Typed = '-Window Nonsense'; Kind = 'Do'; Key = 'Nonsense' }
+        @{ Typed = '-Link update-windows:dashboard'; Kind = 'Main' }, @{ Typed = '-Link update-windows:cleanup'; Kind = 'Nothing' }, @{ Typed = '-Link -Uninstall'; Kind = 'Nothing' }, @{ Typed = '-Link update-windows:dashboard -Uninstall'; Kind = 'Nothing' }
+        @{ Typed = '-Window Run -Uninstall'; Kind = 'Nothing' }, @{ Typed = '-Window Logs -Only x'; Kind = 'Nothing' }, @{ Typed = '-Window'; Kind = 'Nothing' }
+        @{ Typed = '-List'; Kind = '' }, @{ Typed = '-Doctor'; Kind = '' }, @{ Typed = '-Unattended'; Kind = '' }, @{ Typed = '-Uninstall -Quiet'; Kind = '' }, @{ Typed = '-Only x'; Kind = '' }
+    ) {
+        $w = [UpdateWindowsApp.Wish]::Of([string[]]@($Typed -split ' ' | Where-Object { $_ }))
+        "$($w.Kind)|$($w.Key)|$($w.Options -join ' ')" | Should -Be "$Kind|$Key|$Options"
+        if ($w) { $w.NeedsAdmin | Should -Be ($Kind -in 'Main', 'Run', 'Do') }
+    }
+}
+
+Describe 'The program''s main window' {
+    BeforeEach { Start-Case }
+    AfterEach { Stop-Case }
+    It 'has only Home before it is drawn, then the rest' {
+        New-Shell
+        @($shell.Places.Keys | Where-Object { $shell.Places[$_].Children.Count }) | Should -Be 'Home'
+        $Calls.Count | Should -Be 0
+        $script:closed = $shell.Open($null)
+        Wait-Ui { $shell.Steps.Count -eq 3 -and $shell.Buttons.ContainsKey('uninstall') -and $shell.Buttons.ContainsKey('report') -and $shell.Buttons.ContainsKey('gaming') -and "$($shell.Facts['cleanup'].Text)" -like 'Frees*' }
+        foreach ($i in $Menu::Items) { if ($i.Icon -ne [char]0) { $shell.Buttons.ContainsKey($i.Key) | Should -BeTrue -Because $i.Key; $shell.Helps[$i.Key].Text | Should -Not -BeNullOrEmpty } }
+        $shell.Facts['cleanup'].Text | Should -Be 'Frees about 6.4 GB'
+        $shell.Helps['cleanup'].Text | Should -BeLike '*how old. It takes up 8 GB.'
+        $shell.Facts['unused'].Text | Should -Be '7 apps'
+        $shell.Steps[0].Box.ToolTip | Should -Be '3 of 3 runs OK'
+        $shell.Steps[2].Box.ToolTip | Should -Be 'Not run yet.'
+        Get-TestTexts $shell.Places['Update'] | Should -Contain 'my-steps\x.ps1 is broken'
+    }
+    It 'shows the page clicked, marked at the left' {
+        New-Shell -Open
+        foreach ($p in 'Clean up', 'This tool', 'Home') { Invoke-Click $shell.Nav[$p]; Wait-Ui { $shell.At -eq $p }; Get-Shown | Should -Be $p; Get-Marked | Should -Be $p }
+        $shell.Nav['Reports'].IsChecked = $true   # as a screen reader does
+        Wait-Ui { $shell.At -eq 'Reports' }
+        Get-Shown | Should -Be 'Reports'
+    }
+    It 'says how the last run went, with what needs a look, failures first and five of many' {
+        $d = New-Data
+        $d.Problems.Add((New-Problem 'winget apps' 'FAILED (exit code 1)' 'no internet')); 1..6 | ForEach-Object { $d.Problems.Add((New-Problem "Step $_" 'OK (warnings)' "note $_")) }
+        $d.Advice['Step 1'] = 'Do this.'
+        New-Shell -Data $d
+        $texts = @(Get-TestTexts $shell.Places['Home'])
+        foreach ($t in '1 step failed, 6 things need a look', "winget apps: didn't finish", 'No internet. The next run tries it again. If it keeps failing, its log says why.', 'Do this.', 'Note 4') { $texts | Should -Contain $t }
+        $texts | Should -Not -Contain 'Note 5'
+        $shell.Home.LastRun.Text | Should -BeLike 'Last run yesterday at *. 41 steps, 1 update installed.'
+        $all = @($shell.Home.Body.Children | Where-Object { "$($_.Content)" -eq 'Show all 7' })[0]
+        Invoke-Click $all; Wait-Ui
+        Get-TestTexts $shell.Places['Home'] | Should -Contain 'Note 6'
+    }
+    It 'makes Home anew only when it says something else' {
+        New-Shell
+        $first = $shell.Home.Body.Children[0]
+        $shell.Show((New-Data)); $shell.Home.Body.Children[0] | Should -Be $first
+        $shell.Show((New-Data @{ LastRun = '2026-01-01 03:00' })); $shell.Home.Body.Children[0] | Should -Not -Be $first
+        $shell.Home.Headline.Text | Should -Be 'No run in the last 30 days'
+    }
+    It 'says that this version is new until that is hidden' {
+        New-Shell -Data (New-Data @{ Notice = [UpdateWindowsApp.Notice]@{ Kind = 'updated'; Title = 'New'; Help = 'x' } })
+        $shell.Home.NoticePlace.Children.Count | Should -Be 1
+        Get-TestTexts $shell.Home.NoticePlace | Should -Contain 'New'
+        $hide = $shell.Home.NoticePlace.Children[0].Child
+        $find = { param($e) foreach ($c in [Windows.LogicalTreeHelper]::GetChildren($e)) { if ($c -is [Windows.Controls.Button] -and "$($c.Content)" -eq 'Hide') { $c } elseif ($c -is [Windows.DependencyObject]) { & $find $c } } }
+        Invoke-Click @(& $find $shell.Home.NoticePlace.Children[0])[0]
+        Wait-Ui { $shell.Home.NoticePlace.Children.Count -eq 0 }
+        Get-Content (Join-Path $LogRoot 'state\seen-version.txt') | Should -Be '1.9.0'
+    }
+    It 'says how far a run is, and starts no other' {
+        New-Shell -Open
+        $d = New-Data @{ Running = $true; Progress = [UpdateWindowsApp.RunProgress]@{ Step = 'winget apps'; Number = 5; Total = 26; StepStarted = Get-Date } }
+        $shell.Show($d)
+        $shell.Home.Headline.Text | Should -Be 'Running: winget apps'
+        "$($shell.Home.Actions.Visibility)" | Should -Be 'Collapsed'
+        foreach ($c in $shell.RunCards) { "$($c.Root.Visibility) $($c.Progress.Value)/$($c.Progress.Maximum) $($c.Note.Text)" | Should -Be 'Visible 5/26 This step: your apps. You can use the PC meanwhile. Show the run says more.' }
+        $shell.RunCards.Count | Should -Be 2
+        @($shell.Runners | Where-Object IsEnabled).Count | Should -Be 0
+        $shell.Show((New-Data))
+        @($shell.Runners | Where-Object { -not $_.IsEnabled }).Count | Should -Be 0
+    }
+    It 'puts its search above the page and the names under the icons when it is narrow' {
+        New-Shell -Open
+        $shell.Compact | Should -BeFalse
+        $shell.Window.Width = 860; Wait-Ui { $shell.Compact }
+        $shell.Search.IsVisible | Should -BeTrue
+        $shell.Nav['Home'].Content.Orientation | Should -Be 'Vertical'
+        $shell.Window.Width = 1100; Wait-Ui { -not $shell.Compact }
+        $shell.Search.IsVisible | Should -BeTrue
+    }
+    It 'counts the steps ticked in a bar on their page only, and runs those or all but those' {
+        New-Shell -Open
+        [void](Wait-App $shell.GoTo('Update'))
+        "$($shell.TickBar.Visibility)" | Should -Be 'Collapsed'
+        Invoke-Entry 'only'; Invoke-Entry 'skip'
+        $shell.Steps[0].Box.IsChecked = $true; $shell.Steps[1].Box.IsChecked = $true
+        "$($shell.TickBar.Visibility) $($shell.Ticked.Text)" | Should -Be 'Visible 2 steps ticked'
+        Invoke-Entry 'only'; Invoke-Entry 'skip'
+        $Did | Should -Be @('says Tick the steps to run first. They are on the Update page, under Choose steps.', 'says Tick the steps to leave out first. They are on the Update page, under Choose steps.', 'start -Window Run -Only "winget apps,One? two"', 'start -Window Run -Skip "winget apps,One? two"')
+        [void](Wait-App $shell.GoTo('Home'))
+        "$($shell.TickBar.Visibility)" | Should -Be 'Collapsed'
+    }
+    It 'lists steps that changed anew, and keeps the ticks' {
+        New-Shell -Open
+        $shell.Steps[2].Box.IsChecked = $true
+        $global:Answers['Get-MenuSteps'] = @{ Groups = @(@{ Name = 'Cleanup'; About = 'x'; Steps = @(@{ Name = 'New one'; Help = 'h' }, @{ Name = 'Disk cleanup'; Help = 'h' }) }); Problems = @(); Disabled = @(); MinFree = 10 }
+        New-Item -ItemType Directory (Join-Path $Root 'my-steps') | Out-Null; Set-Content (Join-Path $Root 'my-steps\1.ps1') 'x'
+        [void](Wait-App $shell.Refresh($false))
+        Wait-Ui { $shell.Steps.Count -eq 2 }
+        $shell.Ticks() -join ',' | Should -Be 'Disk cleanup'
+    }
+    It 'looks nothing up again while nothing changes' {
+        New-Shell -Open
+        [void](Wait-App $shell.Refresh($false)); Wait-Ui { $shell.Steps.Count }; Wait-Ui
+        $n = $Calls.Count
+        foreach ($i in 1..5) { [void](Wait-App $shell.Refresh($false)); Wait-Ui }
+        $Calls.Count | Should -Be $n
+    }
+}
+
+Describe 'The program''s search' {
+    BeforeEach { Start-Case }
+    AfterEach { Stop-Case }
+    It 'shows what fits, steps too, and the page again when it is cleared' {
+        New-Shell -Open
+        $shell.Search.Text = 'driver'; Wait-Ui { "$($shell.Found.Visibility)" -eq 'Visible' }
+        Get-Shown | Should -Be ''; Get-Marked | Should -Be ''
+        $keys = @($shell.Found.Children | Where-Object { $_.Tag } | ForEach-Object Tag)
+        $keys | Should -Be (@($Menu::Find('driver') | ForEach-Object Key) + 'One, two' + 'settings')
+        $shell.Search.Text = 'qwerty'; Wait-Ui { @(Get-TestTexts $shell.Found) -contains 'Nothing found' }
+        $shell.Search.Text = ''; Wait-Ui { "$($shell.Found.Visibility)" -eq 'Collapsed' }
+        Get-Shown | Should -Be 'Home'; Get-Marked | Should -Be 'Home'
+    }
+    It 'opens a page found, but only shows where something to start is' {
+        New-Shell -Open
+        $shell.Search.Text = 'biggest files'; Wait-Ui { $shell.Found.Children.Count }
+        [void](Send-Key $shell.Window 'Escape'); Wait-Ui
+        $shell.Search.Text | Should -Be ''
+        $shell.Search.Text = 'gaming services'; Wait-Ui { @($shell.Found.Children | Where-Object { $_.Tag -eq 'gaming' }).Count }
+        $b = @($shell.Found.Children | Where-Object { $_.Tag -eq 'gaming' })[0]; Invoke-Click $b
+        Wait-Ui { $shell.At -eq 'Fix and go back' }; Wait-Ui
+        $Did.Count | Should -Be 0
+        $shell.Search.Text = 'biggest'; Wait-Ui { @($shell.Found.Children | Where-Object { $_.Tag -eq 'biggest' }).Count }
+        Invoke-Click @($shell.Found.Children | Where-Object { $_.Tag -eq 'biggest' })[0]
+        Wait-Ui { $shell.Pages.Top }
+        $shell.Pages.Top.Title | Should -Be 'Biggest files'
+    }
+}
+
+Describe 'Pages over the program''s own' {
+    BeforeEach { Start-Case }
+    AfterEach { Stop-Case }
+    It 'open from a card, and go back to it' {
+        New-Shell -Open
+        [void](Wait-App $shell.GoTo('Clean up'))
+        Invoke-Click $shell.Buttons['unused']; Wait-Ui { $shell.Pages.Top }
+        "$($shell.ViewPlace.Visibility) $($shell.Scroll.Visibility) $($shell.Back.Visibility)" | Should -Be 'Visible Collapsed Visible'
+        $Automation::GetName($shell.Back) | Should -Be 'Back to Clean up'
+        $shell.Pages.Top.Entry | Should -Be 'unused'
+        Send-Key $shell.Window 'Escape' | Should -BeTrue
+        Wait-Ui { -not $shell.Pages.Top -and -not $shell.Opening }
+        Get-Shown | Should -Be 'Clean up'
+        [Windows.Input.FocusManager]::GetFocusedElement($shell.Window) | Should -Be $shell.Buttons['unused']
+    }
+    It 'give way to another entry, once, and stay for their own' {
+        New-Shell -Open
+        $shell.Invoke('logs'); Wait-Ui { $shell.Pages.Top }
+        $logs = $shell.Pages.Top
+        $shell.Invoke('logs'); Wait-Ui; $shell.Pages.Top | Should -Be $logs
+        $shell.Invoke('undo'); Wait-Ui { $shell.Pages.Top.Entry -eq 'undo' }
+        $shell.Pages.Count | Should -Be 1
+        [void]$shell.OpenLog('Backups'); Wait-Ui { $shell.Pages.Top.Entry -eq 'logs' }
+        $shell.Pages.Top.Text.Text | Should -Be '||Backups'
+        $shell.Invoke('dashboard'); Wait-Ui { -not $shell.Pages.Top -and $shell.At -eq 'Home' }
+    }
+    It 'mark the settings at the left, without a way back of their own' {
+        New-Shell -Open
+        Invoke-Click $shell.Buttons['settings']; Wait-Ui { $shell.Pages.Top }
+        Get-Marked | Should -Be 'Settings'; "$($shell.Back.Visibility)" | Should -Be 'Collapsed'
+        Invoke-Click $shell.Nav['Reports']; Wait-Ui { -not $shell.Pages.Top -and $shell.At -eq 'Reports' }
+        Get-Marked | Should -Be 'Reports'
+    }
+    It 'say why when there is nothing to open' {
+        $was = [UpdateWindowsApp.MenuActions]::Pages['compare']
+        [UpdateWindowsApp.MenuActions]::Pages['compare'] = { param($p) $p.Message = 'Only one run.'; [Threading.Tasks.Task]::FromResult([UpdateWindowsApp.Page]$null) }
+        try { New-Shell -Open -At 'compare'; Wait-Ui { $Did.Count } } finally { [UpdateWindowsApp.MenuActions]::Pages['compare'] = $was }
+        $Did | Should -Be @('says Only one run.')
+        Wait-Ui { "$($shell.Scroll.Visibility)" -eq 'Visible' }
+        "$(Get-Shown) $($shell.Wait.Visibility)" | Should -Be 'Reports Collapsed'
+    }
+    It 'open at once when the window was opened for one, on the entry''s page' {
+        New-Shell -At 'undo' -Pick ([UpdateWindowsApp.MenuPick]@{ Run = '2026-12-01 03:00'; Name = 'git' })
+        "$($shell.Wait.Visibility) $($shell.Scroll.Visibility)" | Should -Be 'Visible Collapsed'
+        Get-TestTexts $shell.Wait | Should -Contain 'Opening...'
+        $script:closed = $shell.Open($null); Wait-Ui { $shell.Pages.Top }
+        $shell.Pages.Top.Text.Text | Should -Be '2026-12-01 03:00|git|'
+        $Automation::GetName($shell.Back) | Should -Be 'Back to Fix and go back'
+        $shell.GoBack(); Wait-Ui { -not $shell.Pages.Top }
+        Get-Shown | Should -Be 'Fix and go back'
+    }
+    It 'show Home once its data comes later than the window' {
+        New-Shell -Data $null
+        "$($shell.Wait.Visibility)" | Should -Be 'Visible'
+        $script:closed = $shell.Open($null); $shell.Came((New-Data)); Wait-Ui
+        "$($shell.Wait.Visibility) $($shell.Scroll.Visibility)" | Should -Be 'Collapsed Visible'
+        $shell.Home.Headline.Text | Should -Not -BeNullOrEmpty
+    }
+    It 'wait for the end of a change before the window closes' {
+        New-Shell -Open
+        $done = New-Object 'Threading.Tasks.TaskCompletionSource[bool]'
+        $shell.Actions.GetType().GetProperty('Must').SetValue($shell.Actions, $done.Task)
+        $closing = $shell.TryClose(); Wait-Ui
+        $shell.Leaving | Should -BeFalse
+        $done.SetResult($true)
+        Wait-App $closing | Should -BeTrue
+        Wait-Ui { $closed.IsCompleted }
+    }
+}
+
+Describe 'What the program''s entries do' {
+    BeforeEach { Start-Case }
+    AfterEach { Stop-Case }
+    It 'starts a run in a window of its own: <Key>' -ForEach @(@{ Key = 'update'; Line = 'start -Window Run' }, @{ Key = 'check'; Line = 'start -Window Run -Check' }) { New-Shell -Open; Invoke-Entry $Key; $Did | Should -Be @($Line) }
+    It 'asks before it <Key>s, and does it only after a yes' -ForEach @(
+        @{ Key = 'cleanup'; Question = 'Clean up now?'; Then = 'start -Window Run -Only "Disk cleanup"' }
+        @{ Key = 'clear'; Question = "Move every run's report and logs, the history and its charts (5 MB) to the Recycle Bin?"; Then = 'says All runs and the history are in the Recycle Bin; restore them from there if you need them.' }
+        @{ Key = 'gaming'; Question = "Reinstall Gaming Services?"; Then = '' }
+        @{ Key = 'uninstall'; Question = 'This removes what Update Windows set up on this PC:'; Then = "says Removed. To finish, delete its folder: *" }
+    ) {
+        $global:Answers['*Get-CleanupQuestion*'] = "Clean up now?`n`nThis deletes"; $global:Answers['*Get-RunDataSize*'] = '5 MB'; $global:Answers['*Clear-RunData*'] = 0
+        $global:Answers['*Get-AppxPackage*'] = $true; $global:Answers['Get-GamingServicesRepairCommand'] = 'repair it'; $global:Answers['Get-UninstallItems'] = @{ Label = 'The schedule' }
+        New-Shell -Open
+        $before = $Calls.Count
+        Invoke-Entry $Key
+        $Did.Count | Should -Be 1; $Did[0] | Should -BeLike "asks $($Question.Replace('[', '?'))*"
+        @($Calls | Select-Object -Skip $before | Where-Object { $_ -match 'Clear-RunData|Remove-Uninstall|New-Safety|RepairCommand' }).Count | Should -Be 0
+        $global:Reply = 'Yes'; $Did.Clear()
+        Invoke-Entry $Key
+        if ($Then) { $Did[1] | Should -BeLike $Then } else { [UpdateWindowsApp.CommandPage]::Last | Should -BeLike 'Repairing Gaming Services|repair it|*|False'; @($Calls | Where-Object { $_ -like 'New-SafetyRestorePoint*' }).Count | Should -Be 1 }
+    }
+    It 'does not clear or remove during a run, and stops only a run going on' {
+        New-Shell -Open
+        Invoke-Entry 'stop'
+        Set-Going { Invoke-Entry 'clear'; Invoke-Entry 'uninstall'; Invoke-Entry 'stop' }
+        $Did[0] | Should -Be 'says No run is going on.'
+        $Did[1] | Should -Be 'says A run is going on. Clear the runs once it has finished.'
+        $Did[2] | Should -Be 'says A run is going on. Remove it once the run has finished.'
+        $Did[3] | Should -BeLike 'asks Stop the run?*'
+        Test-Path (Join-Path $LogRoot 'state\stop-requested') | Should -BeFalse
+        $global:Reply = 'Yes'
+        Set-Going { Invoke-Entry 'stop'; Invoke-Entry 'progress' }
+        Test-Path (Join-Path $LogRoot 'state\stop-requested') | Should -BeTrue
+        $Did[-1] | Should -Be 'start -Window Progress'
+    }
+    It 'opens the pages of the runs, or says there are none' {
+        New-Shell -Open
+        foreach ($k in 'report', 'history', 'month', 'cleanups', 'support') { Invoke-Entry $k }
+        @($Did | Where-Object { $_ -notlike 'says *' }).Count | Should -Be 0; $Did.Count | Should -Be 5; $Did.Clear()
+        foreach ($f in 'Report\2026-12\a.html', 'History.html', 'Monthly\2026-11.html', 'Monthly\2026-12.html') { New-Item -ItemType File -Force (Join-Path $LogRoot $f) | Out-Null }
+        $global:Answers['*Get-CleanupRecords*'] = 'C:\a b.txt'; $global:Answers['*Export-SupportBundle*'] = 'C:\s.zip'
+        foreach ($k in 'report', 'history', 'month', 'cleanups', 'support') { Invoke-Entry $k }
+        $Did | Should -Be @("open $LogRoot\Report\2026-12\a.html", "open $LogRoot\History.html", "open $LogRoot\Monthly\2026-12.html", 'run notepad.exe "C:\a b.txt"', 'run explorer.exe /select,"C:\s.zip"')
+    }
+    It 'shows the steps and the check in a window, and what is new in the browser' {
+        New-Shell -Open
+        Invoke-Entry 'list'; [UpdateWindowsApp.CommandPage]::Last | Should -Be "The steps|& '$Root\update.ps1' -List|Looking at which steps would run on this PC. This takes a few seconds.|Every step, and whether it would run on this PC.|True"
+        Invoke-Entry 'doctor'; [UpdateWindowsApp.CommandPage]::Last | Should -BeLike "Check this setup|*-Doctor|*|True"
+        Invoke-Entry 'whatsnew'; $Did | Should -Be @("open $ReleasePage")
+        Get-Content (Join-Path $LogRoot 'state\seen-version.txt') | Should -Be '1.9.0'
+    }
+    It 'switches where it was clicked to, waits for the work, and says what went wrong' {
+        New-Shell -Open
+        $b = $shell.Buttons['desktop']
+        $b.IsChecked = $true; Wait-Ui { -not $shell.Opening }
+        @($Calls | Where-Object { $_ -like '*Set-Shortcut*Desktop*' }).Count | Should -Be 1
+        $b.IsChecked | Should -BeFalse   # it isn't there after all
+        Set-Content (Join-Path $Root 'a.lnk') 'x'; [void](Wait-App $shell.Refresh($false))
+        $b.IsChecked | Should -BeTrue; $b.ToolTip | Should -BeLike 'Remove the desktop shortcut.*'
+        @($Calls | Where-Object { $_ -like '*Set-Shortcut*' }).Count | Should -Be 1   # showing it is no click
+        $global:Answers['Set-Shortcut'] = { throw 'no access' }
+        $b.IsChecked = $false; Wait-Ui { $Did.Count -and -not $shell.Opening }
+        $Did[0] | Should -BeLike "says That didn't work: *no access*Try it once more.*"
+        $b.IsChecked | Should -BeTrue
+        Get-Errors | Should -BeLike '*no access*'
+    }
+    It 'switches the schedule on, or says why not, and asks before switching off another''s' {
+        New-Shell -Open
+        $global:Answers['*Register-UpdateTask*'] = "You opened this with another account's password"
+        Invoke-Entry 'schedule'
+        $Did | Should -Be @("says You opened this with another account's password"); $Did.Clear()
+        $d = New-Data; $d.Task.There = $true; $d.Task.On = $true; $shell.Show($d)
+        $global:Answers['Get-OtherTaskOwner'] = 'Anna'
+        Invoke-Entry 'schedule'
+        $Did[0] | Should -BeLike "asks Switch the scheduled runs off?`n`nAnna set them up*"
+        @($Calls | Where-Object { $_ -eq 'Unregister-UpdateTask' }).Count | Should -Be 0
+        $shell.Show($d); $global:Reply = 'Yes'
+        Invoke-Entry 'schedule'
+        @($Calls | Where-Object { $_ -eq 'Unregister-UpdateTask' }).Count | Should -Be 1
+    }
+    It 'a new version: <Case>' -ForEach @(
+        @{ Case = 'none'; Version = '1.9.0'; Says = 'says You have the newest version (1.9.0).' }
+        @{ Case = 'offline'; Version = $null; Says = "says Couldn't reach GitHub*" }
+        @{ Case = 'for a git copy'; Version = '1.10.0'; Git = $true; Says = 'says Version 1.10.0 is out; you have 1.9.0. This copy*git pull*' }
+        @{ Case = 'without its installer yet'; Version = '1.10.0'; Url = ''; Says = "says *Its installer can't be downloaded yet*" }
+        @{ Case = 'after a no'; Version = '1.10.0'; Says = "asks Version 1.10.0 is out; you have 1.9.0.`n`nWhat's new:`n- One`n- Two`n`nInstall it now?*" }
+        @{ Case = 'after a yes'; Version = '1.10.0'; Yes = $true; Says = 'asks *'; Installs = 1 }
+        @{ Case = 'that cannot be saved'; Version = '1.10.0'; Yes = $true; Bad = $true; Says = 'says Version 1.10.0 was not installed: *checksum differs*' }
+    ) {
+        if (-not $Git) { Set-Content (Join-Path $Root 'installed.txt') 'x' }
+        $release = [pscustomobject]@{ Version = $Version; Url = $(if ($null -eq $Url) { 'https://x' } else { $Url }); News = @('One', 'Two') }
+        $global:Answers['Get-LatestRelease'] = if ($Version) { $release } else { { throw 'offline' } }
+        if ($Bad) { $global:Answers['*Save-Release*'] = { throw 'checksum differs' } }
+        if ($Yes) { $global:Reply = 'Yes' }
+        New-Shell -Open
+        Invoke-Entry 'newversion'
+        $Did[-1] | Should -BeLike $Says
+        @($Calls | Where-Object { $_ -like 'Install-WaitingUpdate*' }).Count | Should -Be ([int]$Installs)
+        $shell.Leaving | Should -Be ([bool]$Installs)
+    }
+    It 'asks nothing without its window: only what needs no answer is done' {
+        $do = { param($key) Wait-App ([Activator]::CreateInstance([UpdateWindowsApp.MenuActions], [object[]]@(, $null))).Do($Menu::Item($key), (New-Object 'Collections.Generic.List[string]'), $null, $true) }
+        $global:Answers['*Get-RunDataSize*'] = '5 MB'; $global:Reply = 'Yes'
+        & $do 'report' | Should -BeLike 'No reports yet*'
+        & $do 'clear' | Should -BeNullOrEmpty
+        @($Did).Count | Should -Be 0; @($Calls | Where-Object { $_ -like '*Clear-RunData*' }).Count | Should -Be 0
+    }
+}
+
+Describe 'Only one main window of the program' {
+    BeforeEach { Start-Case }
+    AfterEach { Stop-Case }
+    It 'has the names and rights that others look for' {
+        $script:MainWindowVersion = $App::Version()
+        foreach ($n in 'Main', 'Open') { $One::Name($n) | Should -Be (Get-MainWindowName $n) }
+        $signal = $One::NewSignal("Local\UpdateWindowsTest-$PID", 'AutoReset')
+        try {
+            $rights = { param($x) @($x.GetAccessControl().GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | ForEach-Object { "$($_.IdentityReference) $($_.EventWaitHandleRights)" } | Sort-Object) -join '; ' }
+            $old = New-MainWindowSignal
+            try { & $rights $signal | Should -Be (& $rights $old) } finally { $old.Dispose() }
+        } finally { $signal.Dispose() }
+        $was = $One::Name('Main')
+        Set-Content (Join-Path $Root 'VERSION') '2.0.0'; $One::Name('Main') | Should -Be $was   # the window that's open stays the same one
+        $One::Forget(); $One::Name('Main') | Should -Not -Be $was
+    }
+    It 'takes what the launcher asks, and shows it' {
+        New-Shell -Open
+        $One::Enter(0) | Should -BeTrue
+        $One::Listen($shell)
+        $ask = {
+            param($Line)
+            $a = [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetType('UpdateWindowsApp.OneWindow') } | Select-Object -Last 1
+            $r = $a.GetType('Request').GetMethod('For').Invoke($null, @(, [string[]]$Line))
+            $r.GetType().GetMethod('Give', [type[]]@([int])).Invoke($r, @(6000))
+        }
+        $ps = [powershell]::Create(); [void]$ps.AddScript($ask.ToString()).AddArgument(@('-Window', 'Biggest'))
+        $work = $ps.BeginInvoke()
+        Wait-Ui { $shell.Pages.Top }
+        Wait-Ui { $work.IsCompleted }
+        $ps.EndInvoke($work) | Should -Be $true
+        $ps.Dispose()
+        "$($shell.Pages.Top.Entry) $($shell.At)" | Should -Be 'biggest Clean up'
+        Get-ChildItem (Join-Path $LogRoot 'state') -Filter 'open-*' | Should -BeNullOrEmpty
+    }
+    It 'shows nothing for <Why>, and takes the request away' -ForEach @(
+        @{ Why = 'what it does not know'; Text = 'cleanup' }, @{ Why = 'one left from before'; Text = 'logs'; Old = $true }, @{ Why = 'a text too long'; Text = 'x' * 5000 }) {
+        New-Shell -Open
+        $f = Join-Path $LogRoot 'state\open-1.txt'
+        [IO.File]::WriteAllText($f, $Text); if ($Old) { (Get-Item $f).LastWriteTime = (Get-Date).AddMinutes(-5) }
+        $One::Receive($shell); Wait-Ui
+        $shell.Pages.Top | Should -BeNullOrEmpty; $Did.Count | Should -Be 0
+        Test-Path $f | Should -BeFalse
+    }
+    It 'opens the last of several' {
+        New-Shell -Open
+        $f = Join-Path $LogRoot 'state\open-1.txt'; [IO.File]::WriteAllText($f, 'logs'); (Get-Item $f).LastWriteTime = (Get-Date).AddSeconds(-5)
+        [IO.File]::WriteAllText((Join-Path $LogRoot 'state\open-2.txt'), (Get-UndoLink '2026-12-01 03:00' 'git'))
+        $One::Receive($shell); Wait-Ui { $shell.Pages.Top }
+        $shell.Pages.Top.Text.Text | Should -Be '2026-12-01 03:00|git|'
+    }
+}
+
+Describe 'The program''s morning summary' {
+    BeforeEach { Start-Case }
+    AfterEach { Stop-Case }
+    BeforeAll {
+        $free = [UpdateWindowsApp.Summary]::Free
+        function New-Summary([string[]]$Lines, [string]$Title = 'Updates (Tue 03:00): 1 step failed', [string]$Report) {
+            $s = New-Object UpdateWindowsApp.Summary; $s.Title = $Title; $s.ReportPath = $Report; $s.Lines = New-Object 'Collections.Generic.List[string]'
+            foreach ($l in $Lines) { $s.Lines.Add($l) }; New-Object UpdateWindowsApp.SummaryWindow $s, $false
+        }
+    }
+    AfterAll { [UpdateWindowsApp.Summary]::Free = $free }
+    It 'is what the run saved, taken away once someone is back' {
+        @{ Run = 'r1'; Title = 'T'; Lines = @('one', '', "tw`"o"); ReportPath = $null } | ConvertTo-Json | Set-Content (Get-MorningSummaryPath) -Encoding UTF8
+        $script:looks = 0
+        [UpdateWindowsApp.Summary]::Free = { $script:looks++; $script:looks -gt 2 }
+        $s = [UpdateWindowsApp.Summary]::Wait(0)
+        "$($s.Title) $($s.Lines -join '|') $looks" | Should -Be 'T one||tw"o 3'
+        Test-Path (Get-MorningSummaryPath) | Should -BeFalse
+        [UpdateWindowsApp.Summary]::Wait(0) | Should -BeNullOrEmpty
+    }
+    It 'is left to its own waiter when a newer run replaced it' {
+        '{"Run": "r1", "Lines": []}' | Set-Content (Get-MorningSummaryPath)
+        [UpdateWindowsApp.Summary]::Free = { '{"Run": "r2", "Lines": []}' | Set-Content (Get-MorningSummaryPath); $false }
+        [UpdateWindowsApp.Summary]::Wait(0) | Should -BeNullOrEmpty
+        Test-Path (Get-MorningSummaryPath) | Should -BeTrue
+    }
+    It 'says the same as before' {
+        $report = Join-Path $LogRoot 'a.html'; Set-Content $report 'x'
+        foreach ($lines in @('FAILED  winget apps: FAILED (exit code 1)', 'Warning  Backups: none', 'Restart the PC to finish installing the updates.', '', 'Updated (3):', '  Git: 2.47.0 -> 2.47.1', '  Viber: new -> 24.1', '  Old: 1.0 -> removed'), @('All 41 steps OK.')) {
+            $old = New-MorningSummaryWindow 'Updates' $lines $report -Dark:$false; $new = New-Summary $lines 'Updates' $report
+            @(Get-TestTexts $new.Window.Content) | Should -Be @(Get-TestTexts $old.Window.Content)
+            @($new.Lines.Children | ForEach-Object { if ($_ -is [Windows.Controls.DockPanel]) { $Automation::GetName($_.Children[1]) } }) | Should -Be @($old.Lines.Children | ForEach-Object { if ($_ -is [Windows.Controls.DockPanel]) { $Automation::GetName($_.Children[1]) } })
+            $new.CopyText | Should -Be $old.CopyText
+            $new.OpenButton | Should -Not -BeNullOrEmpty
+            $new.Window.Close(); $old.Window.Close()
+        }
+        (New-Summary 'x' 'T' (Join-Path $Root 'VERSION')).OpenButton | Should -BeNullOrEmpty   # no page
+    }
+}

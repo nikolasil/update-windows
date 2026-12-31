@@ -43,6 +43,13 @@ param(
 )
 
 . "$PSScriptRoot\lib\Paths.ps1"
+# The windows are "Update Windows.exe" itself.
+if ($Window -or $Menu -or $EditSettings -or $Link -or $MorningSummary) {
+    . "$PSScriptRoot\lib\StepHelpers.ps1"
+    foreach ($lib in 'Session', 'Theme', 'Ui', 'Tray', 'WindowData') { . (Get-ScriptFile "$PSScriptRoot\lib\$lib.ps1") }
+    Start-AppWindow $PSScriptRoot $PSBoundParameters
+    exit
+}
 $libs = 'Session', 'Theme', 'Ui', 'Settings', 'WindowData', 'SettingsWindow', 'Menu', 'MenuWindows', 'RunWindow', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray', 'FirstStart'
 $WarmUp = $null
 # (With fewer than four processors there is nothing to gain: they would be in its way.)
@@ -56,7 +63,7 @@ if (($Window -or $Menu -or $EditSettings -or $Link) -and [Environment]::Processo
 . "$PSScriptRoot\lib\StepHelpers.ps1"
 foreach ($lib in $libs) { . (Get-ScriptFile "$PSScriptRoot\lib\$lib.ps1") }
 
-$SplashName = $Splash
+$SplashName = $Splash   # (from "Update Windows.exe" of before 2.0, which waits for a window or the end of this)
 $DataFolder = Get-DataFolder $PSScriptRoot   # settings.local.psd1 and update-logs
 
 if ($History) {
@@ -65,9 +72,8 @@ if ($History) {
     exit
 }
 
-# Relaunch as administrator once, so installers don't each ask for admin rights. Listing the steps
-# showing a run going on, and changing settings don't need it (the settings window asks only to apply a new schedule).
-if (-not $List -and -not $EditSettings -and -not $MorningSummary -and -not $Tray -and -not $Doctor -and $Window -ne 'Progress' -and -not (Test-IsAdmin)) {
+# Relaunch as administrator once, so installers don't each ask for admin rights. Listing the steps doesn't need it.
+if (-not $List -and -not $Tray -and -not $Doctor -and -not (Test-IsAdmin)) {
     Restart-Elevated $PSCommandPath $PSBoundParameters
     exit
 }
@@ -99,10 +105,6 @@ $Run = @{
 $Settings = $Run.Settings   # for the steps' When conditions
 $LogRoot  = $Run.LogRoot
 
-if ($MorningSummary) {
-    Show-MorningSummaryWhenBack
-    exit
-}
 if ($Tray) {
     Start-TrayIcon $PSScriptRoot
     exit
@@ -113,41 +115,12 @@ if ($AfterInstall) {
     exit
 }
 
-if ($EditSettings) {
-    Show-SettingsWindow $PSScriptRoot
-    exit
-}
-if ($Link) {
-    # Only the main window at Home, or going back with a run and an app picked (ConvertFrom-UpdateLink checks the link).
-    $what = ConvertFrom-UpdateLink $Link
-    if ($what) { Show-MenuWindow $PSScriptRoot $what.Action $Link }
-    exit
-}
 if ($Doctor) {
     Show-DoctorReport @(Get-DoctorChecks $Settings $Run.LogRoot @($SettingProblems))
     exit
 }
 # Problems in the settings files (a typo, a value that doesn't fit); the report lists them too.
 foreach ($p in $SettingProblems) { Write-Host $p -ForegroundColor Yellow }
-
-# The first time: what it does, and a few choices. The menu comes after.
-if (($Menu -or $Window -eq 'Dashboard') -and (Test-FirstStart $PSScriptRoot) -and -not (Show-FirstStart $PSScriptRoot)) { exit }
-
-if ($Menu) {
-    Show-MenuWindow $PSScriptRoot 'Dashboard'
-    exit
-}
-if ($Window -in 'Run', 'Progress') {
-    Add-Type -AssemblyName System.Windows.Forms
-    [Windows.Forms.Application]::EnableVisualStyles()
-    $options = @($(if ($Check) { '-Check' }), $(if ($Run.Only.Count) { '-Only', ($Run.Only -join ',') }), $(if ($Run.Skip.Count) { '-Skip', ($Run.Skip -join ',') })) | ForEach-Object { $_ }
-    if ($Window -eq 'Run') { Show-RunWindow $PSScriptRoot @($options | Where-Object { $_ }) } else { Show-RunWindow $PSScriptRoot $null }
-    exit
-}
-if ($Window) {
-    Show-MenuWindow $PSScriptRoot $Window
-    exit
-}
 
 if ($Schedule) {
     if (Test-OtherAccount) {
