@@ -378,6 +378,20 @@ Describe 'Removing it from this PC' {
         ($items | Where-Object Kind -eq 'Process').Target | Should -Be 11
         ($items | Where-Object Kind -eq 'Shortcut').Target | Should -Be $desktop
     }
+    It 'finds the icon by the clock, which is the program itself: only of this copy' {
+        $exe = Join-Path $root $LauncherName
+        Mock Get-CimInstance {
+            [pscustomobject]@{ ProcessId = 21; Name = $LauncherName; ExecutablePath = $exe; CommandLine = "`"$exe`" -Tray" }
+            [pscustomobject]@{ ProcessId = 22; Name = $LauncherName; ExecutablePath = $exe; CommandLine = "`"$exe`" -Unattended" }
+            [pscustomobject]@{ ProcessId = 23; Name = $LauncherName; ExecutablePath = "C:\other\$LauncherName"; CommandLine = "`"C:\other\$LauncherName`" -Tray" }
+            [pscustomobject]@{ ProcessId = 24; Name = $LauncherName; ExecutablePath = $exe; CommandLine = "`"$exe`"" }
+            [pscustomobject]@{ ProcessId = 25; Name = 'powershell.exe'; CommandLine = "powershell.exe -File `"$root\update.ps1`" -Tray" }
+        }
+        @(Get-ScriptProcesses (Join-Path $root 'update.ps1') | ForEach-Object ProcessId) | Should -Be @(21, 25)
+        @(Get-ScriptProcesses (Join-Path $root 'update.ps1') -Windows | ForEach-Object ProcessId) | Should -Be @(21, 22, 24, 25)
+        $icons = @(Get-UninstallItems $root | Where-Object Kind -eq 'Process')
+        @($icons | ForEach-Object Label) | Should -Be @('The tray icon (running now)', 'The tray icon (running now)')
+    }
     It "leaves out another copy's links and what isn't there" {
         Mock Get-ItemProperty { [pscustomobject]@{ '(default)' = 'powershell.exe -File "C:\other\update.ps1" -Link "%1"' } }
         Mock Get-ScheduledTask { }
