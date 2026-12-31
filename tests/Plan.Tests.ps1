@@ -286,7 +286,7 @@ function Write-RunSummary { Add-Did "summary done=$($Run.View.Done)" }
         # (Those of one part run side by side.)
         @($r.Did[0..1] | Sort-Object) + $r.Did[2] + @($r.Did[3..4] | Sort-Object) | Should -Be @('lists before', 'step Point of 5', 'step My apps of 5', 'lists after', 'step Clean of 5') -Because $r.Said
         $r.Did | Select-Object -Skip 5 | Should -Be @('sizes', 'summary done=False', 'alerts done=True', 'morning Updates : 1 app updated', 'month done=True outcome=', 'history done=True', 'self-update', 'restart') -Because $r.Said
-        $r.Said | Should -BeLike '*Running 6 steps, up to * at a time...*'
+        $r.Said | Should -BeLike '*Running the steps, up to * at a time...*'
         $r.Said | Should -Not -BeLike '*one after another*'
         $r.Code | Should -Be 0
         @($r.History | ForEach-Object Step) | Should -Be @('Point', 'My apps', 'Clean')   # not the lists
