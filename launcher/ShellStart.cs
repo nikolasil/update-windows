@@ -73,12 +73,13 @@ namespace UpdateWindowsApp
         // Shows it, and ends when it has closed. ready: set once a window is on the screen.
         public static int Run(Wish wish, Func<bool> elsewhere, EventWaitHandle ready)
         {
-            if (wish.Kind == "Summary")
-            {
-                Summary s = Summary.Wait(20);
-                if (s == null) return 0;
-                return Loop(delegate { return ShowSummary(s); }, ready);
-            }
+            // It may wait for days: nothing of the windows is loaded for that.
+            return wish.Kind == "Summary" ? MorningSummary.Run() : RunWindows(wish, elsewhere, ready);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static int RunWindows(Wish wish, Func<bool> elsewhere, EventWaitHandle ready)
+        {
             HomeReader reader = null;
             Task<HomeData> home = null;
             if (wish.Kind == "Main")
@@ -89,9 +90,6 @@ namespace UpdateWindowsApp
             }
             return Loop(delegate { return Show(wish, elsewhere, reader, home); }, ready);
         }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        static Task ShowSummary(Summary s) { return SummaryWindow.Show(s); }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         static int Loop(Func<Task> what, EventWaitHandle ready)

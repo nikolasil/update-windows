@@ -155,16 +155,6 @@ Describe 'What Home reads' {
         [UpdateWindowsApp.HomeReader]::FirstStart() | Should -Be (Test-FirstStart $Root)
         [UpdateWindowsApp.HomeReader]::FirstStart() | Should -BeFalse
     }
-    It 'the quiet hours, as the runs do' {
-        foreach ($range in '22:00-07:00', '7:30-12:00', '08:00-08:00', '', 'x') {
-            foreach ($t in '00:00', '06:59', '07:00', '07:30', '11:59', '12:00', '21:59', '22:00') { $at = [datetime]"2026-12-01 $t"; [UpdateWindowsApp.HomeReader]::Quiet($range, $at) | Should -Be (Test-QuietHours $range $at) -Because "$range $t" }
-        }
-        [UpdateWindowsApp.HomeReader]::QuietHours() | Should -Be (Get-DefaultSettings).QuietHours
-        Set-Content (Join-Path $Root 'settings.local.psd1') "@{ QuietHours = '1:00-2:00' }"
-        [UpdateWindowsApp.HomeReader]::QuietHours() | Should -Be '1:00-2:00'
-        Set-Content (Join-Path $Root 'settings.local.psd1') "@{ QuietHours = '' }"
-        [UpdateWindowsApp.HomeReader]::QuietHours() | Should -BeExactly ''
-    }
 }
 
 Describe 'The schedule in words' {

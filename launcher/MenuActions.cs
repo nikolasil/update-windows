@@ -23,6 +23,8 @@ namespace UpdateWindowsApp
 
         // Starts one of Windows' own programs, or our uninstaller.
         public static Action<string, string> Run = delegate(string file, string arguments) { using (Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = true })) { } };
+        // Runs a command in a page of its own, with its output.
+        public static Func<IHost, string, string, string, string, bool, Task<CommandResult>> Commands = CommandPage.Show;
         const string ReleasePage = "https://github.com/nikolasil/update-windows/releases";   // $ReleasePage in lib\helpers\App.ps1
 
         readonly IHost host;   // null: no main window. Then nothing is done that asks first.
@@ -156,7 +158,7 @@ namespace UpdateWindowsApp
         }
 
         // One of update.ps1's own lists, in a window.
-        Task<CommandResult> Command(string title, string option, string lead, string done) { return CommandPage.Show(host, title, "& '" + Script.Replace("'", "''") + "' " + option, lead, done, true); }
+        Task<CommandResult> Command(string title, string option, string lead, string done) { return Commands(host, title, "& '" + Script.Replace("'", "''") + "' " + option, lead, done, true); }
 
         static string OpenPage(string path) { App.Open(path); return null; }
 
@@ -232,11 +234,11 @@ namespace UpdateWindowsApp
                 : "Install Gaming Services?\n\nIt isn't installed. The Xbox app's games need it; it comes from the Microsoft Store.")) return null;
             if (!there)
             {
-                await CommandPage.Show(host, "Installing Gaming Services", First(await Engine.Call("Get-GamingServicesRepairCommand", "Install", true)), "Installing it from the Microsoft Store.", "Gaming Services is installed. Restart the PC now.", false);
+                await Commands(host, "Installing Gaming Services", First(await Engine.Call("Get-GamingServicesRepairCommand", "Install", true)), "Installing it from the Microsoft Store.", "Gaming Services is installed. Restart the PC now.", false);
                 return null;
             }
             await Change(Engine.Call("New-SafetyRestorePoint", "What", "repairing Gaming Services"));
-            CommandResult r = await CommandPage.Show(host, "Repairing Gaming Services", First(await Engine.Call("Get-GamingServicesRepairCommand")), "Removing it and installing it again from the Microsoft Store.", "Gaming Services is installed again. Restart the PC now.", false);
+            CommandResult r = await Commands(host, "Repairing Gaming Services", First(await Engine.Call("Get-GamingServicesRepairCommand")), "Removing it and installing it again from the Microsoft Store.", "Gaming Services is installed again. Restart the PC now.", false);
             if (r.GoesOn) return "The repair goes on by itself. Give it a few minutes, then restart the PC.";
             return r.Well ? null : "That didn't finish. If Gaming Services is gone now, press Repair again to install it.";
         }

@@ -53,7 +53,7 @@ static class Try {
         if (a[0] == "tray") UpdateWindowsApp.Tray.Run(@"Local\UpdateWindowsTest-" + Guid.NewGuid()); else Summary(a);
     }
     static void Summary(string[] a) {
-        UpdateWindowsApp.Summary.Free = delegate { return false; };
+        UpdateWindowsApp.MorningSummary.Idle = delegate { return 5; };   // nobody is there
         UpdateWindowsApp.WindowStart.Run(UpdateWindowsApp.Wish.Of(new[] { "-MorningSummary" }), null, null);
     }
 }

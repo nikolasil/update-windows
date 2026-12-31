@@ -291,27 +291,6 @@ namespace UpdateWindowsApp
             lock (this) { disabled = disabledSteps; minFree = minFreeSpaceGB; correctedStamp = stamp; settingsStamp = null; }
         }
 
-        // The hours without messages, "" for none.
-        public static string QuietHours()
-        {
-            foreach (string file in new[] { OwnSettings, SharedSettings })
-            {
-                List<string> found = SettingsFile.Words(Files.Text(file), "QuietHours");
-                if (found != null && found.Count == 1 && (found[0] == "" || Regex.IsMatch(found[0], @"\A([01]?\d|2[0-3]):[0-5]\d-([01]?\d|2[0-3]):[0-5]\d\z"))) return found[0];
-            }
-            return "22:00-07:00";
-        }
-
-        // Whether that is now, as "22:00-07:00" (Test-QuietHours).
-        public static bool Quiet(string hours, DateTime now)
-        {
-            Match m = Regex.Match(hours, @"\A(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})\z");
-            if (!m.Success) return false;
-            Func<int, int> n = delegate(int i) { return int.Parse(m.Groups[i].Value, En); };
-            int from = n(1) * 60 + n(2), to = n(3) * 60 + n(4), at = now.Hour * 60 + now.Minute;
-            return from < to ? at >= from && at < to : from > to && (at >= from || at < to);
-        }
-
         // Get-StepStamp: the settings (ExtraSteps) and the files in my-steps.
         static string StepStamp()
         {

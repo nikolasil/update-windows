@@ -103,7 +103,7 @@ function Update-OwnSetup([string]$Root) {
 # old program (CurStepChanged in installer\setup.iss). One that doesn't hear it notices within 20 seconds.
 function Send-TrayLook([string]$Root) {
     foreach ($p in Get-ScriptProcesses (Join-Path $Root 'update.ps1')) {
-        if ($p.Name -ne $LauncherName) { continue }
+        if ($p.Name -ne $LauncherName -or "$($p.CommandLine)" -match ' -MorningSummary\b') { continue }   # (a waiting summary looks for itself)
         try {
             $signal = [Threading.EventWaitHandle]::OpenExisting("Global\UpdateWindowsTray-$($p.ProcessId)", [Security.AccessControl.EventWaitHandleRights]::Modify)   # SignalName in launcher\Tray.cs
             [void]$signal.Set(); $signal.Dispose()
@@ -595,15 +595,15 @@ function Test-EventSource([string]$Source) {
     try { [Diagnostics.EventLog]::SourceExists($Source) } catch { $false }
 }
 
-# The running copies of this script that stay open: the tray icon ("Update Windows.exe", or before 1.8.0 a
-# powershell.exe) and the morning summary's waiter, and with -Windows its windows, and whatever else its program does.
+# The running copies of this script that stay open: the tray icon and the morning summary's waiter ("Update
+# Windows.exe", or of older versions a powershell.exe), and with -Windows its windows, and whatever else its program does.
 function Get-ScriptProcesses([string]$ScriptPath, [switch]$Windows) {
     $which = if ($Windows) { ' -(Tray|MorningSummary|Window|Menu|Settings|EditSettings)\b' } else { ' -(Tray|MorningSummary)\b' }
     $exe = Join-Path (Split-Path $ScriptPath) $LauncherName
     @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = '$LauncherName'" -ErrorAction SilentlyContinue | Where-Object {
         if ($_.ProcessId -eq $PID) { return $false }
         # (Windows keeps saying the path it was started from, also when an update has moved the file.)
-        if ($_.Name -eq $LauncherName) { return ($_.ExecutablePath -eq $exe -or "$($_.CommandLine)".IndexOf($exe, [StringComparison]::OrdinalIgnoreCase) -ge 0) -and ($Windows -or "$($_.CommandLine)" -match ' -Tray\b') }
+        if ($_.Name -eq $LauncherName) { return ($_.ExecutablePath -eq $exe -or "$($_.CommandLine)".IndexOf($exe, [StringComparison]::OrdinalIgnoreCase) -ge 0) -and ($Windows -or "$($_.CommandLine)" -match $which) }
         "$($_.CommandLine)".IndexOf($ScriptPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and "$($_.CommandLine)" -match $which
     })
 }
