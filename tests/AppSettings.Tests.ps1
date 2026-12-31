@@ -33,7 +33,7 @@ BeforeAll {
         $script:stepsRead = 0; $script:scheduled = @(); $script:taskOn = $false; $script:updated = 0
         $script:asked = New-Object Collections.ArrayList; $script:reply = 'Cancel'
     }
-    $Message::Answer = { param($Text, $Buttons) [void]$script:asked.Add($Text); $script:reply }
+    $Message::Answer = { [void]$script:asked.Add($args[0]); $script:reply }
     $Engine::Fake = {
         param($What, $Given)
         $with = @{}
@@ -388,7 +388,7 @@ Describe 'Saving on the settings page' {
         (Get-Editor 'ScheduleTime').Control.Text = '06:45'
         $file = Join-Path $folder 'other pc.psd1'
         Set-Content -LiteralPath $file -Value '@{ MinFreeSpaceGB = 44; NoSuchSetting = 1 }'
-        [UpdateWindowsApp.SettingsPage]::PickFile = { param($Save) $file }
+        [UpdateWindowsApp.SettingsPage]::PickFile = { $file }
         try { Invoke-Click $p.ImportButton } finally { [UpdateWindowsApp.SettingsPage]::PickFile = $null }
         $asked[-1] | Should -BeLike 'Imported, except:*NoSuchSetting*'
         $p.Note.Text | Should -BeLike 'Imported, not saved yet: Save keeps them, Cancel doesn''t.'
@@ -400,7 +400,7 @@ Describe 'Saving on the settings page' {
         Save-Test @{ PushNotifyUrl = 'https://ntfy.sh/a'; MinFreeSpaceGB = 44 }
         Open-Settings
         $file = Join-Path $folder 'export.psd1'
-        [UpdateWindowsApp.SettingsPage]::PickFile = { param($Save) $file }
+        [UpdateWindowsApp.SettingsPage]::PickFile = { $file }
         try { Invoke-Click $p.ExportButton } finally { [UpdateWindowsApp.SettingsPage]::PickFile = $null }
         $asked[-1] | Should -BeLike 'Exported 2 settings that differ from the defaults to:*keep the file private.'
         $r = Import-SettingsFile $file $main

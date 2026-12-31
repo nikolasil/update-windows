@@ -48,9 +48,9 @@ AfterAll {
 Describe 'The run''s window of the program' {
     BeforeEach {
         $script:asked = New-Object Collections.ArrayList; $script:reply = 'No'; $script:shut = New-Object Collections.ArrayList; $script:code = 0
-        $Message::Answer = { param($Text, $Buttons) [void]$script:asked.Add($Text); $script:reply }
+        $Message::Answer = { [void]$script:asked.Add($args[0]); $script:reply }
         $RunWindow::StartRun = { param($Arguments) throw "started: $Arguments" }
-        $RunWindow::Shutdown = { param($Options) throw 'in another thread' }
+        $RunWindow::Shutdown = { throw 'in another thread' }
         Remove-Item -LiteralPath (Get-RunViewPath) -Force -ErrorAction SilentlyContinue
         Start-FakeRun
     }
@@ -138,7 +138,7 @@ Describe 'The run''s window of the program' {
     }
     It 'shows another run that got in first, and says when its own was ended from outside' {
         # Its own ends at once, without having written anything.
-        $RunWindow::StartRun = { param($Arguments) $x = Start-Process cmd.exe '/c exit 0' -WindowStyle Hidden -PassThru; [void]$x.Handle; $x.WaitForExit(); $x }
+        $RunWindow::StartRun = { $x = Start-Process cmd.exe '/c exit 0' -WindowStyle Hidden -PassThru; [void]$x.Handle; $x.WaitForExit(); $x }
         Stop-FakeRun
         Open-Run @('-Check') -Fresh
         $p.HasEnded | Should -BeTrue
@@ -152,7 +152,7 @@ Describe 'The run''s window of the program' {
     }
     It 'takes no notice of what an earlier run left behind' {
         Write-View @(, @('old', 'OK', '')) @{ Done = $true }
-        $RunWindow::StartRun = { param($Arguments) $x = Start-Process cmd.exe '/c ping -n 30 127.0.0.1 >nul' -WindowStyle Hidden -PassThru; [void]$x.Handle; $x }
+        $RunWindow::StartRun = { $x = Start-Process cmd.exe '/c ping -n 30 127.0.0.1 >nul' -WindowStyle Hidden -PassThru; [void]$x.Handle; $x }
         Stop-FakeRun
         Open-Run @('-Check') -Fresh
         $worker = $p.Worker.Id
@@ -317,7 +317,7 @@ Describe 'A command in the program''s window' {
     }
     BeforeEach {
         $script:asked = New-Object Collections.ArrayList; $script:reply = 'No'
-        $Message::Answer = { param($Text, $Buttons) [void]$script:asked.Add($Text); $script:reply }
+        $Message::Answer = { [void]$script:asked.Add($args[0]); $script:reply }
     }
     It 'shows what it prints and whether it went well: <Command>' -ForEach @(
         @{ Command = "Write-Host 'one'; cmd /c 'echo two& echo three 1>&2'; 'four'"; Well = $true; Says = 'one|two|three|four' }
