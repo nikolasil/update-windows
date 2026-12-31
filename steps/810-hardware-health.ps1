@@ -7,7 +7,6 @@
 @{
     Name = 'Disk and battery health'
     Phase = 'check'; Anytime = $true; Locks = 'disk:shared'
-    Parallel = $true
     Run  = {
         $notes = @()
         $disks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Sort-Object DeviceId)

@@ -4,7 +4,6 @@
 @{
     Name = 'Graphics driver and BIOS'
     Phase = 'check'
-    Parallel = $true
     When = { $Settings.GraphicsDriverMaxAgeDays -gt 0 -or $Settings.BiosMaxAgeDays -gt 0 -or $Settings.BoardDriverMaxAgeDays -gt 0 }
     Run  = {
         $notes = @()

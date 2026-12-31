@@ -6,7 +6,6 @@
 @{
     Name  = 'Browsers'
     Phase = 'check'; Locks = 'msi', 'network:shared'
-    Parallel = $true
     Run   = {
         Enable-Tls12
         $browsers = @(Get-InstalledBrowsers)

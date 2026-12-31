@@ -3,7 +3,6 @@
 @{
     Name = 'Downloads folder'
     Phase = 'check'
-    Parallel = $true
     When = { $Settings.DownloadsOldDays -gt 0 }
     Run  = {
         $folder = Get-DownloadsFolder

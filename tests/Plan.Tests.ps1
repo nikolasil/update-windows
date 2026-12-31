@@ -234,13 +234,23 @@ Describe 'update.ps1 from start to end' {
     BeforeAll {
         # A copy with steps that do nothing, where what would touch this PC only writes down that it was called.
         $copy = Join-Path $TestTemp 'whole run'; New-Item -ItemType Directory -Force "$copy\steps" | Out-Null
+        # The steps really run in PowerShells of their own (launcher\StepRunner.cs).
+        New-Item -ItemType Directory "$copy\launcher" | Out-Null; Copy-Item "$RepoRoot\launcher\StepRunner.cs" "$copy\launcher"
         Copy-Item "$RepoRoot\lib", "$RepoRoot\update.ps1", "$RepoRoot\settings.psd1", "$RepoRoot\VERSION" $copy -Recurse
-        Set-Content "$copy\steps\010-point.ps1" "@{ Name = 'Point'; Phase = 'prepare'; Run = { } }"
-        Set-Content "$copy\steps\050-apps.ps1" "@{ Name = 'My apps'; Phase = 'update'; Run = { } }`r`n@{ Name = 'Left out'; Phase = 'update'; Requires = 'no-such-tool-here'; Run = { } }"
-        Set-Content "$copy\steps\900-clean.ps1" "@{ Name = 'Clean'; Phase = 'last'; Run = { } }"
+        Set-Content "$copy\steps\010-point.ps1" "@{ Name = 'Point'; Phase = 'prepare'; Run = { Add-Step 'Point'; if (`$env:UwTestStop) { while (-not (Test-Path `"`$LogRoot\App lists\*\*\before\installed-programs.csv`")) { Start-Sleep -Milliseconds 50 }; Start-Sleep 1; Set-Content `"`$LogRoot\state\stop-requested`" x } } }"
+        Set-Content "$copy\steps\050-apps.ps1" "@{ Name = 'My apps'; Phase = 'update'; Run = { Add-Step 'My apps'; 'said by my apps' } }`r`n@{ Name = 'Left out'; Phase = 'update'; Requires = 'no-such-tool-here'; Run = { } }"
+        Set-Content "$copy\steps\900-clean.ps1" "@{ Name = 'Clean'; Phase = 'last'; Run = { Add-Step 'Clean' } }"
+        # For update.ps1 and the steps.
+        Add-Content "$copy\lib\StepHelpers.ps1" @'
+
+function Add-Did([string]$What) {
+    foreach ($try in 1..50) { try { [IO.File]::AppendAllText("$LogRoot\..\did.txt", "$What`r`n"); return } catch { Start-Sleep -Milliseconds 20 } }
+}
+function Add-Step([string]$Name) { $p = [IO.File]::ReadAllText("$LogRoot\state\progress.json") | ConvertFrom-Json; Add-Did "step $Name of $($p.Total)" }
+function Save-AppLists([string]$Dir) { Add-Did "lists $(Split-Path $Dir -Leaf)"; New-Item -ItemType Directory -Force $Dir | Out-Null; Set-Content "$Dir\installed-programs.csv" "`"DisplayName`",`"DisplayVersion`",`"Publisher`"`r`n`"App`",`"$(if ($Dir -like '*after') { 2 } else { 1 })`",`"P`"" }
+'@
         Add-Content "$copy\lib\Tray.ps1" @'
 
-function Add-Did([string]$What) { [IO.File]::AppendAllText("$($Run.LogRoot)\..\did.txt", "$What`r`n") }
 function Test-IsAdmin { $true }
 function Enter-SingleRun { $true }
 foreach ($f in 'Exit-SingleRun', 'Start-KeepAwake', 'Stop-KeepAwake', 'Disable-QuickEdit', 'Disable-ConsoleInput', 'Restore-ConsoleInput', 'Register-LinkHandler', 'Show-Toast', 'Write-RunEvent', 'Send-PushNotification', 'Send-HealthDropAlert', 'Start-Process') { Set-Item "function:$f" { } }
@@ -250,7 +260,6 @@ function Test-Preflight { @{ Problems = @(); Warnings = @(); OnBattery = $false 
 function Get-PCInUseReason { }
 function Test-RestartPending { $true }
 function Get-RestartPendingReasons { 'a test' }
-function Save-AppLists([string]$Dir) { Add-Did "lists $(Split-Path $Dir -Leaf)"; New-Item -ItemType Directory -Force $Dir | Out-Null; Set-Content "$Dir\installed-programs.csv" "`"DisplayName`",`"DisplayVersion`",`"Publisher`"`r`n`"App`",`"$(if ($Dir -like '*after') { 2 } else { 1 })`",`"P`"" }
 function Start-CleanupSizes { Add-Did 'sizes'; $ps = [powershell]::Create().AddScript('1'); @{ PowerShell = $ps; Handle = $ps.BeginInvoke() } }
 function Receive-CleanupSizes { , @() }
 function Send-RunAlerts { Add-Did "alerts done=$($Run.View.Done)"; if ($env:UwTestBreak) { throw 'no network' } }
@@ -261,20 +270,6 @@ function Write-HistoryPage { Add-Did "history done=$($Run.View.Done)"; if ($env:
 function Install-WaitingUpdate { Add-Did 'self-update' }
 function Invoke-RestartIfNeeded { Add-Did 'restart' }
 function Write-RunSummary { Add-Did "summary done=$($Run.View.Done)" }
-# One after another, right here.
-function Invoke-RunPlan($Plan, [int]$Slots, [scriptblock]$OnStart) {
-    Add-Did "plan of $($Plan.Count), $(if ($Slots -ge 1) { 'some' }) at a time, gentle=$($Run.Gentle)"
-    foreach ($p in $Plan) {
-        $why = Get-StepSkipReason $p.Step
-        if (-not $why -and $env:UwTestStop -and $p.Name -ne 'Point' -and $p.Name -notlike '*before') { Set-Content (Get-StopRequestPath) x; $why = 'stopped by you' }
-        if ($why) { $Run.Skipped[$p.Name] = $why; Set-RunViewStep $p.Name 'skipped' $why; continue }
-        & $OnStart $p.Step
-        Add-Did "step $($p.Name) $((Get-RunProgress $Run.LogRoot).Number)/$((Get-RunProgress $Run.LogRoot).Total)"
-        if ($p.Step.Variables) { foreach ($k in $p.Step.Variables.Keys) { Set-Variable $k $p.Step.Variables[$k] } }
-        [void](& ([scriptblock]::Create("$($p.Step.Run)")))
-        $Run.Results[$p.Name] = 'OK'; $Run.Minutes[$p.Name] = 0.5; Set-RunViewStep $p.Name 'OK'
-    }
-}
 '@
         function Invoke-WholeRun([string]$Settings = '', [string[]]$Options = @()) {
             Remove-Item "$copy\did.txt", "$copy\update-logs" -Recurse -Force -ErrorAction SilentlyContinue
@@ -288,12 +283,16 @@ function Invoke-RunPlan($Plan, [int]$Slots, [scriptblock]$OnStart) {
     AfterEach { $env:UwTestBreak = $null; $env:UwTestStop = $null }
     It 'lists the apps around the steps, says it is done after the summary, and writes the pages of all runs after that' {
         $r = Invoke-WholeRun
-        $r.Did | Should -Be @('plan of 6, some at a time, gentle=False', 'step What is installed, before 1/5', 'lists before', 'step Point 2/5', 'step My apps 3/5', 'step Clean 4/5', 'step What is installed, after 5/5', 'lists after'
-                              'sizes', 'summary done=False', 'alerts done=True', 'morning Updates : 1 app updated', 'month done=True outcome=', 'history done=True', 'self-update', 'restart') -Because $r.Said
+        # (Those of one part run side by side.)
+        @($r.Did[0..1] | Sort-Object) + $r.Did[2] + @($r.Did[3..4] | Sort-Object) | Should -Be @('lists before', 'step Point of 5', 'step My apps of 5', 'lists after', 'step Clean of 5') -Because $r.Said
+        $r.Did | Select-Object -Skip 5 | Should -Be @('sizes', 'summary done=False', 'alerts done=True', 'morning Updates : 1 app updated', 'month done=True outcome=', 'history done=True', 'self-update', 'restart') -Because $r.Said
+        $r.Said | Should -BeLike '*Running 6 steps, up to * at a time...*'
+        $r.Said | Should -Not -BeLike '*one after another*'
         $r.Code | Should -Be 0
         @($r.History | ForEach-Object Step) | Should -Be @('Point', 'My apps', 'Clean')   # not the lists
         @($r.Trends | Where-Object Measure -eq 'Run minutes').Count | Should -Be 1
         $r.Report | Should -BeLike '*3 steps, * min on*'
+        $r.Report | Should -BeLike '*said by my apps*'
         $r.Report | Should -Not -BeLike '*What is installed*'
         @($r.View.Steps | ForEach-Object Name) | Should -Contain 'What is installed, before'
         "$($r.View.Done) $($r.View.Outcome)" | Should -Be 'True '
@@ -324,6 +323,6 @@ function Invoke-RunPlan($Plan, [int]$Slots, [scriptblock]$OnStart) {
         @($r.History | ForEach-Object Step) | Should -Be @('My apps')
         $r = Invoke-WholeRun 'SaveAppLists = $false; StepsAtOnce = 1'
         @($r.Did | Where-Object { $_ -like 'lists*' }) | Should -BeNullOrEmpty
-        $r.Did[0] | Should -BeLike 'plan of 4*'
+        @($r.Did | Where-Object { $_ -like 'step*' }) | Should -Be @('step Point of 3', 'step My apps of 3', 'step Clean of 3')
     }
 }

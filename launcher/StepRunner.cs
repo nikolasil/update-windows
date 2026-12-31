@@ -38,7 +38,7 @@ namespace UpdateWindowsApp
     {
         const int KeepFirst = 1000, KeepLast = 4000, LongLine = 5000;
         public string Name, Note, Error;                // Error: why it failed
-        public bool Warned, TimedOut, Stopped;
+        public bool Warned, TimedOut, Stopped, Held;    // Held: the steps after it wait until Settle or Again
         public double Minutes;                          // its time limit
         public double Seconds;                          // how long it worked: without sleep, and without waiting at a gate
         public List<string[]> Trends = new List<string[]>();
@@ -205,13 +205,14 @@ namespace UpdateWindowsApp
     // In update.ps1's process. Its thread asks (Next) and answers; everything else happens on other threads.
     public sealed class StepRunner : IDisposable
     {
-        enum State { Waiting, Asked, Queued, Running, AtGate, Done }
+        // Held: failed, and others wait for it: update.ps1 says whether it is tried again (Again) or that was it (Settle).
+        enum State { Waiting, Asked, Queued, Running, AtGate, Held, Done }
         class Step
         {
             public int Index; public string Name; public string[] WaitsFor, Gate; public bool Alone; public double Usual, Path = -1;
             public Dictionary<string, bool> Locks, GateLocks;   // name -> alone (false: shared)
             public State State; public StepRun Run; public Worker Worker; public byte[] Message;
-            public double KillAt = -1, GiveUpAt = -1;
+            public double KillAt = -1, GiveUpAt = -1, NotBefore;
         }
         class Worker
         {
@@ -223,6 +224,7 @@ namespace UpdateWindowsApp
         // How long a worker may take to start (an antivirus looks at it first), and how often that may fail.
         public double StartSeconds = 90;
         public int StartTries = 3;
+        public bool Gentle;                 // the steps give way to other programs
         public string Warning = "", Ignored = "", Progress = "";   // the patterns of lib\Runner.ps1
         public int WorkersStarted;
 
@@ -316,13 +318,17 @@ namespace UpdateWindowsApp
             }
         }
 
-        // Runs a step that has ended once more, by itself.
-        public void Again(string name)
+        // A step that was held has failed for good: the ones after it may start.
+        public void Settle(string name) { lock (sync) { if (byName[name].State == State.Held) byName[name].State = State.Done; Schedule(); } }
+
+        // Runs a step that has ended once more, after this many seconds; $alone: next to nothing else.
+        public void Again(string name, double seconds, bool alone)
         {
             lock (sync)
             {
                 var s = byName[name];
-                s.State = State.Waiting; s.WaitsFor = s.Gate = new string[0]; s.Alone = true; s.GateLocks = NewLocks(); s.KillAt = s.GiveUpAt = -1;
+                s.State = State.Waiting; s.Alone |= alone; s.GateLocks = NewLocks(); s.KillAt = s.GiveUpAt = -1;
+                s.NotBefore = Native.Now() + seconds;
                 saidDone = false;
                 Schedule();
             }
@@ -363,16 +369,17 @@ namespace UpdateWindowsApp
         static bool Active(Step s) { return s.State == State.Asked || s.State == State.Queued || s.State == State.Running; }
         bool AllDone(string[] names) { return names.All(n => !byName.ContainsKey(n) || byName[n].State == State.Done); }
 
-        // Whether the step could go on now next to those active. All of its locks at once or none; a step waiting at its gate has
-        // given its own back (it isn't doing anything), so steps can never wait for each other's.
-        bool Fits(Step s)
+        // Whether the step could go on now next to those active: all of its locks at once or none. One waiting at its gate takes up no
+        // slot, but keeps the locks it started with ($atGates: unless nothing else can go on, see Schedule).
+        bool Fits(Step s, bool atGates)
         {
             foreach (var other in steps)
             {
-                if (other == s || !Active(other)) continue;
-                if (s.Alone || other.Alone) return false;
+                bool active = Active(other);
+                if (other == s || !active && !(atGates && other.State == State.AtGate)) continue;
+                if (active && (s.Alone || other.Alone)) return false;
                 foreach (var mine in s.Locks.Concat(s.GateLocks))
-                    foreach (var theirs in other.Locks.Concat(other.GateLocks))
+                    foreach (var theirs in active ? other.Locks.Concat(other.GateLocks) : other.Locks)
                         if ((mine.Value || theirs.Value) && string.Equals(mine.Key, theirs.Key, StringComparison.OrdinalIgnoreCase)) return false;
             }
             return true;
@@ -384,10 +391,15 @@ namespace UpdateWindowsApp
             if (closed || broken) return;
             if (!stopping)
             {
-                foreach (var s in steps.OrderByDescending(s => s.Path).ThenBy(s => s.Index))
-                    if (steps.Count(Active) < slots && (s.State == State.Waiting && AllDone(s.WaitsFor) || s.State == State.AtGate && AllDone(s.Gate)) && Fits(s)) Go(s);
+                double now = Native.Now();
+                var ready = steps.OrderByDescending(s => s.Path).ThenBy(s => s.Index)
+                    .Where(s => s.State == State.Waiting && now >= s.NotBefore && AllDone(s.WaitsFor) || s.State == State.AtGate && AllDone(s.Gate)).ToList();
+                // One that comes back from its gate waits for a free slot: those that have one don't wait for anything.
+                foreach (var s in ready) if (steps.Count(Active) < slots && Fits(s, true)) Go(s);
+                // Only steps at their gates hold what the others need: they aren't doing anything, so one of the others goes.
+                if (!steps.Any(Active)) { var next = ready.FirstOrDefault(s => Fits(s, false)); if (next != null) Go(next); }
                 // Steps that wait for each other (a mistake in a plan): the first one goes, so that a run always ends.
-                if (!steps.Any(Active))
+                if (!steps.Any(s => Active(s) || s.State == State.Held || s.State == State.Waiting && now < s.NotBefore))
                 {
                     var stuck = steps.FirstOrDefault(s => s.State == State.AtGate) ?? steps.FirstOrDefault(s => s.State == State.Waiting);
                     if (stuck != null) Go(stuck);
@@ -426,7 +438,11 @@ namespace UpdateWindowsApp
             foreach (var w in free.Where(w => w.Connected).Take(Math.Max(0, free.Count - wanted))) { workers.Remove(w); Close(w); }
             if (failures >= StartTries)
             {
-                if (workers.Count == 0 && wanted > 0) { broken = true; Say(new StepEvent { Kind = "broken", Text = why }); }
+                if (wanted == 0 || workers.Any(w => w.Step == null || w.Step.State == State.Running)) return;
+                // Only steps at their gates are left, if any: they have changed nothing yet, and begin again in update.ps1's process.
+                foreach (var w in workers) { Native.TerminateJobObject(w.Job, 1); w.Step.State = State.Waiting; w.Step = null; }
+                workers.Clear();
+                broken = true; Say(new StepEvent { Kind = "broken", Text = why });
                 return;
             }
             for (int n = free.Count; n < wanted; n++)
@@ -447,6 +463,7 @@ namespace UpdateWindowsApp
                 bool over = false;
                 foreach (var s in steps)
                 {
+                    if (s.State == State.Waiting && s.NotBefore > 0 && now >= s.NotBefore) { s.NotBefore = 0; over = true; }
                     if (s.State != State.Running && s.State != State.AtGate) continue;
                     if (s.GiveUpAt >= 0) { if (now >= s.GiveUpAt) { workers.Remove(s.Worker); Finish(s, s.Worker); over = true; } }   // stuck inside Windows: left behind
                     else if (s.KillAt >= 0) { if (now >= s.KillAt) Kill(s); }
@@ -465,9 +482,10 @@ namespace UpdateWindowsApp
 
         void Finish(Step s, Worker w)
         {
-            if (s.State == State.Done) return;
+            if (s.State != State.Running && s.State != State.AtGate) return;
             s.Run.End(Native.Now());
-            s.State = State.Done; s.Worker = null; w.Step = null;
+            s.Run.Held = s.Run.Error != null && !s.Run.TimedOut && !s.Run.Stopped && !stopping && steps.Any(t => t.State != State.Done && t != s && t.WaitsFor.Concat(t.Gate).Contains(s.Name, StringComparer.OrdinalIgnoreCase));
+            s.State = s.Run.Held ? State.Held : State.Done; s.Worker = null; w.Step = null;
             Say(new StepEvent { Kind = "end", Name = s.Name, Run = s.Run });
         }
 
@@ -503,7 +521,7 @@ namespace UpdateWindowsApp
             {
                 bool there = workers.Remove(w);
                 var s = w.Step;
-                if (s != null && s.State != State.Done)
+                if (s != null)
                 {
                     if (!s.Run.TimedOut && !s.Run.Stopped) s.Run.Error = "its PowerShell ended unexpectedly, exit code " + unchecked((int)exit);
                     Finish(s, w);
@@ -540,7 +558,7 @@ namespace UpdateWindowsApp
             else who.AddAccessRule(new PipeAccessRule(me.User, PipeAccessRights.FullControl, AccessControlType.Allow));
             string name = "UpdateWindows-" + Guid.NewGuid().ToString("N");
             w.Pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 1 << 16, 1 << 16, who, HandleInheritability.None);
-            Native.StartInJob(powershell, "\"" + powershell + "\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + host + "\" -Pipe " + name, out w.Job, out w.Process, out w.Id);
+            Native.StartInJob(powershell, "\"" + powershell + "\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + host + "\" -Pipe " + name, Gentle, out w.Job, out w.Process, out w.Id);
             w.Exited = Native.WaitFor(w.Process);
 
             var late = Task.Delay(TimeSpan.FromSeconds(StartSeconds));
@@ -834,10 +852,10 @@ namespace UpdateWindowsApp
         public static double Now() { ulong t; QueryUnbiasedInterruptTime(out t); return t / 1e7; }
 
         // Starts a program without a window (but with a console of its own, for the programs it starts) in a new job. It gets none of
-        // this process' handles. Programs that ask to leave the job may: they would fail otherwise.
-        public static void StartInJob(string file, string command, out IntPtr job, out IntPtr process, out int id)
+        // this process' handles. $gentle: with less right to the processor, as what it starts. Programs that ask to leave the job may: they would fail otherwise.
+        public static void StartInJob(string file, string command, bool gentle, out IntPtr job, out IntPtr process, out int id)
         {
-            const uint suspended = 4, noWindow = 0x08000000, breakawayOk = 0x800;
+            const uint suspended = 4, noWindow = 0x08000000, breakawayOk = 0x800, belowNormal = 0x4000;
             process = IntPtr.Zero; id = 0;
             job = CreateJobObject(IntPtr.Zero, null);
             if (job == IntPtr.Zero) throw new Win32Exception();
@@ -845,7 +863,7 @@ namespace UpdateWindowsApp
             if (!SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(limits))) throw new Win32Exception();
             var startup = new StartupInfo(); startup.Size = Marshal.SizeOf(startup);
             ProcessInfo info;
-            if (!CreateProcess(file, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, false, suspended | noWindow, IntPtr.Zero, null, ref startup, out info)) throw new Win32Exception();
+            if (!CreateProcess(file, new StringBuilder(command), IntPtr.Zero, IntPtr.Zero, false, suspended | noWindow | (gentle ? belowNormal : 0), IntPtr.Zero, null, ref startup, out info)) throw new Win32Exception();
             process = info.Process; id = info.ProcessId;
             try
             {

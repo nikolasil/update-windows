@@ -4,7 +4,6 @@
 @{
     Name = 'Browser extensions'
     Phase = 'check'; Anytime = $true
-    Parallel = $true
     When = { $Settings.CheckBrowserExtensions }
     Run  = {
         $ext = @(Get-BrowserExtensions)

@@ -229,20 +229,12 @@ Describe 'Steps side by side' {
         $Run.Minutes['T-Slow'] | Should -Be 0.1
     }
     It 'stops them all when you ask, and leaves out those not started' {
-        Request-RunStop $Run.LogRoot
         try {
-            Invoke-RunPlan @(foreach ($n in 'S-One', 'S-Two', 'S-Three') { New-PlanItem $n { Start-Sleep 60 } }) 2 6>&1 | Out-Null
+            Invoke-RunPlan @(foreach ($n in 'S-One', 'S-Two', 'S-Three') { New-PlanItem $n { Start-Sleep 2; New-Item "$LogRoot\state\stop-requested" -Force; Start-Sleep 60 } }) 2 6>&1 | Out-Null
         } finally { Clear-RunProgress }
         $Run.Results['S-One'] | Should -Be 'FAILED (stopped by you)'
         $Run.Results['S-Two'] | Should -Be 'FAILED (stopped by you)'
         $Run.Skipped['S-Three'] | Should -Be 'stopped by you'
-    }
-    It 'marks only checks that change nothing as Parallel' {
-        $parallel = @(Get-StepDefinitions (Join-Path $RepoRoot 'steps') | Where-Object { $_.Parallel })
-        $parallel.Count | Should -BeGreaterThan 10
-        foreach ($s in $parallel) { $s.File | Should -Match '^8\d\d-' }
-        foreach ($s in $parallel) { $s.Heavy | Should -Not -BeTrue }
-        @($parallel.Name) | Should -Not -Contain 'Old driver versions'
     }
 }
 

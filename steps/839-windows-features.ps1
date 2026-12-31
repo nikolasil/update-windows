@@ -4,7 +4,6 @@
 @{
     Name    = 'Windows features'
     Phase = 'check'; Locks = 'servicing'
-    Parallel = $true
     Timeout = 10
     When    = { $Settings.CheckWindowsFeatures }
     Run     = {

@@ -6,7 +6,6 @@
 @{
     Name = 'Unused apps'
     Phase = 'check'
-    Parallel = $true
     When = { $Settings.UnusedAppDays -gt 0 }
     Run  = {
         $runs = Get-ProgramLastRunTimes

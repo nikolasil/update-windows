@@ -85,7 +85,66 @@ Describe 'The order of a plan' {
     }
 }
 
+Describe 'Gates and locks' {
+    It 'never opens a gate early, whatever locks the steps hold, and never waits for ever' {
+        # Two that look and hold what the other wants, and a preparation that needs what one of them holds.
+        Invoke-RunPlan @(
+            New-FakeStep 'P' { } @{ Locks = @{ a = 'alone' } }
+            New-FakeStep 'A' { Wait-StepGate b; Note 'A.on'; Start-Sleep -Milliseconds 200 } @{ Gate = 'P'; Locks = @{ a = 'alone' }; Usual = 9 }
+            New-FakeStep 'B' { Wait-StepGate a; Note 'B.on'; Start-Sleep -Milliseconds 200 } @{ Gate = 'P'; Locks = @{ b = 'alone' }; Usual = 9 }
+        ) 2 6>&1 | Out-Null
+        foreach ($n in 'P', 'A', 'B') { $Run.Results[$n] | Should -Be 'OK' }
+        foreach ($n in 'A', 'B') { Get-Noted "$n.on" | Should -BeGreaterThan (Get-Noted 'P.start') }
+        (Get-Noted 'A.on') -lt (Get-Noted 'B.end') -and (Get-Noted 'B.on') -lt (Get-Noted 'A.end') | Should -BeFalse
+    }
+    It 'keeps the locks of a step at its gate from others that can wait' {
+        Invoke-RunPlan @(
+            New-FakeStep 'Slow P' { Start-Sleep 2 }
+            New-FakeStep 'Holds' { Wait-StepGate; Start-Sleep -Milliseconds 200 } @{ Gate = 'Slow P'; Locks = @{ a = 'alone' }; Usual = 9 }
+            New-FakeStep 'Wants' { } @{ Locks = @{ a = 'alone' } }
+        ) 3 6>&1 | Out-Null
+        Get-Noted 'Wants.start' | Should -BeGreaterThan (Get-Noted 'Holds.end')
+    }
+    It 'takes no slot at the gate' {
+        Invoke-RunPlan @(
+            New-FakeStep 'G1' { Wait-StepGate } @{ Gate = 'Late P'; Usual = 9 }
+            New-FakeStep 'G2' { Wait-StepGate } @{ Gate = 'Late P'; Usual = 9 }
+            New-FakeStep 'Late P' { }
+        ) 2 6>&1 | Out-Null
+        Get-Noted 'Late P.end' | Should -BeLessThan (Get-Noted 'G1.end')
+        $Run.Results['G2'] | Should -Be 'OK'
+    }
+}
+
+Describe 'A step that failed on the network' {
+    It 'is tried again before the steps that wait for it, which see its last result' {
+        $flaky = { $n = 1 + [int](Get-Content "$Notes\$Me.count" -ErrorAction SilentlyContinue); Set-Content "$Notes\$Me.count" $n; if ($n -le $Fails) { throw 'getaddrinfo ENOTFOUND example.org' } }
+        Invoke-RunPlan @(
+            New-PlanItem 'Net' $flaky @{ Variables = @{ Notes = $Notes; Me = 'net'; Fails = 1 }; Locks = @{ a = 'alone' } }
+            New-PlanItem 'Down' $flaky @{ Variables = @{ Notes = $Notes; Me = 'down'; Fails = 9 } }
+            New-PlanItem 'Then' { "$($Results['Net'])/$($Results['Down'])" } @{ WaitsFor = 'Net', 'Down' }
+        ) 3 6>&1 | Out-Null
+        $Run.Output['Then'] | Should -Be @('OK/FAILED (getaddrinfo ENOTFOUND example.org)')
+        $Run.Notes['Net'] | Should -Be '(worked on the second try)'
+        Get-Content "$Notes\down.count" | Should -Be 2
+    }
+    It 'is not tried again when the run is stopped meanwhile' {
+        $Run.Settings.NetworkRetryDelaySeconds = 60
+        try {
+            Invoke-RunPlan @(New-PlanItem 'Net stop' { New-Item "$LogRoot\state\stop-requested" -Force | Out-Null; throw 'getaddrinfo ENOTFOUND x' }
+                             New-PlanItem 'Net then' { } @{ WaitsFor = 'Net stop' }) 2 6>&1 | Out-Null
+        } finally { Clear-RunProgress; $Run.Settings.NetworkRetryDelaySeconds = 0 }
+        $Run.Results['Net stop'] | Should -Be 'FAILED (getaddrinfo ENOTFOUND x)'
+        $Run.Skipped['Net then'] | Should -Be 'stopped by you'
+    }
+}
+
 Describe 'What a step gets' {
+    It 'gives way to other programs in a run that takes it easy' {
+        $Run.Gentle = $true
+        try { Invoke-RunPlan @(New-PlanItem 'Easy' { "$((Get-Process -Id $PID).PriorityClass)"; Wait-StepGate } @{ Internal = $true; Requires = 'no-such-tool-xyz' }) 2 6>&1 | Out-Null } finally { $Run.Gentle = $false }
+        $Run.Output['Easy'] | Should -Be @('BelowNormal', 'True')
+    }
     It 'has its variables as they are' {
         $vars = @{ List = 1, 'two', $null; Map = [ordered]@{ z = 1; a = @{ Deep = @('x') } }; Version = [version]'1.2.3'; Half = 0.5; Day = [datetime]'2026-12-31'
                    Block = { 'from a block' }; Thing = [pscustomobject]@{ Name = 'thing' }; Nothing = $null; Wrapped = (Write-Output 'text') }
@@ -210,6 +269,19 @@ Describe 'One after another' {
         @($started | Sort-Object) | Should -Be @('B1', 'B2')
         $Run.Output['B1'], $Run.Output['B2'] | Should -Be @("$PID", "$PID")
         $said -like "The steps can't run in PowerShells of their own*one after another now." | Should -HaveCount 1
+    }
+    It 'goes on by itself when that starts to fail halfway, also with a step at its gate' {
+        $own = Join-Path $TestTemp 'own host'; New-Item -ItemType Directory $own | Out-Null
+        Copy-Item "$RepoRoot\lib\StepHost.ps1", "$RepoRoot\lib\Paths.ps1" $own
+        $StepHostPath = Join-Path $own 'StepHost.ps1'
+        Invoke-RunPlan @(
+            New-FakeStep 'Looks' { Remove-Item "$Notes\..\own host\StepHost.ps1" -ErrorAction SilentlyContinue; Note 'removed'; Wait-StepGate; $PID } @{ Gate = 'Dies', 'Rest'; Usual = 9 }
+            New-FakeStep 'Dies' { while (-not (Test-Path "$Notes\removed")) { Start-Sleep -Milliseconds 50 }; Start-Sleep 1; Stop-Process -Id $PID -Force }
+            New-FakeStep 'Rest' { $PID } @{ WaitsFor = 'Dies' }
+        ) 2 6>&1 | Out-Null
+        $Run.Results['Dies'] | Should -BeLike 'FAILED (its PowerShell ended*'
+        $Run.Output['Rest'] | Should -Be @("$PID")
+        $Run.Output['Looks'] | Should -Be @('True', "$PID")
     }
     It 'also when the code for it is missing' {
         Mock Get-StepRunnerCode { throw 'no code' }

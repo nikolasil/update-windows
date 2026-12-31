@@ -5,7 +5,6 @@
 @{
     Name = 'Scheduled tasks and services'
     Phase = 'check'
-    Parallel = $true
     When = { $Settings.CheckTasksAndServices }
     Run  = {
         $tasks = @(Get-OtherScheduledTasks)

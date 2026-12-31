@@ -6,7 +6,6 @@
 @{
     Name = 'Sleep and wake'
     Phase = 'check'
-    Parallel = $true
     When = { $Settings.CheckSleepWake }
     Run  = {
         $since = Get-StepLastDone 'sleep-wake'

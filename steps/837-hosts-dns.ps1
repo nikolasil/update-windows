@@ -4,7 +4,6 @@
 @{
     Name = 'Hosts file and DNS'
     Phase = 'check'
-    Parallel = $true
     When = { $Settings.CheckHostsAndDns }
     Run  = {
         $now = Get-NetworkRedirects

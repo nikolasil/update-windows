@@ -5,7 +5,6 @@
 @{
     Name = 'Temperatures'
     Phase = 'check'; Locks = 'disk:shared'   # not while the drives work hard
-    Parallel = $true
     When = { $Settings.CheckTemperatures }
     Run  = {
         $zones = @(Get-CimInstance -Namespace 'root/wmi' -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | ForEach-Object {

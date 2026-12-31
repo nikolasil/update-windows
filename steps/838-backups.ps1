@@ -4,7 +4,6 @@
 @{
     Name = 'Backups'
     Phase = 'check'; Anytime = $true
-    Parallel = $true
     When = { $Settings.BackupMaxAgeDays -gt 0 }
     Run  = {
         $state = Get-BackupState

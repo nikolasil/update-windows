@@ -5,7 +5,6 @@
 @{
     Name = 'Security status'
     Phase = 'check'
-    Parallel = $true
     Run  = {
         $status = [ordered]@{}
 

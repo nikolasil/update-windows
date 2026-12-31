@@ -4,7 +4,6 @@
 @{
     Name = 'Certificates and passwords'
     Phase = 'check'; Anytime = $true
-    Parallel = $true
     When = { $Settings.CertificateWarnDays -gt 0 }
     Run  = {
         $certs = @(Get-PersonalCertificates)

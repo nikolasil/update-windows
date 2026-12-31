@@ -8,7 +8,6 @@
     Name    = 'Disk space report'
     Phase = 'check'; Anytime = $true; After = 'Driver backup'; Locks = 'disk'
     Timeout = 30
-    Parallel = $true
     When    = { $Settings.TrackFolderGrowth -or $Settings.LargeFolderReportBelowGB -gt 0 }
     Run     = {
         $stateDir = Join-Path $LogRoot 'state'

@@ -5,7 +5,6 @@
 @{
     Name    = 'Leftovers of uninstalled apps'
     Phase = 'check'
-    Parallel = $true
     Timeout = 15
     When    = { $Settings.LeftoversMinMB -gt 0 }
     Run     = {

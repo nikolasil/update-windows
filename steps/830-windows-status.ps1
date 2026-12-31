@@ -10,7 +10,6 @@
 @{
     Name = 'Windows status'
     Phase = 'check'
-    Parallel = $true
     Run  = {
         $notes = @()
         $os = Get-CimInstance Win32_OperatingSystem

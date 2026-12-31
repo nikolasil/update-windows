@@ -7,7 +7,6 @@
 @{
     Name = 'Startup apps'
     Phase = 'check'
-    Parallel = $true
     Run  = {
         $apps = @(Get-StartupApps | Sort-Object { -not $_.Enabled }, { $_.Where }, { $_.Name })
         $on = @($apps | Where-Object Enabled)

@@ -12,7 +12,12 @@
 #   WhenNot   why it is left out then, in a few words (default: turned off in settings)
 #   Timeout   minutes before the step is stopped (StepTimeouts in settings.psd1 overrides it)
 #   Heavy     $true for a long, battery-hungry step: left out on battery (LightRunOnBattery)
-#   Phase, Anytime, After, Locks  when it may run next to others (lib\Plan.ps1); without Phase it runs by itself
+#   Phase     'prepare', 'update', 'check' or 'last': the part of the run it belongs to; the steps of one part run side by
+#             side, StepsAtOnce at a time, and each part waits for the ones before. Without it a step runs alone, in its turn
+#   Anytime   $true: doesn't wait for its part (a check that updates don't change, or a step that calls Wait-StepGate)
+#   After     names of steps it also waits for (wildcards work)
+#   Locks     what it needs for itself, e.g. 'msi', or shares, e.g. 'disk:shared' (these four: more in lib\Plan.ps1)
+#   Internal  $true for a step of the run itself, which is always selected and not in the results (the lists of apps)
 #   Variables hashtable of extra variables to pass into Run (and Check)
 #   Check     optional scriptblock for update.cmd -Check: finds what Run would update without
 #             changing anything, and says so with Set-StepNote (e.g. '3 available')
@@ -61,6 +66,7 @@ function Test-StepSelected([string]$Name) {
 
 # Why a step won't run, or $null when it will.
 function Get-StepSkipReason([hashtable]$Step) {
+    if ($Step.Internal) { return $null }
     if (-not (Test-StepSelected $Step.Name)) { return 'not selected (-Only / -Skip / DisabledSteps)' }
     foreach ($tool in @($Step.Requires)) {
         if ($tool -and -not (Test-Tool $tool)) { return "$tool is not installed" }
@@ -450,7 +456,7 @@ function New-StepRunner($Plan, [int]$Slots) {
     try {
         if (-not $script:stepRunnerCode) { $script:stepRunnerCode = Get-StepRunnerCode }
         $r = $script:stepRunnerCode.Runner::new($script:stepRunnerCode.Code, "$PSHOME\powershell.exe", $StepHostPath, $StepHelpersPath, $StepScript, $Slots)
-        $r.Warning = $WarningPattern; $r.Ignored = $IgnoredWarningPattern; $r.Progress = $ProgressPattern
+        $r.Warning = $WarningPattern; $r.Ignored = $IgnoredWarningPattern; $r.Progress = $ProgressPattern; $r.Gentle = [bool]$Run.Gentle
         foreach ($p in $Plan) { $r.Add($p.Name, [string[]]@($p.WaitsFor | Where-Object { $_ }), [string[]]@($p.Gate | Where-Object { $_ }), $p.Locks, [bool]$p.Alone, $(if ($p.Usual) { [double]$p.Usual } else { 0.2 })) }
         $r
     } catch { Write-Host "The steps can't run side by side on this PC, so they run one after another: $($_.Exception.Message)" -ForegroundColor Yellow }
@@ -459,17 +465,20 @@ function New-StepRunner($Plan, [int]$Slots) {
 # Runs the steps of a plan (Get-RunPlan in lib\Plan.ps1), at most $Slots at a time, each in a PowerShell of its own, and
 # records their results in the plan's order. A step's output goes to its log as it comes, and is shown in one piece when the
 # step ends; one that runs alone is shown live. "Stop the run" and a time limit end a step with all it started, and nothing
-# else. A step that fails with what looks like a network error runs again after all others (Test-RetryWorthy).
+# else. A step that fails with what looks like a network error gets a second try (Test-RetryWorthy): before the steps that
+# wait for it start, or else after all others.
 # With $Slots 1, or when those PowerShells can't be started: one after another in this process (Invoke-Step).
 # $OnStart: called with each step as it starts (for the run's progress).
 function Invoke-RunPlan($Plan, [int]$Slots = 4, [scriptblock]$OnStart) {
     $Plan = @($Plan | Where-Object { $_ })
     if (-not $Plan.Count) { return }
     $byName = @{}; foreach ($p in $Plan) { $byName[$p.Name] = $p }
-    $state = @{ Started = @{}; Over = @{}; Trends = @{}; TrendsFrom = $(if ($null -ne $Run.Trends) { $Run.Trends.Count }) }
-    $retry = New-Object 'System.Collections.Generic.Queue[hashtable]'
+    # By name: Started, Over (recorded or left out), Live (shown as it comes), Tried (its first try, when it gets a second).
+    $state = @{ Started = @{}; Over = @{}; Live = @{}; Tried = @{}; Trends = @{}; TrendsFrom = $(if ($null -ne $Run.Trends) { $Run.Trends.Count }) }
+    $save = { param($x, $attempt) $state.Trends[$x.Name] = $x.Trends; Save-StepResult $x (Get-Date) $attempt; $state.Over[$x.Name] = $true }
+    $later = New-Object 'System.Collections.Generic.Queue[hashtable]'
     $runner = if ($Slots -gt 1) { New-StepRunner $Plan $Slots }
-    $stopped = $false; $broken = -not $runner; $first = $null
+    $stopped = $false; $going = [bool]$runner
     try {
         if ($runner) {
             Write-Host ""
@@ -477,9 +486,9 @@ function Invoke-RunPlan($Plan, [int]$Slots = 4, [scriptblock]$OnStart) {
             $runner.Begin()
         }
         $checked = [Diagnostics.Stopwatch]::StartNew()
-        while (-not $broken) {
+        while ($going) {
             $e = $runner.Next(200)
-            if (-not $stopped -and $checked.ElapsedMilliseconds -ge 1000) {
+            if (-not $stopped -and ($checked.ElapsedMilliseconds -ge 1000 -or ($e -and $e.Kind -eq 'start'))) {
                 $checked.Restart()
                 if (Test-StopRequested) {
                     $stopped = $true
@@ -488,83 +497,78 @@ function Invoke-RunPlan($Plan, [int]$Slots = 4, [scriptblock]$OnStart) {
                 }
             }
             if (-not $e) { continue }
-            $step = if ($e.Name) { $byName[$e.Name].Step }
+            $name = $e.Name
+            $step = if ($name) { $byName[$name].Step }
             switch ($e.Kind) {
                 'start' {
                     if ($stopped) { break }
-                    $again = $first -and $first.Name -eq $e.Name
-                    if (-not $again) {
+                    if (-not $state.Tried[$name]) {
                         # Whether it runs is decided now: a step before it may have installed the tool it needs.
                         $why = Get-StepSkipReason $step
-                        if ($why) { $Run.Skipped[$e.Name] = $why; $state.Over[$e.Name] = $true; Set-RunViewStep $e.Name 'skipped' $why; $runner.Skip($e.Name); break }
-                        $state.Started[$e.Name] = Get-Date
+                        if ($why) { $Run.Skipped[$name] = $why; $state.Over[$name] = $true; Set-RunViewStep $name 'skipped' $why; $runner.Skip($name); break }
+                        $state.Started[$name] = $true
+                        $state.Live[$name] = [bool]$byName[$name].Alone
                         if ($OnStart) { & $OnStart $step }
                     }
-                    $live = $again -or $byName[$e.Name].Alone
-                    $log = if ($live) { Start-StepLog $step (Get-Date) } else {
-                        Write-Host "Started: $($e.Name)" -ForegroundColor DarkGray
-                        Get-LogFile $e.Name
+                    if ($state.Live[$name]) { $log = Start-StepLog $step (Get-Date) }
+                    else {
+                        Write-Host "Started: $name" -ForegroundColor DarkGray
+                        $log = Get-LogFile $name
+                        Write-Log $log "===== Run started $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) ====="
                     }
-                    if (-not $live) { Write-Log $log "===== Run started $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) =====" }
                     $vars = @{ Settings = $Run.Settings; Results = $Run.Results; LogRoot = $Run.LogRoot }
                     if ($step.Variables) { foreach ($k in $step.Variables.Keys) { $vars[$k] = $step.Variables[$k] } }
-                    $runner.Start($e.Name, $step.Run.ToString(), (Get-StepTimeout $step), $log, $live, $vars)
+                    $runner.Start($name, $step.Run.ToString(), (Get-StepTimeout $step), $log, $state.Live[$name], $vars)
                 }
                 'lines' { foreach ($line in $e.Lines) { Write-Host $line } }
                 'end' {
-                    $again = $first -and $first.Name -eq $e.Name
                     $x = ConvertFrom-StepRun $e.Run $step
-                    if (-not ($again -or $byName[$e.Name].Alone)) {
+                    if (-not $state.Live[$name]) {
                         Write-Host ""
-                        Write-Host "=== $($e.Name) ===" -ForegroundColor Cyan
+                        Write-Host "=== $name ===" -ForegroundColor Cyan
                         foreach ($line in $x.Lines) { Write-Host $line }
                     }
                     if ($e.Run.TimedOut) { Write-Host "Step took longer than $(Get-StepTimeout $step) min - stopped it." -ForegroundColor Red }
-                    if (-not $again -and -not $stopped -and (Test-RetryWorthy $x $e.Run.TimedOut $e.Run.Stopped)) {
-                        $x.At = [Diagnostics.Stopwatch]::StartNew()
-                        $retry.Enqueue($x)
-                        Write-Host 'That looks like a network problem - it runs again on its own after the others.' -ForegroundColor Yellow
-                        Write-Log $x.Log "----- $($x.Status); looks like a network problem, trying again on its own after the others -----"
+                    $first = $state.Tried[$name]
+                    if (-not $first -and -not $stopped -and (Test-RetryWorthy $x $e.Run.TimedOut $e.Run.Stopped)) {
+                        $state.Tried[$name] = $x
+                        $x.Ended = [Diagnostics.Stopwatch]::StartNew()
+                        $delay = [int]$Run.Settings.NetworkRetryDelaySeconds
+                        $when = if ($e.Run.Held) { "in $delay seconds, as others wait for it" } else { 'on its own after the others' }
+                        Write-Host "That looks like a network problem - trying again $when." -ForegroundColor Yellow
+                        Write-Log $x.Log "----- $($x.Status); looks like a network problem, trying again $when -----"
+                        if ($e.Run.Held) { $runner.Again($name, $delay, $false) } else { $later.Enqueue($x) }
                         break
                     }
-                    if ($again) { $x.Seconds += $first.Seconds; $first = $null }
-                    $state.Trends[$e.Name] = $x.Trends
-                    Save-StepResult $x (Get-Date) $(if ($again) { 2 } else { 1 })
-                    $state.Over[$e.Name] = $true
+                    if ($first) { $x.Seconds += $first.Seconds }
+                    & $save $x $(if ($first) { 2 } else { 1 })
+                    $runner.Settle($name)
                 }
-                'broken' { Write-Host "The steps can't run in PowerShells of their own ($($e.Text)), so they run one after another now." -ForegroundColor Yellow; $broken = $true }
+                'broken' { Write-Host "The steps can't run in PowerShells of their own ($($e.Text)), so they run one after another now." -ForegroundColor Yellow; $going = $false }
                 'done' {
-                    if ($first) { $retry.Enqueue($first); $first = $null }   # stopped before its second try began
-                    while (-not $first -and $retry.Count) {
-                        $first = $retry.Dequeue()
-                        # The network gets NetworkRetryDelaySeconds from when it failed.
-                        $delay = [int]$Run.Settings.NetworkRetryDelaySeconds - [int]$first.At.Elapsed.TotalSeconds
-                        if ($stopped -or (Wait-UnlessStopped ([math]::Max(0, $delay)))) {
-                            $stopped = $true
-                            $state.Trends[$first.Name] = $first.Trends; Save-StepResult $first (Get-Date) 1; $state.Over[$first.Name] = $true
-                            $first = $null
-                        }
+                    $going = $false
+                    if ($later.Count) {
+                        # The network gets NetworkRetryDelaySeconds from when the step failed.
+                        $x = $later.Dequeue()
+                        $delay = [int]$Run.Settings.NetworkRetryDelaySeconds - [int]$x.Ended.Elapsed.TotalSeconds
+                        if (-not $stopped -and -not (Wait-UnlessStopped ([math]::Max(0, $delay)))) { $state.Live[$x.Name] = $true; $runner.Again($x.Name, 0, $true); $going = $true } else { $stopped = $true }
                     }
-                    if ($first) { $runner.Again($first.Name) }
                 }
             }
-            if ($e.Kind -eq 'done' -and -not $first) { break }
         }
     } catch { throw }   # (without this, a caller that has no try would go on here, and run steps twice)
     finally { if ($runner) { $runner.Dispose() } }
 
-    # The rest here, one after another; in the ordinary case that's nothing, or what a stopped run left out.
-    if ($first) { $retry.Enqueue($first) }
-    $failed = @($retry | ForEach-Object { $_.Name })
+    # The rest in this process: all of them with one at a time; in the ordinary case none, or what a stopped run left out.
     foreach ($p in $Plan) {
-        if ($state.Over[$p.Name] -or $failed -contains $p.Name) { continue }
-        $why = if ($state.Started[$p.Name]) { $null } else { Get-StepSkipReason $p.Step }
-        if (-not $why -and ($stopped -or (Test-StopRequested))) { $why = 'stopped by you' }
+        if ($state.Over[$p.Name]) { continue }
+        $first = $state.Tried[$p.Name]
+        $why = if (-not $first -and -not $state.Started[$p.Name]) { Get-StepSkipReason $p.Step }
+        if (-not $why -and ($stopped -or (Test-StopRequested))) { if ($first) { & $save $first 1; continue }; $why = 'stopped by you' }
         if ($why) { $Run.Skipped[$p.Name] = $why; Set-RunViewStep $p.Name 'skipped' $why; continue }
         if ($OnStart -and -not $state.Started[$p.Name]) { & $OnStart $p.Step }
-        Invoke-Step $p.Step
+        Invoke-Step $p.Step -NoRetry:([bool]$first)
     }
-    foreach ($x in $retry) { if (Test-StopRequested) { Save-StepResult $x (Get-Date) 1 } else { Invoke-Step $x.Step -NoRetry } }
     if ($runner) { Set-PlanOrder @($Plan | ForEach-Object { $_.Name }) $state }
 }
 
