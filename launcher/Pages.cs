@@ -46,9 +46,8 @@ namespace UpdateWindowsApp
         // When a run was, in words: 'on 4 December at 03:00' (Format-RunDate).
         public static string RunDate(object value) { DateTime? time = Time(value); return time == null ? "on " + Engine.Text(value) : Words.When(time.Value, DateTime.Now); }
 
-        // A few calls in one trip. (In a scope of its own: what it sets doesn't stay behind for the functions of lib\. Prepare: a page is made
-        // after the await, on this thread.)
-        public static Task<List<PSObject>> Script(string script, params object[] args) { Theme.Prepare(); return Engine.Script("& { " + script + "\r\n} @args", args); }
+        // A few calls in one trip. (Prepare: a page is made after the await, on this thread.)
+        public static Task<List<PSObject>> Script(string script, params object[] args) { Theme.Prepare(); return Engine.Script(script, args); }
 
         // What a setting is called in the settings.
         public static async Task<string> Setting(string name) { Theme.Prepare(); return Engine.Text(One(await Engine.Call("Get-SettingTitle", "Name", name))); }

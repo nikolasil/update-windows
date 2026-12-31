@@ -35,7 +35,7 @@ namespace UpdateWindowsApp
         {
             try { Fill(await Busy(Engine.Apart("Get-OldDrivers", Gone))); }
             catch (OperationCanceledException) { throw; }
-            catch (Exception e) { Empty.Text = "Couldn't read the list of drivers: " + e.GetBaseException().Message; }
+            catch (Exception e) { Empty.Text = "Couldn't read the list of drivers: " + e.Message; }
         }
 
         // The kind of device in words (Format-DriverClass); others as they are.

@@ -66,6 +66,25 @@ Describe 'Pages with PowerShell behind them' {
         (Import-PowerShellDataFile "$root\settings.local.psd1").UnusedAppsIgnore | Should -Contain 'One'
         @((Read-UnusedAppsState $logs).Apps | ForEach-Object Name) | Should -Be @('Two')
     }
+    It 'leaves nothing out, and says why, when the settings cannot be saved' {
+        Save-UnusedAppsState $logs @{ Run = '2026-12-04 03:00'; Days = 90; Since = '2025-01-14'; Apps = @([pscustomobject]@{ Name = 'Locked'; Bytes = 1GB; LastUsed = '2026-01-01'; Uninstall = 'x.exe'; Key = $logs }) }
+        $p = Show-Page (New-Page UnusedApps)
+        $p.Rows[0].Ticked = $true
+        $open = [IO.File]::Open("$root\settings.local.psd1", 'Open', 'Read', 'Read')   # as another program has it
+        try { Invoke-Click $p.Ignore } finally { $open.Close() }
+        $script:did | Should -HaveCount 1
+        $script:did[0] | Should -BeLike "says: Couldn't save the settings: *"
+        $script:did[0] | Should -Not -BeLike '*preference variable*'
+        $p.Rows.Count | Should -Be 1
+        (Import-PowerShellDataFile "$root\settings.local.psd1").UnusedAppsIgnore | Should -Not -Contain 'Locked'
+    }
+    It 'says so when the list of unused apps cannot be saved' {
+        $p = Show-Page (New-Page UnusedApps)
+        $p.Rows[0].Ticked = $true
+        $open = [IO.File]::Open("$logs\state\unused-apps.json", 'Open', 'Read', 'Read')
+        try { Invoke-Click $p.Ignore } finally { $open.Close() }
+        $script:did[0] | Should -Match 'being used|denied|open|process'
+    }
     It 'goes back, and keeps it there' {
         $p = Show-Page (New-Page Undo)
         $p.Rows[0].Cells | Should -Be @('typescript', 'npm', '5.3.0', '5.4.0', 'Yes')

@@ -340,7 +340,7 @@ $now", App.Root, listed, ticked);
         {
             try { Fill(await Busy(Engine.Apart("Get-UnmanagedPrograms", Gone))); }
             catch (OperationCanceledException) { throw; }
-            catch (Exception e) { Empty.Text = "Couldn't look: " + e.GetBaseException().Message; }
+            catch (Exception e) { Empty.Text = "Couldn't look: " + e.Message; }
         }
 
         public void Fill(List<PSObject> all)
