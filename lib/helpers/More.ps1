@@ -20,6 +20,18 @@ function Get-SdkManagerPath {
     $own = "$env:LOCALAPPDATA\Android\Sdk\cmdline-tools\latest\bin\sdkmanager.bat"   # Android Studio's
     if (Test-Path -LiteralPath $own) { $own } elseif (Test-Tool sdkmanager) { 'sdkmanager' }
 }
+# Updates the Android developer kit. One of its parts is this very tool, and Windows doesn't let a program replace its own
+# files while it runs: then the whole update fails. So a copy of it does the work.
+function Update-AndroidSdk([string]$Path = (Get-SdkManagerPath)) {
+    $file = (Get-Command $Path -ErrorAction Stop).Source
+    $tool = Split-Path (Split-Path $file)   # <the kit>\cmdline-tools\latest
+    if ((Split-Path (Split-Path $tool) -Leaf) -ne 'cmdline-tools') { @() | & $file --update; return }   # not in a kit: it knows where that is
+    $copy = Join-Path ([IO.Path]::GetTempPath()) "update-windows-sdk-$([guid]::NewGuid().ToString('N'))"
+    try {
+        Copy-Item -LiteralPath $tool -Destination $copy -Recurse -ErrorAction Stop
+        @() | & "$copy\bin\$(Split-Path $file -Leaf)" "--sdk_root=$(Split-Path (Split-Path $tool))" --update
+    } finally { Remove-Item -LiteralPath $copy -Recurse -Force -ErrorAction SilentlyContinue }
+}
 function Get-DellUpdatePath {
     @($env:ProgramFiles, ${env:ProgramFiles(x86)} | Where-Object { $_ } | ForEach-Object { "$_\Dell\CommandUpdate\dcu-cli.exe" } | Where-Object { Test-Path -LiteralPath $_ })[0]
 }
