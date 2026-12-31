@@ -335,7 +335,7 @@ Describe 'Pieces of the program''s windows' {
 }
 
 Describe 'A page alone in a window' {
-    BeforeEach { $script:said = @(); $Message::Answer = { param($Text, $Buttons) $script:said += $Text; $script:answer } }
+    BeforeEach { $script:said = @(); $Message::Answer = { param($Text) $script:said += $Text; $script:answer } }
     AfterEach { $Message::Answer = $null; $Ui::Open.Count | Should -Be 0; Get-Errors | Should -Be '' }
     It 'closes with its Close button, on Esc and with the window' {
         foreach ($how in 'button', 'esc', 'window', 'page') {
