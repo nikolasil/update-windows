@@ -74,6 +74,14 @@ function Invoke-StepBody([hashtable]$Step, [hashtable]$Vars = @{}, [switch]$Chec
     }
 }
 
+# A step in a plan as Get-RunPlan makes them; $More: what else it has (WaitsFor, Gate, Locks, Alone, Usual, and the
+# step's own Variables, Requires, ...).
+function New-PlanItem([string]$Name, [scriptblock]$Code, [hashtable]$More = @{}) {
+    $item = @{ Step = @{ Name = $Name; Run = $Code }; Name = $Name; WaitsFor = @(); Gate = @(); Locks = @{}; Alone = $false; Usual = $null }
+    foreach ($k in $More.Keys) { if ($item.ContainsKey($k)) { $item[$k] = $More[$k] } else { $item.Step[$k] = $More[$k] } }
+    $item
+}
+
 # Loads WPF and Windows Forms, for the windows' code.
 function Add-WindowTypes { Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing }
 

@@ -75,6 +75,15 @@ function Set-StepTrend([string]$Measure, [string]$Item, [double]$Value) {
     "##trend: $m|$i|$($Value.ToString([Globalization.CultureInfo]::InvariantCulture))"
 }
 
+# For a step that began early, only to look: waits until the steps that prepare the PC (restore point, driver backup) are
+# done and nobody else holds $Locks ('msi', 'network:shared'), which it has from then on. Before it, change nothing: the
+# step's other locks are free meanwhile. $false: the run is being stopped, so change nothing and return. Without a run
+# around it (a step by itself, one after another): $true at once. The wait doesn't count towards the time limit.
+function Wait-StepGate([string[]]$Locks) {
+    $worker = Get-Variable StepWorker -Scope Global -ValueOnly -ErrorAction SilentlyContinue   # StepWorker in launcher\StepRunner.cs
+    if ($worker) { $worker.WaitAtGate($Locks) } else { $true }
+}
+
 # Writes a text file the safe way: to a .tmp file next to it first, then moved over the old one, so
 # a power cut leaves the old file or the new one, never half of either (a broken settings.local.psd1
 # loses KeepPackages, a broken history.csv the run history). The .tmp file is flushed to the disk
