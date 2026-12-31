@@ -17,7 +17,7 @@
         foreach ($u in @($found.Updates | Where-Object { $_.Restart })) { Write-Host "Installed already, waiting for a restart: $($u.Title)" }
         $install = @(Select-UpdatesToInstall $found.Updates $filter)
         if (-not $install.Count) {
-            Save-WaitingUpdates @($found.Updates | Where-Object { -not $_.Restart })
+            Save-WaitingUpdates $found @($found.Updates | Where-Object { -not $_.Restart })
             Write-Host 'No Windows updates available.'; Set-StepNote 'nothing to install'; return
         }
 
@@ -27,11 +27,12 @@
             return
         }
 
-        $restart = $false; $refused = 0; $n = 0
+        $restart = $false; $refused = 0; $n = 0; $busyMinutes = 10
         $final = @(foreach ($u in $install) {
             $n++
             Write-Host "[$n/$($install.Count)] $($u.Title) (up to $(Format-Size $u.Bytes))..."
-            $r = Install-FoundUpdate $found.Session $u
+            $r = Install-FoundUpdate $found.Session $u $busyMinutes
+            if ($r.Result -eq 'NotStarted') { $busyMinutes = 0 }   # waited long enough: not again for each of the others
             if ($r.Restart) { $restart = $true }
             if ($r.Threw -and $r.Result -eq 'Failed') { $refused++ }
             if ($r.Result -eq 'NotNeeded') { Write-Host '  It came another way meanwhile.' }
@@ -53,7 +54,7 @@
         # A real update can change what else Windows offers: 'Optional updates' then looks for itself.
         if ($well.Count -eq $virus) {
             $gone = @($well | ForEach-Object { $_.Found })
-            Save-WaitingUpdates @($found.Updates | Where-Object { -not $_.Restart -and $gone -notcontains $_ })
+            Save-WaitingUpdates $found @($found.Updates | Where-Object { -not $_.Restart -and $gone -notcontains $_ })
         }
         if ($restart) { Write-Host 'Windows needs a restart to finish installing.' }
         $parts = @(if ($well.Count - $virus -or -not $virus) { "$($well.Count - $virus) installed" }
@@ -65,7 +66,7 @@
     Check   = {
         Clear-WaitingUpdates
         $found = Find-WindowsUpdates
-        Save-WaitingUpdates @($found.Updates | Where-Object { -not $_.Restart })
+        Save-WaitingUpdates $found @($found.Updates | Where-Object { -not $_.Restart })
         $updates = @(Select-UpdatesToInstall $found.Updates (Get-WindowsUpdateFilter))
         $updates | Format-Table -AutoSize -Wrap @{ Name = 'KB'; Expression = { if (@($_.KBs).Count) { "KB$(@($_.KBs)[0])" } } }, @{ Name = 'Size'; Expression = { Format-Size $_.Bytes } }, Title
         Set-StepNote $(if ($updates.Count) { "$($updates.Count) available" } else { 'up to date' })

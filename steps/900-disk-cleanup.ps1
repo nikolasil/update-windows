@@ -71,7 +71,7 @@
             if (Test-Tool choco)  { choco cache remove }
             # npm reads its whole cache for this (half a minute for 3 GB) and rarely finds something to drop: once a month.
             $last = "$((Get-StepState 'npm-cache').Verified)" -as [datetime]
-            if ((Test-Tool npm) -and (-not $last -or $last -lt (Get-Date).AddDays(-30))) {
+            if ((Test-Tool npm) -and (-not $last -or $last -lt (Get-Date).AddDays(-30) -or $last -gt (Get-Date))) {
                 npm cache verify
                 if ($LASTEXITCODE -eq 0) { Save-StepState 'npm-cache' @{ Verified = (Get-Date).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } }
             }

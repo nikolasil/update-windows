@@ -76,10 +76,11 @@ function Get-BackupFindings([hashtable]$State, [int]$MaxAgeDays, [datetime]$Now 
 # ----- Windows Update (steps\030-windows-update.ps1, steps\832-optional-updates.ps1) -----
 
 # Asks Windows Update, from the server this PC uses for it (Microsoft's, or the one a company set), for everything that isn't
-# installed: @{ Session; Updates }. Each update: Id, Title, KBs (numbers), Kind ('driver' or 'software'), Optional (Windows
-# only installs it when you ask), Bytes, Restart (installed, but for a restart), Update (Windows' own object). It takes
+# installed: @{ Session; Updates; When and Drivers (Get-DriverStamp) as it began; Partial (it couldn't look everywhere) }.
+# Each update: Id, Title, KBs (numbers), Kind ('driver' or 'software'), Optional (Windows only installs it when you ask), Bytes, Restart (installed, but for a restart), Update (Windows' own object). It takes
 # half a minute, and two at once only wait for each other.
 function Find-WindowsUpdates {
+    $when = [datetime]::UtcNow; $drivers = try { Get-DriverStamp } catch { $null }
     try {
         $session = New-Object -ComObject Microsoft.Update.Session
         $result = $session.CreateUpdateSearcher().Search('IsInstalled=0 and IsHidden=0')
@@ -90,11 +91,11 @@ function Find-WindowsUpdates {
     if ($result.ResultCode -in 4, 5) { throw "Windows Update couldn't look for updates: it stopped halfway." }
     if ($result.ResultCode -eq 3) { Write-Host 'Windows Update could only look at part of the updates this time.' }
     @{
-        Session = $session
+        Session = $session; When = $when; Drivers = $drivers; Partial = $result.ResultCode -eq 3
         Updates = @(foreach ($u in @($result.Updates)) {
             [pscustomobject]@{
                 Id = "$($u.Identity.UpdateID)"; Title = "$($u.Title)"; KBs = @($u.KBArticleIDs | ForEach-Object { "$_" })
-                Kind = $(if ($u.Type -eq 2) { 'driver' } else { 'software' }); Optional = [bool]$u.BrowseOnly; Bytes = [double]$u.MaxDownloadSize
+                Kind = $(if ($u.Type -eq 2) { 'driver' } else { 'software' }); Optional = $u.BrowseOnly -or -not $u.AutoSelectOnWebSites; Bytes = [double]$u.MaxDownloadSize
                 Restart = [bool]$u.RebootRequired; Update = $u
             }
         })
@@ -118,12 +119,18 @@ function Test-VirusDefinitions($Update) { "KB$(@($Update.KBs) -join ' KB') $($Up
 # Downloads and installs one update (from Find-WindowsUpdates): @{ Result ('Installed', 'InstalledWithErrors', 'Failed', 'Aborted',
 # 'NotStarted', or 'NotNeeded': it came another way meanwhile); Code (like 0x800F0922, when it failed); Restart; Threw (Windows
 # Update refused to start) }. One at a time, as some can't be installed together with others. Never restarts.
-function Install-FoundUpdate($Session, $Found) {
+# ($BusyMinutes: how long to wait for Windows' own installing to end.)
+function Install-FoundUpdate($Session, $Found, [double]$BusyMinutes = 10) {
     $u = $Found.Update
     $r = @{ Result = 'Failed'; Code = $null; Restart = $false; Threw = $false }
     $names = @{ 0 = 'NotStarted'; 1 = 'NotStarted'; 2 = 'Installed'; 3 = 'InstalledWithErrors'; 4 = 'Failed'; 5 = 'Aborted' }
     try {
         if (-not $u.EulaAccepted) { $u.AcceptEula() }
+        $installer = $Session.CreateUpdateInstaller()
+        # Windows may be installing something by itself, and refuses a second one meanwhile.
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        while ($installer.IsBusy -and $wait.Elapsed.TotalMinutes -lt $BusyMinutes) { Start-Sleep -Seconds 5 }
+        if ($installer.IsBusy -or $installer.RebootRequiredBeforeInstallation) { $r.Result = 'NotStarted'; $r.Code = '0x80240016'; return $r }
         $one = New-Object -ComObject Microsoft.Update.UpdateColl
         [void]$one.Add($u)
         $done = $null
@@ -133,7 +140,6 @@ function Install-FoundUpdate($Session, $Found) {
             $done = $downloader.Download()
         }
         if (-not $done -or $done.ResultCode -in 2, 3) {
-            $installer = $Session.CreateUpdateInstaller()
             $installer.Updates = $one
             $done = $installer.Install()
             $r.Restart = [bool]$done.RebootRequired
@@ -167,11 +173,13 @@ function Format-UpdateError([string]$Code, [string]$Text) {
     if ($hint -and $Code) { "$hint (error $Code)" } elseif ($Code -and $Text -and $Text -notlike "*$Code*") { "$Text (error $Code)" } elseif ($Text) { $Text } else { "error $Code" }
 }
 
-# Keeps what the Windows Update step left ($Updates), so that 'Optional updates' doesn't have to look again.
-function Save-WaitingUpdates($Updates) {
+# Keeps what the Windows Update step left ($Updates) of what it found ($Found: from Find-WindowsUpdates), so that 'Optional
+# updates' doesn't have to look again. It counts from when that began: Windows can install something by itself meanwhile.
+function Save-WaitingUpdates($Found, $Updates) {
+    if ($Found.Partial) { return }
     try {
         Save-StepState 'waiting-updates' ([ordered]@{
-            When = (Get-Date).ToUniversalTime().ToString('o'); Drivers = Get-DriverStamp
+            When = $Found.When.ToString('o'); Drivers = $Found.Drivers
             Updates = @($Updates | Where-Object { $_ } | Select-Object Title, Kind, Optional, Bytes)
         })
     } catch { Write-Host "Couldn't keep the list of updates: $_" }
@@ -191,7 +199,7 @@ function Get-SavedWaitingUpdates($Results) {
         $age = ([datetime]::UtcNow - $when).TotalHours
         if ($age -lt 0 -or $age -gt 12 -or "$($saved.Drivers)" -ne (Get-DriverStamp)) { return }
         # (The Store's apps are in Windows Update's history too, and virus definitions change nothing here.)
-        $since = @(Get-WindowsUpdateHistory 30 | Where-Object { $_.Date.ToUniversalTime() -gt $when -and -not $_.Store -and $_.ResultCode -in 2, 3 -and $_.Title -notmatch 'KB2267602' })
+        $since = @(Get-WindowsUpdateHistory | Where-Object { $_.Date.ToUniversalTime() -gt $when -and -not $_.Store -and $_.ResultCode -in 2, 3 -and $_.Title -notmatch 'KB2267602' })
         if ($since.Count) { return }
     } catch { return }
     @{ When = $when.ToLocalTime(); Updates = @($saved.Updates | Where-Object { $_ }) }

@@ -109,7 +109,7 @@ function Measure-Files([string]$Path, $Cutoff) {
 
 # Deletes the old files under a folder, or that single file, and returns what went (Count, Bytes); ones in use
 # stay. Any account can write to some of these folders, and this runs as administrator: each file is opened first and
-# only deleted when what was opened really is under $Path, so a folder swapped for a link meanwhile leads nowhere.
+# only deleted when what was opened really is under $Path and old, so a folder swapped for a link meanwhile leads nowhere.
 # A $Path that is itself a link, or goes through one, is left alone. What goes is added to $Record (New-CleanupRecord) under
 # $Group; $Meanwhile runs every ten seconds, to save that. On an SSD four threads take less than half the time of one.
 function Remove-OldFilesUnder([string]$Path, [datetime]$Cutoff, $Record, [string]$Group, [scriptblock]$Meanwhile = {}) {
@@ -368,6 +368,8 @@ namespace UpdateWindows {
         static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint size, uint flags);
         [DllImport("kernel32.dll", SetLastError = true)]
         static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref int info, int size);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetFileTime(SafeFileHandle file, out long created, out long accessed, out long written);
         const uint Delete = 0x00010000, List = 1, ReadAttributes = 0x80, ShareAll = 7, ShareReadWrite = 3, Existing = 3, Folders = 0x02000000, NoFollow = 0x00200000;
 
         [ThreadStatic] static StringBuilder buffer;   // 64 KB, so not a new one for each file
@@ -412,18 +414,23 @@ namespace UpdateWindows {
                 string under = Final(held);
                 if (under == null || !string.Equals(Plain(under), Long(root), StringComparison.OrdinalIgnoreCase)) return;
                 under = under.TrimEnd('\\') + "\\";
+                long before = cutoff.ToFileTimeUtc();
                 FileWalker.Walk(path, threads, gone.Token, cutoff, (file, bytes, old) => {
-                    if (!old || !One(file, under)) return;
+                    if (!old || !One(file, under, before)) return;
                     Interlocked.Increment(ref gone.count); Interlocked.Add(ref gone.bytes, bytes);
                     if (record != null) record.Add(group, file, bytes);
                 });
             }
         }
-        public static bool One(string file, string under) {
+        // Asks the open file itself for its dates: the folder's list can be behind (a file being written, or with a second
+        // name), the file can be a new one by now, and Windows takes the name "x." for "x".
+        public static bool One(string file, string under, long before) {
             using (var h = CreateFile(file, Delete | ReadAttributes, ShareAll, IntPtr.Zero, Existing, NoFollow, IntPtr.Zero)) {
                 if (h.IsInvalid) return false;
                 string real = Final(h);
                 if (real == null || !real.StartsWith(under, StringComparison.OrdinalIgnoreCase)) return false;
+                long created, accessed, written;
+                if (!GetFileTime(h, out created, out accessed, out written) || created >= before || written >= before) return false;
                 int how = 0x11;   // delete, read-only ones too (FileDispositionInfoEx); not every file system knows it
                 if (SetFileInformationByHandle(h, 21, ref how, 4)) return true;
                 how = 1;
