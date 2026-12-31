@@ -413,10 +413,29 @@ Describe 'What the cleanup cleans' {
         }
         It 'a folder swapped for a link while it works leads nowhere' {
             $under = "\\?\$((Get-Item -LiteralPath $root).FullName)\"
-            [UpdateWindows.SafeDelete]::One("$root\link\keep.txt", $under) | Should -BeFalse
+            $before = $cutoff.ToFileTimeUtc()
+            [UpdateWindows.SafeDelete]::One("$root\link\keep.txt", $under, $before) | Should -BeFalse
             Test-Path -LiteralPath "$outside\keep.txt" | Should -BeTrue
-            [UpdateWindows.SafeDelete]::One("$root\edited.tmp", $under) | Should -BeTrue
-            Test-Path -LiteralPath "$root\edited.tmp" | Should -BeFalse
+            [UpdateWindows.SafeDelete]::One("$root\old.tmp", $under, $before) | Should -BeTrue
+            Test-Path -LiteralPath "$root\old.tmp" | Should -BeFalse
+        }
+        It 'leaves a file that is new by its own dates, whatever the folder says' {
+            $odd = Join-Path $TestTemp 'odd names'
+            # "new.tmp." is old, but Windows opens new.tmp for it.
+            New-AgedFile "$odd\new.tmp" 0 0; New-AgedFile "$odd\old.tmp" 30 30
+            $names = Add-Type -Namespace UpdateWindowsTests -Name OddNames -PassThru -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool MoveFile(string from, string to);
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool DeleteFile(string file);
+'@
+            $names::MoveFile("\\?\$odd\old.tmp", "\\?\$odd\new.tmp.") | Should -BeTrue
+            # A second name of a file that was written to by its first one: the folder still has the old date.
+            New-AgedFile "$TestTemp\first.tmp" 30 30
+            New-Item -ItemType HardLink -Path "$odd\second.tmp" -Target "$TestTemp\first.tmp" | Out-Null
+            [IO.File]::WriteAllText("$TestTemp\first.tmp", 'new')
+            try {
+                (Remove-OldFilesUnder $odd $cutoff).Count | Should -Be 0
+                Test-Path -LiteralPath "$odd\new.tmp" | Should -BeTrue
+            } finally { [void]$names::DeleteFile("\\?\$odd\new.tmp.") }
         }
         It 'leaves a folder that is itself a link alone, and one file in use' {
             (Remove-OldFilesUnder "$root\link" $cutoff).Count | Should -Be 0

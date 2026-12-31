@@ -30,6 +30,7 @@
             } catch { Write-Host "Couldn't ask the Store to look again ($_)." }
 
             $waits = [math]::Ceiling([math]::Max(0, 120 - $(if ($justSeen) { $age } else { 0 })) / 15)
+            $clock = [Diagnostics.Stopwatch]::StartNew()   # winget itself can be slow, and this step has five minutes
             for ($i = 0; $i -le $waits; $i++) {
                 if ($i) { Start-Sleep -Seconds 15 }
                 $listed = @(Get-WingetUpgrades '--source', 'msstore')
@@ -43,7 +44,7 @@
                 $behind = @(ConvertFrom-WingetTable $listed |
                     Where-Object { $ids -contains "$($_.Id)" })
                 $global:LASTEXITCODE = 0
-                if (-not @(Merge-StoreWaiting $waiting $behind | Where-Object { $_.Since -eq $today }).Count) { break }
+                if (-not @(Merge-StoreWaiting $waiting $behind | Where-Object { $_.Since -eq $today }).Count -or $clock.Elapsed.TotalSeconds -ge 120) { break }
             }
         }
 

@@ -694,10 +694,10 @@ Describe 'Windows Update' {
         }
         function Get-Left { @((Get-Content -LiteralPath $list -Raw | ConvertFrom-Json).Updates | ForEach-Object { $_.Title }) }
         $global:wuFound = @(); $global:wuResults = @{}; $global:wuDid = [Collections.Generic.List[string]]::new()
-        Mock Find-WindowsUpdates { @{ Session = 'session'; Updates = $global:wuFound } }
+        Mock Find-WindowsUpdates { @{ Session = 'session'; Updates = $global:wuFound; When = [datetime]::UtcNow; Drivers = 'd'; Partial = $global:wuPartial } }
         Mock Wait-StepGate { $global:wuDid.Add("gate $($Locks -join ',')"); $true }
         Mock Install-FoundUpdate {
-            $global:wuDid.Add($Found.Title)
+            $global:wuDid.Add($Found.Title); $global:wuBusy = $BusyMinutes
             $r = @{ Result = 'Installed'; Code = $null; Restart = $false; Threw = $false }
             $set = $global:wuResults[$Found.Title]
             if ($set) { foreach ($k in $set.Keys) { $r[$k] = $set[$k] } }
@@ -705,8 +705,8 @@ Describe 'Windows Update' {
         }
         $vars = @{ Settings = (New-TestSettings); LogRoot = $logs }
     }
-    BeforeEach { $global:wuDid.Clear(); $global:wuResults = @{}; $global:wuFound = @((New-Found 'Update A' '5000001'), (New-Found 'Update B' '5000002')) }
-    AfterAll { Remove-Variable wuFound, wuResults, wuDid -Scope Global -ErrorAction SilentlyContinue }
+    BeforeEach { $global:wuPartial = $false; $global:wuDid.Clear(); $global:wuResults = @{}; $global:wuFound = @((New-Found 'Update A' '5000001'), (New-Found 'Update B' '5000002')) }
+    AfterAll { Remove-Variable wuFound, wuResults, wuDid, wuPartial, wuBusy -Scope Global -ErrorAction SilentlyContinue }
 
     It 'counts only what was installed, and says virus definitions apart' {
         $global:wuFound = @((New-Found 'Security Intelligence Update (KB2267602)' '2267602'), (New-Found 'Update D' '5000004'), (New-Found 'A driver' '' 'driver' -Optional))
@@ -743,6 +743,18 @@ Describe 'Windows Update' {
         Get-Left | Should -Be @('Preview')
         (Invoke-StepBody $step $vars -Check).Note | Should -Be 'up to date'
     }
+    It 'keeps no list when Windows could only look at part of it' {
+        $global:wuPartial = $true; $global:wuFound = @()
+        [void](Invoke-StepBody $step $vars)
+        Test-Path -LiteralPath $list | Should -BeFalse
+    }
+    It "doesn't fail when Windows waits for a restart before it installs more" {
+        foreach ($t in 'Update A', 'Update B') { $global:wuResults[$t] = @{ Result = 'NotStarted'; Code = '0x80240016' } }
+        $r = Invoke-StepBody $step $vars
+        $r.Note | Should -Be '0 installed, 2 not installed yet'
+        $global:wuBusy | Should -Be 0   # the second one doesn't wait again
+        Get-Left | Should -Be @('Update A', 'Update B')
+    }
     It 'leaves out drivers and the KBs in the settings' {
         $global:wuFound = @((New-Found 'Update A' '5034441'), (New-Found 'Update B (KB5034442)' ''), (New-Found 'Net' '' 'driver'), (New-Found 'Update C' '5000003'))
         [void](Invoke-StepBody $step @{ Settings = (New-TestSettings @{ WindowsUpdateSkipDrivers = $true; WindowsUpdateSkipKBs = @('KB5034441', 'KB5034442') }); LogRoot = $logs })
@@ -773,7 +785,7 @@ Describe "Windows Update's own objects" {
         function New-FakeUpdate([hashtable]$Change = @{}) {
             $u = @{
                 Identity = [pscustomobject]@{ UpdateID = 'id1'; RevisionNumber = 1 }; Title = 'Update A (KB5000001)'; KBArticleIDs = @('5000001'); Type = 1
-                BrowseOnly = $false; MaxDownloadSize = 5MB; RebootRequired = $false; EulaAccepted = $true; IsDownloaded = $false
+                BrowseOnly = $false; AutoSelectOnWebSites = $true; MaxDownloadSize = 5MB; RebootRequired = $false; EulaAccepted = $true; IsDownloaded = $false
             }
             foreach ($k in $Change.Keys) { $u[$k] = $Change[$k] }
             [pscustomobject]$u | Add-Member ScriptMethod AcceptEula { $global:wu.Calls.Add('eula') } -PassThru
@@ -785,7 +797,7 @@ Describe "Windows Update's own objects" {
         function New-FakeSession {
             [pscustomobject]@{} |
                 Add-Member ScriptMethod CreateUpdateDownloader { [pscustomobject]@{ Updates = $null } | Add-Member ScriptMethod Download { $global:wu.Calls.Add('download'); $global:wu.Download } -PassThru } -PassThru |
-                Add-Member ScriptMethod CreateUpdateInstaller { [pscustomobject]@{ Updates = $null } | Add-Member ScriptMethod Install { $global:wu.Calls.Add('install'); if ($global:wu.Throw) { throw $global:wu.Throw }; $global:wu.Install } -PassThru } -PassThru |
+                Add-Member ScriptMethod CreateUpdateInstaller { [pscustomobject]@{ Updates = $null; RebootRequiredBeforeInstallation = [bool]$global:wu.RebootFirst } | Add-Member ScriptProperty IsBusy { $global:wu.Busy-- -gt 0 } -PassThru | Add-Member ScriptMethod Install { $global:wu.Calls.Add('install'); if ($global:wu.Throw) { throw $global:wu.Throw }; $global:wu.Install } -PassThru } -PassThru |
                 Add-Member ScriptMethod CreateUpdateSearcher { [pscustomobject]@{} | Add-Member ScriptMethod Search { param($c) $global:wu.Calls.Add($c); if ($global:wu.Throw) { throw $global:wu.Throw }; $global:wu.Search } -PassThru } -PassThru
         }
         function Install-Fake([hashtable]$Change = @{}) {
@@ -799,11 +811,12 @@ Describe "Windows Update's own objects" {
     AfterAll { Remove-Variable wu -Scope Global -ErrorAction SilentlyContinue }
 
     It 'finds everything with one search, and tells the kinds apart' {
-        $global:wu.Search = [pscustomobject]@{ ResultCode = 2; Updates = @((New-FakeUpdate), (New-FakeUpdate @{ Title = 'Net'; Type = 2; BrowseOnly = $true; KBArticleIDs = @() })) }
+        $global:wu.Search = [pscustomobject]@{ ResultCode = 2; Updates = @((New-FakeUpdate), (New-FakeUpdate @{ Title = 'Net'; Type = 2; BrowseOnly = $true; KBArticleIDs = @() }), (New-FakeUpdate @{ AutoSelectOnWebSites = $false })) }
         $f = Find-WindowsUpdates
         $global:wu.Calls | Should -Be @('IsInstalled=0 and IsHidden=0')
         $f.Updates[0].KBs | Should -Be @('5000001'); $f.Updates[0].Optional | Should -BeFalse
         $f.Updates[1].Kind | Should -Be 'driver'; $f.Updates[1].Optional | Should -BeTrue
+        $f.Updates[2].Optional | Should -BeTrue   # Windows wouldn't pick it by itself
     }
     It 'says the code when it could not look, so that a network error is tried again' {
         $global:wu.Throw = [Runtime.InteropServices.COMException]::new('Exception from HRESULT: 0x8024402C', -2145107924)
@@ -815,6 +828,16 @@ Describe "Windows Update's own objects" {
         $r = Install-Fake @{ EulaAccepted = $false }
         $r.Result | Should -Be 'Installed'; $r.Restart | Should -BeTrue
         $global:wu.Calls | Should -Be @('eula', 'download', 'install')
+    }
+    It 'waits while Windows installs something itself, and begins nothing when a restart must come first' {
+        Mock Start-Sleep { }
+        $global:wu.Busy = 3
+        (Install-Fake).Result | Should -Be 'Installed'
+        Should -Invoke Start-Sleep -Times 3 -Exactly
+        $global:wu.Calls.Clear(); $global:wu.RebootFirst = $true
+        $r = Install-Fake
+        $r.Result | Should -Be 'NotStarted'; $r.Code | Should -Be '0x80240016'; $r.Threw | Should -BeFalse
+        $global:wu.Calls | Should -BeNullOrEmpty
     }
     It "doesn't download again what is there" {
         (Install-Fake @{ IsDownloaded = $true }).Result | Should -Be 'Installed'
@@ -1595,13 +1618,13 @@ Describe 'Optional updates' {
             Mock Get-DriverStamp { 'same' }
             Mock Get-WindowsUpdateHistory { }
             $LogRoot = $vars.LogRoot
-            Save-WaitingUpdates @([pscustomobject]@{ Title = 'Kept'; Kind = 'driver'; Optional = $true; Bytes = 2MB; Restart = $false })
+            Save-WaitingUpdates @{ When = [datetime]::UtcNow; Drivers = Get-DriverStamp } @([pscustomobject]@{ Title = 'Kept'; Kind = 'driver'; Optional = $true; Bytes = 2MB; Restart = $false })
         }
         It 'reads it instead of looking again, also when it is empty' {
             $r = Invoke-StepBody $step $vars
             $r.Note | Should -Be '1 waiting (1 driver(s), 1 optional)'
             @($r.Output -like '*Kept (optional)') | Should -HaveCount 1
-            Save-WaitingUpdates @()
+            Save-WaitingUpdates @{ When = [datetime]::UtcNow; Drivers = Get-DriverStamp } @()
             (Invoke-StepBody $step $vars).Note | Should -Be 'none waiting'
             Should -Invoke Find-WindowsUpdates -Times 0 -Exactly
         }
