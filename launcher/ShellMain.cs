@@ -46,6 +46,7 @@ namespace UpdateWindowsApp
         }
 
         static Mutex mutex;
+        public static bool Mine { get { return mutex != null; } }
 
         // Makes this process the one with the main window, unless another is. (Always from the thread with the windows: a lock is its.)
         public static bool Enter(int wait)

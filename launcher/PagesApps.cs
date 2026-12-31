@@ -21,12 +21,12 @@ namespace UpdateWindowsApp
         public static async Task<Page> Make(MenuPick pick)
         {
             PSObject state = PageTools.One(await PageTools.Script("param($Logs) $list = Read-UnusedAppsState $Logs; if ($list) { Select-StillInstalledApps $list }", App.LogRoot));
-            if (state != null) return new UnusedAppsPage(state);
+            if (state != null) return new UnusedAppsPage(state, pick);
             pick.Message = "No list yet: the next run looks for apps you no longer use.";
             return null;
         }
 
-        public UnusedAppsPage(PSObject state) : base("Unused apps", 900, 640)
+        public UnusedAppsPage(PSObject state, MenuPick pick = null) : base("Unused apps", 900, 640)
         {
             TickBoxes = true;
             AddColumn("App"); AddColumn("Size", 110, right: true); AddColumn("Last used", 210);
@@ -34,12 +34,17 @@ namespace UpdateWindowsApp
             Uninstall = AddButton("Uninstall...", needsTicks: true);
             Ui.Tip(Ignore, "Keeps the ticked apps, and doesn't list them here again");
             Ui.Tip(Uninstall, "Opens the ticked apps' uninstallers, one by one");
+            Ui.Shield(Uninstall);
             CountText = delegate(List<Row> ticked) { return TickedText(ticked, delegate(Row r) { return Engine.Number(r.Data, "Bytes"); }, "app"); };
             Ui.On(Ignore, Title, async delegate { await LeaveOut(); });
             Ui.On(Uninstall, Title, async delegate { await Remove(); });
             Sort(1, true);
             Fill(state);
+            if (pick != null && pick.Again) { TickAll(delegate(Row r) { return pick.Has(Mark((PSObject)r.Data)); }); SayAgain(pick, Uninstall); }
         }
+
+        // An app in this list, also when another has the same name.
+        static string Mark(PSObject app) { return Name(app) + "|" + Engine.Text(app, "Bytes"); }
 
         List<PSObject> Apps { get { return Engine.List(state, "Apps"); } }
         static string Name(PSObject app) { return Engine.Text(app, "Name"); }
@@ -90,6 +95,8 @@ namespace UpdateWindowsApp
         {
             List<PSObject> picked = Picked;
             if (picked.Count == 0) { await Say("Tick the apps to uninstall first."); return; }
+            // For the restore point, and so that the uninstallers don't each ask.
+            if (!await MayChange(new MenuPick { Ticks = picked.ConvertAll(Mark).ToArray() })) return;
             var lines = new List<string>();
             await Act(async delegate
             {
@@ -158,16 +165,19 @@ namespace UpdateWindowsApp
     {
         public readonly Button Store, ApplyButton;
 
-        public static Task<Page> Make(MenuPick pick) { return Task.FromResult<Page>(new StartupAppsPage()); }
+        public static Task<Page> Make(MenuPick pick) { return Task.FromResult<Page>(new StartupAppsPage(pick)); }
 
-        public StartupAppsPage() : base("What starts with Windows", 1000, 640)
+        MenuPick pick;
+        public StartupAppsPage(MenuPick pick = null) : base("What starts with Windows", 1000, 640)
         {
+            this.pick = pick;
             Switches = true;
             AddColumn("Name", 240); AddColumn("Starts for", 190); AddColumn("What it runs");
             Empty.Text = "Looking at what starts with Windows...";
             Note.Text = "Apps from the Microsoft Store aren't in this list: Store apps opens their switches in Windows Settings. You can switch anything back on here. A scheduled task that's off doesn't run at its other times either.";
             Store = AddButton("Store apps...");
             Ui.On(Store, Title, delegate { App.Open("ms-settings:startupapps"); });
+            AddSeeAll();
             ApplyButton = AddButton("Apply", true);
             Ui.Tip(ApplyButton, "Switches what you changed, from the next sign-in");
             Ui.On(ApplyButton, Title, async delegate { await Apply(); });
@@ -181,7 +191,20 @@ namespace UpdateWindowsApp
             Update();
         }
 
-        public override async Task Opened() { Fill(await Busy(Engine.Call("Get-StartupApps"))); }
+        public override async Task Opened()
+        {
+            Fill(await Busy(Engine.Call("Get-StartupApps")));
+            if (pick == null || !pick.Again) return;
+            // What was switched before the window opened again.
+            foreach (Row r in Rows) if (pick.Has("+" + Mark(r))) r.Ticked = true; else if (pick.Has("-" + Mark(r))) r.Ticked = false;
+            SayAgain(pick, ApplyButton);
+            pick = null;
+        }
+
+        static string Mark(Row r) { return Engine.Text(r.Data, "Key"); }
+        protected override MenuPick SeeAll() { return new MenuPick { Ticks = Changes.ConvertAll(delegate(Row r) { return (r.Ticked ? "+" : "-") + Mark(r); }).ToArray() }; }
+        // Your own ones don't need an administrator; what starts for everyone and scheduled tasks do.
+        static bool Yours(Row r) { return "HKCU".Equals(Engine.Text(Engine.Get(r.Data, "Switch"), "Hive"), StringComparison.OrdinalIgnoreCase); }
         public override Task<bool> MayClose() { return ConfirmClose(Changes.Count, Apply); }
 
         // Where it's set, in words (Format-StartupWhere).
@@ -211,6 +234,7 @@ namespace UpdateWindowsApp
         async Task<bool> Apply()
         {
             List<Row> changes = Changes;
+            if (!changes.TrueForAll(Yours) && !await MayChange(SeeAll())) return false;
             var failed = new List<string>();
             int tried = 0;
             bool looked = true;

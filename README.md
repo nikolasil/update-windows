@@ -43,6 +43,9 @@ Each run looks for a newer version and installs it when the run is over. To look
 version**, or download the newest installer and open it (see [Versions](#versions)). Settings and reports stay; they are in
 `%LOCALAPPDATA%\Update Windows`. Windows' Settings > Apps removes the program.
 
+The window opens without admin rights. What needs them, runs above all, has a small shield, and Windows asks then; the window may
+open again at the same place for it. (The first time it asks right away: your choices there can set up the schedule.)
+
 Windows 10 (1809) or later. The account that approves the admin question must be your own: with another
 administrator's account, the settings and reports are in that account's folder.
 
@@ -384,6 +387,7 @@ Setup 6.7).
 | `lib\Session.ps1` | Admin rights, settings, lock, keep-awake, checks before the run, scheduling, restarts, notifications. |
 | `lib\Settings.ps1` | Checking and saving settings. |
 | `launcher\` | `Update Windows.exe` (C#), everything you see: the main window and its pages (`Shell*.cs`, `Menu*.cs`, `Home*.cs`, `Pages*.cs`, `Settings*.cs`), a run's window (`Run*.cs`), the icon by the clock (`Tray.cs`, `Panel.cs`) and the morning summary. How to make a page is at the top of `Page.cs` and `Ui.cs`. `installer\Build-Launcher.ps1` builds it; a git copy builds it by itself when needed, with the compiler that Windows has. |
+| `launcher\AsAdmin.cs` | Asking Windows for admin rights, only for what needs them. |
 | `lib\Engine.ps1`, `launcher\Engine.cs` | How the program calls PowerShell: in itself, loaded only when a page needs it. |
 | `lib\WindowData.ps1` | What the windows list, look up and change. |
 | `lib\Colors.csv`, `lib\Styles.xaml` | The windows' look. |

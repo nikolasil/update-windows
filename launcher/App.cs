@@ -37,10 +37,12 @@ namespace UpdateWindowsApp
             catch (UnauthorizedAccessException) { return ""; }
         }
 
-        public static bool IsAdmin()
+        // Another answer for the tests.
+        public static Func<bool> Admin = delegate
         {
             using (WindowsIdentity me = WindowsIdentity.GetCurrent()) return new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator);
-        }
+        };
+        public static bool IsAdmin() { return Admin(); }
 
         const string Personalize = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
         // Whether apps are dark, and whether the taskbar is: two settings.

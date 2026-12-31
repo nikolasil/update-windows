@@ -95,6 +95,9 @@ function Add-AppCode {
     [UpdateWindowsApp.App]::Use($RepoRoot, $LogRoot)
 }
 
+# An answer for App.Admin and AsAdmin.SameAccount: not a script block, as those can't be asked from another thread.
+function New-TestAnswer([bool]$Answer) { [Linq.Expressions.Expression]::Lambda([Func[bool]], [Linq.Expressions.Expression]::Constant($Answer), [Linq.Expressions.ParameterExpression[]]@()).Compile() }
+
 # Waits for a task of that code (an async method), while its window's handlers run, and gives what it gives.
 function Wait-App($Task, [int]$Seconds = 20) {
     $until = [datetime]::UtcNow.AddSeconds($Seconds)

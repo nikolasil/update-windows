@@ -3,6 +3,18 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.12.0
+
+- **The window opens without asking for admin rights.** Windows asks only when something needs them: a run, old driver versions,
+  restore points, uninstalling, going back to an older version and the like. Those have a small shield. Reports, logs, the
+  settings and the lists open without a question.
+- After a Yes the window opens again at the same page, with what you had ticked, and doesn't ask again until you close it. After
+  a No nothing changes. A run still asks once, and scheduled runs never ask.
+- What starts with Windows only for you is switched without a question.
+- "List everything", on Biggest files and What starts with Windows, also shows what only an administrator may see.
+- The first time it opens on a PC, Windows still asks: your choices there can set up the schedule. An account that isn't
+  an administrator is asked for one's password when the window opens, as before.
+
 ## 1.11.0
 
 - **Runs are much shorter: steps that don't get in each other's way now run at the same time.** Nothing is installed before

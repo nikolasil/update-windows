@@ -26,13 +26,14 @@ namespace UpdateWindowsApp
         public readonly Button Go;
         readonly List<PSObject> runs;   // Get-AppListRuns
         string pick;
+        MenuPick again;
         int fills;
 
         // pick.Run and pick.Name (from the report's Go back link): a run and an app in it.
         public static async Task<Page> Make(MenuPick pick)
         {
             List<PSObject> runs = await PageTools.Script("param($Logs) Get-AppListRuns $Logs | Where-Object { $_.Before -and $_.After }", App.LogRoot);
-            if (runs.Count > 0) return new UndoPage(runs, pick.Run, pick.Name);
+            if (runs.Count > 0) return new UndoPage(runs, pick.Run, pick.Name) { again = pick };
             pick.Message = "No run has saved its lists of installed apps yet, so there's nothing to go back to. Runs save them when \"" + await PageTools.Setting("SaveAppLists") + "\" is on in the settings.";
             return null;
         }
@@ -48,6 +49,7 @@ namespace UpdateWindowsApp
             RunBox.SelectionChanged += delegate { if (RunBox.SelectedIndex >= 0) { Task t = Ui.Run("Go back", async delegate { await Fill(); }, Root); } };
             AddFilter("Run", RunBox);
             Go = AddButton("Go back...");
+            Ui.Shield(Go);
             Keep = Ui.CheckBox("and keep it at that version", true);
             Keep.VerticalAlignment = VerticalAlignment.Center; Keep.Margin = new Thickness(16, 0, 8, 0);
             Bar.Children.Insert(0, Keep);
@@ -69,6 +71,9 @@ namespace UpdateWindowsApp
             List.UpdateLayout();
             var item = List.ItemContainerGenerator.ContainerFromItem(row) as ListViewItem;
             if (item != null) item.Focus();
+            if (again == null || !again.Again) return;
+            if (again.Has("no keep")) Keep.IsChecked = false;
+            SayAgain(again, Go);
         }
 
         static string Name(Row r) { return Engine.Text(((Change)r.Data).It, "Name"); }
@@ -113,6 +118,7 @@ namespace UpdateWindowsApp
             string command = change == null ? "" : Engine.Text(PageTools.One(await Busy(Engine.Call("Get-UndoCommand", "Change", change))));
             if (command == "") { await Say("Pick a row that has a command to go back first."); return; }
             bool keep = Keep.IsChecked == true;
+            if (!await MayChange(new MenuPick { Run = Engine.Text(runs[RunBox.SelectedIndex], "Run"), Name = Engine.Text(change, "Name"), Ticks = keep ? new string[0] : new[] { "no keep" } })) return;
             string name = Engine.Text(change, "Name"), what = name + " " + Engine.Text(change, "Before");
             if (await Ask("Put " + name + " back to " + Engine.Text(change, "Before") + "?\n\nThis runs:\n" + command + (keep ? "\n\nLater runs then keep it at that version." : ""), "Go back", icon: "Warning") != "Yes") return;
             await Act(async delegate { await PageTools.RestorePoint("going back to " + what); });
@@ -238,25 +244,28 @@ namespace UpdateWindowsApp
         public readonly StackPanel Sources;   // a check box per list
         public readonly Button Install;
         readonly List<PSObject> runs;   // Get-AppListRuns
+        bool allowed;                   // opened again as administrator from here
+        MenuPick again;                 // what was ticked before the window opened again as administrator
         int fills;
 
         public static async Task<Page> Make(MenuPick pick)
         {
             List<PSObject> runs = await PageTools.Script("param($Logs) Get-AppListRuns $Logs | Where-Object { $_.Before -or $_.After }", App.LogRoot);
-            if (runs.Count > 0) return new ReinstallPage(runs);
+            if (runs.Count > 0) return new ReinstallPage(runs, pick);
             pick.Message = "No run has saved its lists of installed apps yet. Runs save them when \"" + await PageTools.Setting("SaveAppLists") + "\" is on in the settings.";
             return null;
         }
 
-        public ReinstallPage(List<PSObject> runs)
+        public ReinstallPage(List<PSObject> runs, MenuPick pick = null)
             : base("Install apps from a run's lists", "Installs the apps a run found on the PC: to get back what went missing, or to set up a new PC (install Update Windows there, and first copy this folder to the same place on it: " + Path.Combine(App.LogRoot, "App lists") + "). "
                 + "Tick the lists you want. Install runs the commands at the right and shows what they say.", 940, 600, 270)
         {
             this.runs = runs;
             RunBox = Ui.Combo(runs.ConvertAll(delegate(PSObject r) { return Engine.Text(r, "Run"); }), null, "Run");
-            RunBox.MinWidth = 170; RunBox.SelectedIndex = 0;
+            if (pick != null && pick.Again) { again = pick; allowed = true; }
+            RunBox.MinWidth = 170; RunBox.SelectedIndex = again == null ? 0 : Math.Max(0, runs.FindIndex(delegate(PSObject r) { return Engine.Text(r, "Run") == again.Run; }));
             AddFilter("Run", RunBox);
-            Same = Ui.CheckBox("the same versions as then (without the tick: the newest)", false);
+            Same = Ui.CheckBox("the same versions as then (without the tick: the newest)", again != null && again.Has("same versions"));
             AddFilter("", Same);
             var card = (Border)Ui.Load(@"<Border Style=""{StaticResource CardBorder}""><ScrollViewer VerticalScrollBarVisibility=""Auto"" Focusable=""False""><StackPanel Margin=""16,10,8,10""/></ScrollViewer></Border>");
             Side.Children.Add(card);
@@ -264,6 +273,7 @@ namespace UpdateWindowsApp
             AutomationProperties.SetName(Text, "The commands");
             Install = AddButton("Install...");
             Ui.Tip(Install, "Installs everything in the ticked lists");
+            Ui.Shield(Install);
             FirstFocus = RunBox;
             RunBox.SelectionChanged += delegate { if (RunBox.SelectedIndex >= 0) { Task t = Ui.Run("Install from lists", async delegate { await Fill(); }, Root); } };
             Ui.On(Same, "Install from lists", async delegate { await Fill(); });
@@ -271,6 +281,9 @@ namespace UpdateWindowsApp
             {
                 string script = Script;
                 if (script.Trim() == "") { await Say("Tick the lists to install from first."); return; }
+                var picked = TickedBoxes.ConvertAll(delegate(CheckBox b) { return "list " + ((Source)b.Tag).Name; });
+                if (Same.IsChecked == true) picked.Add("same versions");
+                if (!await MayChange(new MenuPick { Run = RunBox.SelectedItem as string, Ticks = picked.ToArray() })) return;
                 if (await Ask("Install everything in the ticked lists?\n\nIt can take a while. What's installed already is skipped or updated. To undo it, uninstall what you don't want.", "Install") != "Yes") return;
                 await PageTools.Command(Host, "Installing from the lists", script.Replace("\r\n", "\n"), "This can take a while. What it prints is below.", "The commands have finished. What they installed is below.");
             });
@@ -307,11 +320,12 @@ namespace UpdateWindowsApp
             {
                 double left = Engine.Number(c, "LeftOut");
                 string name = Engine.Text(c, "Source");
-                CheckBox box = Ui.CheckBox(Called(name) + ": " + Engine.Text(c, "Count") + (left != 0 ? " (" + left + " left out: odd names)" : ""), true);
+                CheckBox box = Ui.CheckBox(Called(name) + ": " + Engine.Text(c, "Count") + (left != 0 ? " (" + left + " left out: odd names)" : ""), again == null || again.Has("list " + name));
                 box.Tag = new Source { Name = name, Command = Engine.Text(c, "Command") }; box.MinHeight = 32;
                 Ui.On(box, "Install from lists", delegate { Preview(); });
                 Sources.Children.Add(box);
             }
+            again = null;
             Preview();
         }
 
@@ -324,7 +338,7 @@ namespace UpdateWindowsApp
         {
             Text.Text = Script;
             int ticked = TickedBoxes.Count;
-            Ui.Live(Count, ticked + " of " + Ui.Count(Sources.Children.Count, "list") + " ticked");
+            Ui.Live(Count, ticked + " of " + Ui.Count(Sources.Children.Count, "list") + " ticked" + (allowed && ticked > 0 ? ". Windows gave permission: press Install to go on." : ""));
             Install.IsEnabled = ticked > 0;
         }
     }

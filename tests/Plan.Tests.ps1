@@ -273,7 +273,11 @@ Describe 'update.ps1 from start to end' {
 function Add-Did([string]$What) {
     foreach ($try in 1..50) { try { [IO.File]::AppendAllText("$LogRoot\..\did.txt", "$What`r`n"); return } catch { Start-Sleep -Milliseconds 20 } }
 }
-function Add-Step([string]$Name) { $p = [IO.File]::ReadAllText("$LogRoot\state\progress.json") | ConvertFrom-Json; Add-Did "step $Name of $($p.Total)" }
+function Add-Step([string]$Name) {
+    # (The run may be writing it right then.)
+    foreach ($try in 1..50) { try { $p = [IO.File]::ReadAllText("$LogRoot\state\progress.json") | ConvertFrom-Json; break } catch { Start-Sleep -Milliseconds 20 } }
+    Add-Did "step $Name of $($p.Total)"
+}
 function Save-AppLists([string]$Dir) { Add-Did "lists $(Split-Path $Dir -Leaf)"; New-Item -ItemType Directory -Force $Dir | Out-Null; Set-Content "$Dir\installed-programs.csv" "`"DisplayName`",`"DisplayVersion`",`"Publisher`"`r`n`"App`",`"$(if ($Dir -like '*after') { 2 } else { 1 })`",`"P`"" }
 '@
         Add-Content "$copy\lib\Tray.ps1" @'

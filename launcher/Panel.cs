@@ -262,7 +262,7 @@ namespace UpdateWindowsApp
 
             StartPart.Visibility = s.Running ? Visibility.Collapsed : Visibility.Visible;
             GoingPart.Visibility = s.Running ? Visibility.Visible : Visibility.Collapsed;
-            StartNote.Text = "Updating takes 5-30 minutes; checking only lists what is waiting." + (s.Admin ? "" : " Both ask for admin rights.");
+            StartNote.Text = "Updating takes 5-30 minutes; checking only lists what is waiting." + (s.Admin ? "" : " Windows asks for permission first.");
             string step = s.Progress != null ? Words.Progress(s.Progress, now) : "It is getting ready.";
             Step.Text = char.ToUpperInvariant(step[0]) + step.Substring(1);
             Progress.Visibility = s.Progress != null ? Visibility.Visible : Visibility.Hidden;
@@ -270,12 +270,11 @@ namespace UpdateWindowsApp
             Buttons["stop"].IsEnabled = !s.Stopping;
             Buttons["stop"].Content = s.Stopping ? "Stopping the run..." : "Stop the run";
 
-            string admin = s.Admin ? "" : ". Asks for admin rights";
-            Help("home", "Everything in one window" + admin);
+            Help("home", "Everything in one window");
             Help("report", s.Report != null ? "What it did and found, in your browser" : "None yet: a run writes one", s.Report != null);
             Help("history", s.HistoryPage != null ? "Every run, with charts, in your browser" : "Nothing yet: a run writes it", s.HistoryPage != null);
-            Help("AllReports", "Pick any page the runs wrote" + admin);
-            Help("tools", "Space, startup, logs" + admin);
+            Help("AllReports", "Pick any page the runs wrote");
+            Help("tools", "Space, startup, logs");
             Help("close", ((s.ScheduleOn == true ? "Updates still run on schedule. " : "") + (s.SignIn ? "Back at sign-in." : "")).TrimEnd());
         }
 

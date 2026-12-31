@@ -13,6 +13,7 @@ using System.IO;
 using System.Linq;
 using System.Management.Automation;
 using System.Threading.Tasks;
+using System.Windows.Controls;
 
 namespace UpdateWindowsApp
 {
@@ -72,6 +73,25 @@ namespace UpdateWindowsApp
     public abstract class ToolPage : ListPage
     {
         protected ToolPage(string title, double width = 860, double height = 560) : base(title, width, height) { }
+
+        // After it opened again as administrator from here, with what was ticked: what to press now.
+        protected void SayAgain(MenuPick pick, Button next)
+        {
+            if (pick != null && pick.Again && next.IsEnabled) CountNote.Text = "Windows gave permission. Press " + AutomationText(next) + " to go on.";
+        }
+        static string AutomationText(Button b) { return (b.Content as string ?? "it").TrimEnd('.'); }
+
+        // For a list that has less in it for who isn't an administrator.
+        protected Button AddSeeAll()
+        {
+            if (App.IsAdmin()) return null;
+            Button b = AddButton("List everything");
+            Ui.Tip(b, "Some of it only shows for an administrator: Windows asks for permission first");
+            Ui.Shield(b);
+            Ui.On(b, Title, async delegate { await MayChange(SeeAll()); });
+            return b;
+        }
+        protected virtual MenuPick SeeAll() { return new MenuPick(); }
 
         // Changes something on the PC: the page is off and can't be closed until it's done. (When its window goes all the same, by
         // Windows, say, work has to look at IsGone before the next thing it changes.)

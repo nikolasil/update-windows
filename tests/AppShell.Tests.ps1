@@ -19,6 +19,15 @@ BeforeAll {
     [UpdateWindowsApp.Runs]::LockName = "Local\UpdateWindowsTest-$PID-$(Get-Random)"
     $Saved = @{ Start = $App::Start; Open = $App::Open; Run = [UpdateWindowsApp.MenuActions]::Run; Commands = [UpdateWindowsApp.MenuActions]::Commands }
     $App::Start = { param($o) $global:Did.Add("start $($o -join ' ')") }
+    $AsAdmin = [UpdateWindowsApp.AsAdmin]; $Granted = New-TestAnswer $true; $Refused = New-TestAnswer $false
+    $App::Admin = $Granted; $AsAdmin::SameAccount = $Granted
+    # Windows' question: what is started as administrator, and the answer ($Allow).
+    $AsAdmin::Start = {
+        param($o, $opens, $began)
+        $global:Did.Add("as administrator$(if ($opens) { ', a window' }): $($o -join ' ')")
+        if ($global:Allow -and $began) { $began.Invoke() }
+        [Threading.Tasks.Task]::FromResult([bool]$global:Allow)
+    }
     $App::Open = { param($p) $global:Did.Add("open $p") }
     [UpdateWindowsApp.MenuActions]::Run = { param($f, $a) $global:Did.Add("run $f $a") }
     [UpdateWindowsApp.MenuActions]::Commands = {
@@ -83,7 +92,7 @@ BeforeAll {
         New-Item -ItemType Directory -Force (Join-Path $LogRoot 'state') | Out-Null
         Set-Content (Join-Path $Root 'VERSION') '1.9.0'; Set-Content (Join-Path $LogRoot 'history.csv') 'Run,Step,Status,Minutes,Note'
         $One::Exit(); $One::Forget()
-        $global:Did = New-Object 'Collections.Generic.List[string]'; $global:Calls = New-Object 'Collections.Generic.List[string]'; $global:Reply = 'No'
+        $global:Did = New-Object 'Collections.Generic.List[string]'; $global:Calls = New-Object 'Collections.Generic.List[string]'; $global:Reply = 'No'; $global:Allow = $false
         $global:Answers = [ordered]@{ 'Get-MenuSteps' = $Groups; '*Get-StepTips*' = @{ Tips = @{ 'winget apps' = '3 of 3 runs OK' }; Facts = @{ unused = '7 apps' } }; 'Receive-MenuCleanup' = @{ Total = 'It takes up 8 GB.'; Free = '6.4 GB' } }
     }
     function Stop-Case { Close-Shell; Get-Errors | Should -BeNullOrEmpty }
@@ -92,7 +101,7 @@ BeforeAll {
 AfterAll {
     $App::Start = $Saved.Start; $App::Open = $Saved.Open; [UpdateWindowsApp.MenuActions]::Run = $Saved.Run; [UpdateWindowsApp.MenuActions]::Commands = $Saved.Commands
     $Engine::Fake = $null; $Message::Answer = $null; $Ui::OffScreen = $false; [UpdateWindowsApp.HostWindow]::Quick = $false; [UpdateWindowsApp.Runs]::LockName = $RealLock; $One::Exit()
-    Remove-Variable Did, Command, Calls, Answers, Reply -Scope Global -ErrorAction SilentlyContinue
+    Remove-Variable Did, Allow, Command, Calls, Answers, Reply -Scope Global -ErrorAction SilentlyContinue
     $env:LOCALAPPDATA = $SavedLocal
     Remove-TestFolder
 }
@@ -187,13 +196,105 @@ Describe 'What the program may be asked from outside' {
         @{ Typed = ''; Kind = 'Main' }, @{ Typed = '-Menu'; Kind = 'Main' }, @{ Typed = '-window dashboard'; Kind = 'Main' }, @{ Typed = '-Window Logs'; Kind = 'Main'; Key = 'logs' }, @{ Typed = '-Window Settings'; Kind = 'Main'; Key = 'settings' }
         @{ Typed = '-Settings'; Kind = 'Settings' }, @{ Typed = '-EditSettings'; Kind = 'Settings' }, @{ Typed = '-MorningSummary'; Kind = 'Summary' }, @{ Typed = '-Window Progress'; Kind = 'Progress' }
         @{ Typed = '-Window Run -Only a,b -Check'; Kind = 'Run'; Options = '-Only a,b -Check' }, @{ Typed = '-Window Run'; Kind = 'Run' }, @{ Typed = '-Window Report'; Kind = 'Do'; Key = 'report' }, @{ Typed = '-Window Nonsense'; Kind = 'Do'; Key = 'Nonsense' }
+        @{ Typed = '-Window OldDrivers'; Kind = 'Main'; Key = 'olddrivers'; Asks = $true }, @{ Typed = '-Window RepairGaming'; Kind = 'Main'; Key = 'gaming'; Asks = $true }, @{ Typed = '-Window NewVersion'; Kind = 'Main'; Key = 'newversion' }
+        @{ Typed = '-Window Schedule'; Kind = 'Do'; Key = 'schedule'; Asks = $true }, @{ Typed = '-Window Unschedule'; Kind = 'Do'; Key = 'schedule'; Asks = $true }, @{ Typed = '-Window OwnSteps'; Kind = 'Do'; Key = 'ownsteps'; Asks = $true }
+        @{ Typed = '-Window Undo -Pick eA=='; Kind = 'Nothing' }, @{ Typed = '-Window Undo -Pick !'; Kind = 'Nothing' }, @{ Typed = '-Window Schedule -Pick Cg=='; Kind = 'Nothing' }, @{ Typed = '-Window Undo -Pick Cg=='; Kind = 'Main'; Key = 'undo' }
         @{ Typed = '-Link update-windows:dashboard'; Kind = 'Main' }, @{ Typed = '-Link update-windows:cleanup'; Kind = 'Nothing' }, @{ Typed = '-Link -Uninstall'; Kind = 'Nothing' }, @{ Typed = '-Link update-windows:dashboard -Uninstall'; Kind = 'Nothing' }
         @{ Typed = '-Window Run -Uninstall'; Kind = 'Nothing' }, @{ Typed = '-Window Logs -Only x'; Kind = 'Nothing' }, @{ Typed = '-Window'; Kind = 'Nothing' }
         @{ Typed = '-List'; Kind = '' }, @{ Typed = '-Doctor'; Kind = '' }, @{ Typed = '-Unattended'; Kind = '' }, @{ Typed = '-Uninstall -Quiet'; Kind = '' }, @{ Typed = '-Only x'; Kind = '' }
     ) {
         $w = [UpdateWindowsApp.Wish]::Of([string[]]@($Typed -split ' ' | Where-Object { $_ }))
         "$($w.Kind)|$($w.Key)|$($w.Options -join ' ')" | Should -Be "$Kind|$Key|$Options"
-        if ($w) { $w.NeedsAdmin | Should -Be ($Kind -in 'Main', 'Run', 'Do') }
+        if (-not $w) { return }
+        # Runs, and entries that do nothing without. For an account that can't become administrator: all as the other one.
+        $w.NeedsAdmin | Should -Be ($Kind -eq 'Run' -or [bool]$Asks)
+        $AsAdmin::SameAccount = $Refused
+        try { $w.NeedsAdmin | Should -Be ($Kind -in 'Main', 'Run', 'Do') } finally { $AsAdmin::SameAccount = $Granted }
+    }
+    It 'needs an administrator the first time' {
+        Remove-Item (Join-Path $LogRoot 'history.csv')
+        [UpdateWindowsApp.Wish]::Of([string[]]@()).NeedsAdmin | Should -BeTrue
+        [UpdateWindowsApp.Wish]::Of([string[]]@('-Window', 'Logs')).NeedsAdmin | Should -BeFalse
+    }
+    It 'brings over what was picked when it opens again as administrator' {
+        $p = [UpdateWindowsApp.MenuPick]@{ Run = '2026-12-01 03:00'; Name = "Caf$([char]0xE9) `"x`" & y"; Ticks = [string[]]@('a|1', "b`nc"); Again = $true }
+        $options = $AsAdmin::Options($Menu::Item('undo'), $p)
+        ($options[0..2] -join ' ') | Should -Be '-Window Undo -Pick'
+        $options[3] | Should -Match '\A[A-Za-z0-9+/=]+\z'
+        $w = [UpdateWindowsApp.Wish]::Of($options)
+        "$($w.Key)|$($w.Pick.Run)|$($w.Pick.Name)|$($w.Pick.Ticks -join ';')|$($w.Pick.Again)" | Should -Be "undo|$($p.Run)|$($p.Name)|a|1;b c|True"
+        $AsAdmin::Options($Menu::Item('restore'), $null) | Should -Be @('-Window', 'RestorePoints')
+    }
+}
+
+Describe 'The main window without administrator rights' {
+    BeforeEach { Start-Case; $App::Admin = $Refused }
+    AfterEach { $App::Admin = $Granted; Stop-Case }
+    It 'opens pages without a question' {
+        New-Shell -Open
+        foreach ($k in 'unused', 'undo', 'startup', 'logs', 'settings') { [void]$shell.Do($k, $null, $false); Wait-Ui { $shell.Pages.Top -and $shell.Pages.Top.Entry -eq $k } }
+        $Did.Count | Should -Be 0
+    }
+    It 'stays as it was after a No, and is still the main one: <_>' -ForEach 'olddrivers', 'restore', 'gaming', 'uninstall' {
+        New-Shell -Open
+        $One::Enter(0) | Should -BeTrue
+        $content = $shell.Window.Content
+        Invoke-Entry $_
+        $Did | Should -Be @("as administrator, a window: -Window $($Menu::Item($_).Action)")
+        $shell.Window.Content | Should -Be $content
+        "$($shell.Window.IsEnabled) $($shell.Leaving) $($One::Mine)" | Should -Be 'True False True'
+        Invoke-Click $shell.Nav['Reports']; Wait-Ui { $shell.At -eq 'Reports' }
+    }
+    It 'makes way for the one that is administrator after a Yes' {
+        New-Shell -Open
+        $One::Enter(0) | Should -BeTrue
+        $global:Allow = $true
+        Invoke-Entry 'olddrivers'
+        Wait-Ui { $closed.IsCompleted }
+        $One::Mine | Should -BeFalse
+        $shell.Leaving | Should -BeTrue
+    }
+    It 'says so, and stays, when that one does not open' {
+        New-Shell -Open
+        $was = $AsAdmin::Start
+        $AsAdmin::Start = { $args[2].Invoke(); throw 'no window' }
+        try { Invoke-Entry 'restore' } finally { $AsAdmin::Start = $was }
+        $Did[-1] | Should -BeLike "says Update Windows couldn't open as administrator: *"
+        $shell.Leaving | Should -BeFalse
+        Get-Errors | Should -BeLike '*As administrator*'
+    }
+    It 'switches the schedule in a process of its own, and stays' {
+        New-Shell -Open
+        $global:Allow = $true
+        Invoke-Entry 'schedule'
+        $Did | Should -Be @('as administrator: -Window Schedule')
+        $shell.Leaving | Should -BeFalse
+        # On, and another's: asks here first.
+        $Did.Clear(); $global:Answers['Get-OtherTaskOwner'] = 'Anna'
+        $d = New-Data; $d.Task.There = $true; $d.Task.On = $true; $shell.Show($d)
+        Invoke-Entry 'schedule'
+        $Did[0] | Should -BeLike 'asks Switch the scheduled runs off?*Anna set them up*'; $Did.Count | Should -Be 1
+        $global:Reply = 'Yes'; $shell.Show($d)
+        Invoke-Entry 'schedule'
+        $Did[-1] | Should -Be 'as administrator: -Window Unschedule'
+    }
+    It 'makes the folder for your own steps as administrator, and only opens one that is there' {
+        New-Shell -Open
+        Invoke-Entry 'ownsteps'
+        $global:Answers['*$OwnStepsName*'] = 'C:\x\my-steps'
+        Invoke-Entry 'ownsteps'
+        $Did | Should -Be @('as administrator: -Window OwnSteps', 'open C:\x\my-steps')
+    }
+    It 'marks what Windows asks about with a shield, and nothing once it is administrator' {
+        $marked = { @($shell.Buttons.Keys | Where-Object { $shell.Buttons[$_].Content -is [Windows.Controls.Panel] -and [Windows.Automation.AutomationProperties]::GetHelpText($shell.Buttons[$_]) -like "*$($Ui::ShieldHelp)*" } | Sort-Object) -join ' ' }
+        New-Shell -Open
+        & $marked | Should -Be 'cleanup gaming olddrivers only ownsteps restore skip uninstall'
+        $Automation::GetName($shell.Buttons['gaming']) | Should -Be 'Repair...: Gaming Services'
+        $shell.Facts['cleanup'].Text | Should -Be 'Frees at least 6.4 GB'
+        Close-Shell
+        $App::Admin = $Granted
+        New-Shell -Open
+        & $marked | Should -BeNullOrEmpty
     }
 }
 

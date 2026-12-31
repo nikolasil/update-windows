@@ -171,10 +171,31 @@ namespace UpdateWindowsApp
             });
         }
 
+        // ----- Administrator rights -----
+
+        // Entries that do nothing without them. (Runs ask for themselves. Pages where only the last button needs them ask there:
+        // Page.MayChange. A new version: once there is one.)
+        static readonly string[] Admins = { "olddrivers", "restore", "gaming", "schedule", "ownsteps" };
+        public static bool NeedsAdmin(string key)
+        {
+            // (Installed, Windows' own uninstaller asks.)
+            return Array.IndexOf(Admins, key) >= 0 || (key == "uninstall" && !System.IO.File.Exists(System.IO.Path.Combine(App.Root, "installed.txt")));
+        }
+
+        // Whether a click has Windows ask, as long as the window isn't administrator: marked with a shield.
+        public static bool Asks(MenuItem item)
+        {
+            if (item.Key == "ownsteps" && System.IO.Directory.Exists(System.IO.Path.Combine(App.Root, "my-steps"))) return false;   // it only opens
+            return item.Args != null || item.Key == "only" || item.Key == "skip" || NeedsAdmin(item.Key);
+        }
+
+        // Entries without a page that ask something in the main window before they do anything.
+        public static readonly string[] AskFirst = { "gaming", "newversion", "uninstall" };
+
         // ----- From outside -----
 
         // What may be asked for from outside: only entries that show a page. Any program can write such a file, and the window
-        // is administrator: never add one that starts, stops, removes or switches something, or runs a command. (Request in
+        // may be administrator: never add one that starts, stops, removes or switches something, or runs a command. (Request in
         // Launcher.cs uses the same words.)
         public static readonly string[] FromOutside = { "settings", "extra", "unmanaged", "unused", "duplicates", "biggest", "olddrivers", "startup", "reports", "compare", "logs", "undo", "restore", "reinstall" };
 
