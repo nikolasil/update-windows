@@ -271,17 +271,23 @@ namespace UpdateWindowsApp
         }
         static async Task<string[]> AskSteps() { return (await Engine.Call("Get-StepNames", "Root", App.Root)).ConvertAll(Engine.Text).ToArray(); }
 
-        // The other sections' cards while there is nothing else to do, one at a time, so that a section or the search shows at once
+        // The other sections' cards while there is nothing else to do, a few at a time, so that a section or the search shows at once
         // too. (Not "Clean up now": its card starts measuring.)
         async Task MakeRest()
         {
             try
             {
+                var time = new System.Diagnostics.Stopwatch();
                 foreach (SettingEditor e in All)
                 {
                     if (e.Card != null || e.Name == "") continue;
-                    await Root.Dispatcher.InvokeAsync(delegate { }, DispatcherPriority.ApplicationIdle);
-                    if (e.NeedsSteps) await NeedSteps();
+                    // (Waiting for a quiet moment takes as long as making one or two.)
+                    if (!time.IsRunning || time.ElapsedMilliseconds > 12)
+                    {
+                        await Root.Dispatcher.InvokeAsync(delegate { }, DispatcherPriority.ApplicationIdle);
+                        time.Restart();
+                    }
+                    if (e.NeedsSteps && steps == null) { await NeedSteps(); time.Restart(); }
                     if (IsGone) return;
                     MakeCards(new[] { e });
                 }

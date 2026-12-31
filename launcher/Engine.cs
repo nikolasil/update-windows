@@ -13,6 +13,9 @@ using System.Threading.Tasks;
 
 namespace UpdateWindowsApp
 {
+    // An error from PowerShell.
+    public class EngineException : Exception { public EngineException(string words, Exception from) : base(words, from) { } }
+
     public static class Engine
     {
         // For the tests: answers instead of PowerShell. Gets the command or script and its arguments, and gives an object, several
@@ -44,14 +47,23 @@ namespace UpdateWindowsApp
             space.ApartmentState = ApartmentState.STA;
             space.ThreadOptions = PSThreadOptions.ReuseThread;
             space.Open();
-            try { Invoke(space, start, false, new object[] { App.Root }, CancellationToken.None); return space; }
+            try
+            {
+                // (Not Invoke: what this defines has to stay.)
+                using (PowerShell shell = PowerShell.Create())
+                {
+                    shell.Runspace = space;
+                    shell.AddScript(start, false).AddArgument(App.Root).Invoke();
+                }
+                return space;
+            }
             catch { space.Dispose(); throw; }
         }
 
         // Runs one of the functions of lib\: its parameters as names and values, true for a switch.
         public static Task<List<PSObject>> Call(string command, params object[] nameValue) { return Queue(command, true, nameValue); }
 
-        // Runs a script, which gets args in its param(). Never put a value in its text.
+        // Runs a script, which gets args in its param(). Never put a value in its text. (What it sets is gone afterwards.)
         public static Task<List<PSObject>> Script(string script, params object[] args) { return Queue(script, false, args); }
 
         static Task<List<PSObject>> Queue(string text, bool command, object[] args)
@@ -87,20 +99,21 @@ namespace UpdateWindowsApp
             using (PowerShell shell = PowerShell.Create())
             {
                 shell.Runspace = space;
+                // Inside a try: without one around it, an error that ends only its statement would go by, and what comes after
+                // it run on as if all were well.
                 if (command)
                 {
-                    shell.AddCommand(text);
-                    for (int i = 0; i + 1 < args.Length; i += 2) shell.AddParameter((string)args[i], args[i + 1]);
+                    var with = new Hashtable();
+                    for (int i = 0; i + 1 < args.Length; i += 2) with[args[i]] = args[i + 1];
+                    shell.AddScript("param($UwDo, $UwWith) try { & $UwDo @UwWith } catch { throw }", true).AddArgument(text).AddArgument(with);
                 }
-                else
-                {
-                    shell.AddScript(text, false);
-                    foreach (object a in args) shell.AddArgument(a);
-                }
+                else shell.AddScript("param($UwDo, $UwWith) $UwDo = [scriptblock]::Create($UwDo); try { & $UwDo @UwWith } catch { throw }", true).AddArgument(text).AddArgument(args);
                 using (stop.Register(delegate { shell.BeginStop(null, null); }))
                 {
                     try { return new List<PSObject>(shell.Invoke()); }
                     catch (PipelineStoppedException) { throw new OperationCanceledException(); }
+                    // In the words that $_ has.
+                    catch (RuntimeException e) { throw new EngineException(e.ErrorRecord == null ? e.Message : e.ErrorRecord.ToString(), e); }
                 }
             }
         }
