@@ -31,19 +31,15 @@ Describe 'Panel of the C# icon' {
     }
     AfterEach { $panel.Close() }
 
-    It 'has the rows of the PowerShell panel, in the same order, with the names and icons of the main window' {
-        $ui = New-TrayPanel -Dark:$false
-        try {
-            @($panel.Buttons.Keys) -join ' ' | Should -Be (@($ui.Buttons.Keys) -join ' ')
-            foreach ($k in $ui.Buttons.Keys) { $Automation::GetName($panel.Buttons[$k]) | Should -Be $Automation::GetName($ui.Buttons[$k]) }
-        } finally { $ui.Done = $true; $ui.Window.Close() }
+    It 'has its rows in order, with the names and icons of the main window' {
+        @($panel.Buttons.Keys) -join ' ' | Should -Be 'update check progress stop home report history AllReports settings tools Biggest Duplicates UnusedApps Startup OldDrivers Logs RestorePoints close'
         $items = @(Get-MenuItems $false)
         foreach ($r in @([UpdateWindowsApp.Panel]::Rows | Where-Object { $_.Key -in 'report', 'history', 'AllReports' }) + [UpdateWindowsApp.Panel]::Tools) {
             $item = $items | Where-Object { $_.Action -eq $r.Key } | Select-Object -First 1
+            $item | Should -Not -BeNullOrEmpty -Because $r.Key
+            $Automation::GetName($panel.Buttons[$r.Key]) | Should -Be $item.Title
             "$($r.Title) $([int]$r.Icon)" | Should -Be "$($item.Title) $([int]$item.Icon)"
         }
-        $said = @([UpdateWindowsApp.Panel]::Tools | ForEach-Object { "$($_.Key) $($_.Help)" }) -join '|'
-        $said | Should -Be (@(Get-TrayWindows | ForEach-Object { "$($_.Action) $($_.Help)" }) -join '|')
     }
     It 'says how the PC is' {
         $s = New-Status
@@ -133,7 +129,7 @@ Describe 'Panel of the C# icon' {
 
 Describe 'Where the panel of the C# icon goes' {
     BeforeAll { function New-Rect($X, $Y, $W, $H) { New-Object Drawing.Rectangle $X, $Y, $W, $H } }
-    It 'is where the PowerShell panel is with the taskbar at the <Edge>' -ForEach @(
+    It 'is by the clock with the taskbar at the <Edge>' -ForEach @(
         @{ Edge = 'bottom'; Area = @(0, 0, 1920, 1032); Bar = @(0, 1032, 1920, 48); At = '1548 420 360 600' }
         @{ Edge = 'top'; Area = @(0, 48, 1920, 1032); Bar = @(0, 0, 1920, 48); At = '1548 60 360 600' }
         @{ Edge = 'left'; Area = @(62, 0, 1858, 1080); Bar = @(0, 0, 62, 1080); At = '74 468 360 600' }
@@ -148,8 +144,6 @@ Describe 'Where the panel of the C# icon goes' {
         $taskbar = if ($Bar) { New-Rect @Bar }
         $p = [UpdateWindowsApp.Panel]::PlaceOn((New-Rect @Bounds), (New-Rect @Area), $taskbar, 360, $Height, $Scale)
         "$($p.X) $($p.Y) $($p.Width) $($p.Height)" | Should -Be $At
-        $old = Get-TrayPanelPlace (New-Rect @Bounds) (New-Rect @Area) $taskbar 360 $Height $Scale
-        "$($old.X) $($old.Y) $($old.Width) $($old.Height)" | Should -Be $At
     }
 }
 

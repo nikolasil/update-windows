@@ -5,9 +5,9 @@ What's new in each version, newest first. The release on GitHub shows its versio
 
 ## 1.8.0
 
-- **The icon by the clock takes about {MB} MB of memory instead of 160 MB**: it's a small program of its own now, no
-  longer PowerShell. It looks and works the same. (Opening its panel takes more, as before.) Windows may put the icon
-  behind the arrow by the clock, as it's a new program to it: drag it back once.
+- **The icon by the clock takes about 26 MB of memory instead of 160 MB**: it's a small program of its own now, no
+  longer PowerShell. It looks and works the same. Once you've opened its panel it's
+  about 60 MB. Windows may put the icon behind the arrow by the clock, as it's a new program to it: drag it back once.
 - **After an update the icon is the new version at once**, instead of within 20 seconds.
 
 ## 1.7.0

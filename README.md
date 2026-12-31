@@ -214,7 +214,7 @@ A double-click opens the last report. The panel has:
 
 It runs without admin rights; what needs them asks for them. The arrow keys, Tab and Enter work in it.
 
-The icon is `Update Windows.exe` itself, without PowerShell, so it needs little memory: about {MB} MB, and more once the
+The icon is `Update Windows.exe` itself, without PowerShell, so it needs little memory: about 26 MB, and more once the
 panel was opened. A copy without that program (one made with git) builds it when the icon first starts, with the
 compiler that comes with Windows, and again when its files changed.
 
