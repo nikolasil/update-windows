@@ -497,6 +497,82 @@ function Import-SettingsFile([string]$Path, [string]$MainPath) {
     @{ Values = $values; Problems = @($script:SettingProblems) }
 }
 
+# What the settings page (launcher\SettingsPage.cs) shows: @{ Settings (one for each, in the order of settings.psd1);
+# Base (settings.psd1's values); Current; Trouble (what's wrong with the files, or '') }.
+function Get-SettingsPageData([string]$Root) {
+    $main = Join-Path $Root 'settings.psd1'
+    $base = Read-Settings $main $null
+    $current = Read-Settings $main (Get-LocalSettingsPath $Root)
+    $problems = @($SettingProblems | Where-Object { $_ })
+    $trouble = if ($SettingsUnreadable) { "$SettingsUnreadable`n`nThe standard settings are shown here instead. Save keeps the old file next to the new one, as settings.local.psd1.broken- and the time." }
+               elseif ($problems.Count) { "Some settings were left out.`n`n$(($problems | ForEach-Object { "- $_" }) -join "`n")`n`nWhat is used instead is shown here." } else { '' }
+    $help = Get-SettingsHelp $main
+    $all = foreach ($name in $help.Keys) {
+        $kind = Get-SettingKind $name; $look = $SettingCards[$name]
+        $text = if ($look -and $look[3]) { $look[3] } else { "$($help[$name].Help)" }
+        if ($kind -eq 'list' -and $name -ne 'DisabledSteps') { $text = "$text One per line.".Trim() }
+        $range = if ($SettingRanges.ContainsKey($name)) { $SettingRanges[$name] } else { @(0, [int]::MaxValue) }
+        $words = $SettingChoiceTexts[$name]
+        @{
+            Name = $name; Section = $help[$name].Section; Kind = $kind; Title = Get-SettingTitle $name; Label = Get-SettingLabel $name
+            Icon = $(if ($look) { $look[0] } else { 0xE713 }); Unit = $(if ($look) { $look[2] }); Help = $text; FileHelp = $help[$name].Help; Min = $range[0]; Max = $range[1]
+            Choices = [string[]]@($SettingChoices[$name]); ChoiceTexts = [string[]]@($SettingChoices[$name] | ForEach-Object { if ($words -and $words[$_]) { $words[$_] } else { $_ } })
+        }
+    }
+    @{ Settings = @($all); Base = $base; Current = $current; Trouble = $trouble }
+}
+
+# What's wrong with the values typed there: name -> reason, in their order.
+function Get-SettingsPageProblems([Collections.IDictionary]$Values) {
+    $problems = [ordered]@{}
+    foreach ($name in $Values.Keys) {
+        $value = $Values[$name]
+        if ($why = Test-SettingValue $name $value) { $problems[$name] = if ($name -eq 'QuietHours') { 'needs two times like 22:00 and 07:00 (or switch it off)' } else { $why } }
+        elseif ($value -is [hashtable] -and $value.ContainsKey('')) { $problems[$name] = 'has minutes without a step' }
+        # (Only here: a list in a file isn't ignored for one bad line, or what it protects would be updated.)
+        elseif ($name -eq 'WindowsUpdateSkipKBs' -and ($bad = @($value | Where-Object { "$_".Trim() -and "$_" -notmatch '\d{6,8}' })).Count) { $problems[$name] = "has a line without an update's number, like KB5034441: $($bad[0])" }
+        elseif ($name -eq 'WingetExclude' -and ($bad = @($value | Where-Object { "$_".Trim() -match '\s' })).Count) { $problems[$name] = "needs the app's ID, like Mozilla.Firefox, not its name: $($bad[0])" }
+    }
+    $problems
+}
+
+# Writes the values changed there ($Unsaved: their names) over what the file says now: another page may have added to it
+# meanwhile, an app to leave alone, say. $Known: what the page read or saved last. Returns what the file has then.
+function Save-SettingsPageValues([string]$Root, [Collections.IDictionary]$Values, [string[]]$Unsaved, [Collections.IDictionary]$Known, [hashtable]$Base) {
+    $local = Get-LocalSettingsPath $Root
+    $write = [ordered]@{}
+    foreach ($k in $Values.Keys) { $write[$k] = $Values[$k] }
+    $now = Read-Settings (Join-Path $Root 'settings.psd1') $local
+    if (-not $SettingsUnreadable) {
+        foreach ($k in @($write.Keys)) {
+            if ($Unsaved -notcontains $k) { $write[$k] = $now[$k] }
+            elseif ($k -in 'KeepPackages', 'UnusedAppsIgnore') {
+                $new = @($now[$k] | Where-Object { @($Known[$k]) -notcontains $_ })
+                $write[$k] = [string[]]@(@($write[$k]) + $new | Where-Object { $_ } | Select-Object -Unique)
+            }
+        }
+    }
+    [void](Save-LocalSettings $local $write $Base)
+    $write
+}
+
+# Puts the values that differ from $Base in a file for another PC; returns their names.
+function Export-SettingsPageValues([string]$Path, [Collections.IDictionary]$Values, [hashtable]$Base) {
+    Save-LocalSettings $Path $Values $Base @(
+        "# Update Windows settings exported from $env:COMPUTERNAME on $(Get-Date -Format 'yyyy-MM-dd')."
+        '# Import them in the settings (Import...), or copy this file to settings.local.psd1.')
+}
+
+# Has the schedule follow the saved settings; that needs admin rights, which Windows asks for if need be.
+function Update-ScheduleFromSettings([string]$Root) {
+    $script = Join-Path $Root 'update.ps1'
+    if (Test-IsAdmin) { Register-UpdateTask $script (Read-Settings (Join-Path $Root 'settings.psd1') (Get-LocalSettingsPath $Root)) }
+    else { Restart-Elevated $script @{ Schedule = $true; Windowed = $true } }
+}
+
+# What "Clean up now" would delete with the saved settings, to ask before it does.
+function Get-SavedCleanupQuestion([string]$Root) { Get-CleanupQuestion (Read-Settings (Join-Path $Root 'settings.psd1') (Get-LocalSettingsPath $Root)) }
+
 # ----- A run in a window -----
 
 # Starts update.ps1 with $Options in a hidden PowerShell; returns the process.
