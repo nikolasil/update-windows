@@ -286,7 +286,7 @@ namespace UpdateWindowsApp
                 new Thread(delegate() { while (signal.WaitOne()) PostMessage(window, Told, IntPtr.Zero, IntPtr.Zero); }, 65536) { IsBackground = true }.Start();
             }
 
-            protected override void WndProc(ref Message m)
+            protected override void WndProc(ref System.Windows.Forms.Message m)
             {
                 if (m.Msg == Told) { Look(true); return; }
                 if (m.Msg == EndSession && m.WParam != IntPtr.Zero) Application.ExitThread();
