@@ -1356,6 +1356,38 @@ Describe 'Old driver versions' {
     }
 }
 
+Describe 'Disk cleanup' {
+    BeforeAll {
+        $junk = Join-Path $TestTemp 'junk'; $logs = Join-Path $TestTemp 'junk-logs'
+        New-Item -ItemType Directory -Force $junk | Out-Null
+        foreach ($n in 'old', 'new') { [IO.File]::WriteAllBytes("$junk\$n.tmp", (New-Object byte[] 2MB)) }
+        [IO.File]::SetCreationTime("$junk\old.tmp", (Get-Date).AddDays(-30)); [IO.File]::SetLastWriteTime("$junk\old.tmp", (Get-Date).AddDays(-30))
+        # Only that folder; nothing else of this PC.
+        Mock Get-CleanupPaths { [ordered]@{ 'Temp files' = @($junk) } }
+        Mock Get-Command { } -ParameterFilter { "$Name" -eq 'Delete-DeliveryOptimizationCache' }
+        Mock Test-RestartPending { $true }
+        $vars = @{ Settings = (New-TestSettings @{ TempFileAgeDays = 7; RecycleBinAgeDays = 0; ClearPackageCaches = $false }); LogRoot = $logs }
+    }
+    It 'deletes what is old, and keeps one record of it from the start to the end' {
+        if ("$(@((Get-CleanupPaths).Values | ForEach-Object { $_ }) -join '|')" -ne $junk -or (Get-Command Delete-DeliveryOptimizationCache) -or -not (Test-RestartPending)) { throw 'This would clean the PC itself.' }
+        Mock Save-CleanupRecord { $global:summaries += $Summary; Write-FileSafely "$logs\record.txt" @(Format-CleanupRecord $Items $Summary); "$logs\record.txt" }
+        New-Item -ItemType Directory -Force $logs | Out-Null
+        $global:summaries = @()
+        try {
+            $r = Invoke-StepBody (Get-TestStep 'Disk cleanup') $vars
+            $global:summaries[0] | Should -BeLike 'Not finished*'   # before anything goes
+            $global:summaries[-1] | Should -BeLike 'Freed about *'
+        } finally { Remove-Variable summaries -Scope Global }
+        $r.Output | Should -Contain "Removed $(Format-Size 2MB) of temp files older than 7 days."
+        $r.Note | Should -BeLike 'freed about *'
+        Test-Path -LiteralPath "$junk\old.tmp" | Should -BeFalse
+        Test-Path -LiteralPath "$junk\new.tmp" | Should -BeTrue
+        $text = @(Get-Content -LiteralPath "$logs\record.txt")
+        $text | Should -Contain "Temp files: 1 item(s), $(Format-Size 2MB)"
+        $text[-1] | Should -BeLike '*\junk\old.tmp'
+    }
+}
+
 Describe 'Duplicate files' {
     BeforeAll {
         $step = Get-TestStep 'Duplicate files'
