@@ -280,6 +280,12 @@ function Select-StillInstalledApps([hashtable]$State) {
     if ($gone.Count) { Remove-AppsFromUnusedState $State $gone } else { $State }
 }
 
+# Whether an uninstaller that has closed ($Id: its process) goes on in a copy of itself: one it started is there, and so is
+# the app still.
+function Test-UninstallGoesOn($App, [int]$Id) {
+    [bool]((Get-CurrentUninstall $App) -and @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$Id" -ErrorAction SilentlyContinue).Count)
+}
+
 # Every HTML page in the logs folder, newest first in each group: @{ Path; Group; Title; Result; Sort }.
 # $History: history.csv rows, for how each run went. A page of a kind not known here is listed too.
 function Get-ReportPages([string]$LogRoot, $History) {
