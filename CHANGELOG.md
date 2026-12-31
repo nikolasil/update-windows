@@ -16,7 +16,10 @@ What's new in each version, newest first. The release on GitHub shows its versio
 - **Faster on an SSD**: measuring folders takes about a third of the time, and deleting old temp files less than half. After a big
   cleanup, writing down what was removed takes under a second, and no longer close to a GB of memory.
 - The run's window says it's done as soon as the report is there, and History shows how long a run really took.
-- Windows updates that only wait for a restart are said as such, and their errors come in plain words.
+- Windows updates that only wait for a restart are said as such, and their errors come in plain words. When Windows is
+  installing something itself, the run waits for it, up to 10 minutes.
+- **The cleanup checks each file's own dates right before deleting it.** In rare cases it could delete a new temp file.
+- "Stop the run" says how many steps it stops.
 - A cleanup that is stopped halfway leaves a list of what it had removed.
 - Duplicate files over 2 GB are found too: they were skipped without a word. Folder sizes count files with very long paths.
 
