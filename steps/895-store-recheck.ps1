@@ -1,6 +1,7 @@
 # The Store apps the "Microsoft Store apps" step left waiting for the Store (winget can't update
 # them here): near the end of the run, asks the Store to look again and says which caught up. One
 # that has waited StoreWaitWarnDays or more gets a warning: the Store's own scan isn't getting to it.
+# When that step ran just before and everything has waited for days already, its list is the answer.
 @{
     Name     = 'Store apps, second look'
     Requires = 'winget'
@@ -9,30 +10,40 @@
         $waiting = @(Get-StepState 'store-waiting' | ForEach-Object { $_ } | Where-Object { $_ })   # (a saved list comes back as one item)
         if (-not $waiting.Count) { Set-StepNote 'nothing waiting for the Store'; return }
         Write-Host "Waiting for the Store since earlier: $(($waiting | ForEach-Object { $_.Name }) -join ', ')"
-        try {
-            $r = Get-CimInstance -Namespace 'root\cimv2\mdm\dmmap' -ClassName 'MDM_EnterpriseModernAppManagement_AppManagement01' -ErrorAction Stop |
-                Invoke-CimMethod -MethodName UpdateScanMethod -ErrorAction Stop
-            if ($r.ReturnValue -eq 0) { Write-Host 'Asked the Store to look for updates again.' }
-        } catch { Write-Host "Couldn't ask the Store to look again ($_)." }
-
-        # Give it up to two minutes, for apps waiting since today. One that has waited for days doesn't move in two
-        # minutes: a look is enough.
+        # Give the Store up to two minutes since that step asked it, for apps waiting since today. One that has waited for
+        # days doesn't move in two minutes: a look is enough, and that step had one.
         $today = (Get-Date).ToString('yyyy-MM-dd')
         $ids = @($waiting | ForEach-Object { "$($_.Id)" })
-        for ($i = 0; $i -lt 5; $i++) {
-            if ($i) { Start-Sleep -Seconds 30 }
-            $listed = @(Get-WingetUpgrades '--source', 'msstore')
-            $problem = Get-WingetListProblem $listed $LASTEXITCODE
-            if ($problem) {   # not the same as nothing waiting
+        $age = if ($Results -and $Results.'Microsoft Store apps') {
+            ([datetime]::UtcNow - (Get-Item -LiteralPath (Join-Path $LogRoot 'state\store-waiting.json')).LastWriteTimeUtc).TotalSeconds
+        }
+        $justSeen = $null -ne $age -and $age -ge 0 -and $age -lt 3600
+        if ($justSeen -and -not @($waiting | Where-Object { $_.Since -eq $today }).Count) {
+            Write-Host 'The Store apps step looked a moment ago.'
+            $behind = $waiting
+        } else {
+            try {
+                $r = Get-CimInstance -Namespace 'root\cimv2\mdm\dmmap' -ClassName 'MDM_EnterpriseModernAppManagement_AppManagement01' -ErrorAction Stop |
+                    Invoke-CimMethod -MethodName UpdateScanMethod -ErrorAction Stop
+                if ($r.ReturnValue -eq 0) { Write-Host 'Asked the Store to look for updates again.' }
+            } catch { Write-Host "Couldn't ask the Store to look again ($_)." }
+
+            $waits = [math]::Ceiling([math]::Max(0, 120 - $(if ($justSeen) { $age } else { 0 })) / 15)
+            for ($i = 0; $i -le $waits; $i++) {
+                if ($i) { Start-Sleep -Seconds 15 }
+                $listed = @(Get-WingetUpgrades '--source', 'msstore')
+                $problem = Get-WingetListProblem $listed $LASTEXITCODE
+                if ($problem) {   # not the same as nothing waiting
+                    $global:LASTEXITCODE = 0
+                    Write-Host "Couldn't see which still wait: $problem. The next run looks again."
+                    Set-StepNote "couldn't look: $problem"
+                    return
+                }
+                $behind = @(ConvertFrom-WingetTable $listed |
+                    Where-Object { $ids -contains "$($_.Id)" })
                 $global:LASTEXITCODE = 0
-                Write-Host "Couldn't see which still wait: $problem. The next run looks again."
-                Set-StepNote "couldn't look: $problem"
-                return
+                if (-not @(Merge-StoreWaiting $waiting $behind | Where-Object { $_.Since -eq $today }).Count) { break }
             }
-            $behind = @(ConvertFrom-WingetTable $listed |
-                Where-Object { $ids -contains "$($_.Id)" })
-            $global:LASTEXITCODE = 0
-            if (-not @(Merge-StoreWaiting $waiting $behind | Where-Object { $_.Since -eq $today }).Count) { break }
         }
 
         $still = @(Merge-StoreWaiting $waiting $behind)

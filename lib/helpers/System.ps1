@@ -73,28 +73,148 @@ function Get-BackupFindings([hashtable]$State, [int]$MaxAgeDays, [datetime]$Now 
     @{ Lines = $lines; Warning = $warning }
 }
 
-# ----- Optional updates (steps\832-optional-updates.ps1) -----
+# ----- Windows Update (steps\030-windows-update.ps1, steps\832-optional-updates.ps1) -----
 
-# The updates Windows Update offers but hasn't installed: Title, Kind ('driver' or 'software'),
-# Optional (Windows only installs it when you ask), Bytes.
-function Get-WaitingUpdates {
-    $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
-    $result = $searcher.Search('IsInstalled=0 and IsHidden=0')
-    @(foreach ($u in @($result.Updates)) {
-        [pscustomobject]@{ Title = "$($u.Title)"; Kind = $(if ($u.Type -eq 2) { 'driver' } else { 'software' }); Optional = [bool]$u.BrowseOnly; Bytes = [double]$u.MaxDownloadSize }
+# Asks Windows Update, from the server this PC uses for it (Microsoft's, or the one a company set), for everything that isn't
+# installed: @{ Session; Updates }. Each update: Id, Title, KBs (numbers), Kind ('driver' or 'software'), Optional (Windows
+# only installs it when you ask), Bytes, Restart (installed, but for a restart), Update (Windows' own object). It takes
+# half a minute, and two at once only wait for each other.
+function Find-WindowsUpdates {
+    try {
+        $session = New-Object -ComObject Microsoft.Update.Session
+        $result = $session.CreateUpdateSearcher().Search('IsInstalled=0 and IsHidden=0')
+    } catch {
+        $code = Get-WindowsErrorCode $_.Exception
+        throw "Windows Update couldn't look for updates: $(Format-UpdateError $code "$($_.Exception.Message)".Trim())"
+    }
+    if ($result.ResultCode -in 4, 5) { throw "Windows Update couldn't look for updates: it stopped halfway." }
+    if ($result.ResultCode -eq 3) { Write-Host 'Windows Update could only look at part of the updates this time.' }
+    @{
+        Session = $session
+        Updates = @(foreach ($u in @($result.Updates)) {
+            [pscustomobject]@{
+                Id = "$($u.Identity.UpdateID)"; Title = "$($u.Title)"; KBs = @($u.KBArticleIDs | ForEach-Object { "$_" })
+                Kind = $(if ($u.Type -eq 2) { 'driver' } else { 'software' }); Optional = [bool]$u.BrowseOnly; Bytes = [double]$u.MaxDownloadSize
+                Restart = [bool]$u.RebootRequired; Update = $u
+            }
+        })
+    }
+}
+
+# Those of $Updates that a run installs: not the optional ones, nor what the settings leave out ($Filter: Get-WindowsUpdateFilter).
+function Select-UpdatesToInstall($Updates, [hashtable]$Filter) {
+    @(foreach ($u in @($Updates | Where-Object { $_ })) {
+        if ($u.Optional -or $u.Restart) { continue }
+        if ($Filter.UpdateType -eq 'Software' -and $u.Kind -eq 'driver') { continue }
+        $kbs = @($u.KBs) + @([regex]::Matches($u.Title, 'KB(\d{6,8})') | ForEach-Object { $_.Groups[1].Value })
+        if (@($Filter.NotKBArticleID | Where-Object { $_ -and $kbs -contains $_ }).Count) { continue }
+        $u
     })
+}
+
+# Whether it is Defender's virus definitions, which come several times a day.
+function Test-VirusDefinitions($Update) { "KB$(@($Update.KBs) -join ' KB') $($Update.Title)" -match 'KB2267602' }
+
+# Downloads and installs one update (from Find-WindowsUpdates): @{ Result ('Installed', 'InstalledWithErrors', 'Failed', 'Aborted',
+# 'NotStarted', or 'NotNeeded': it came another way meanwhile); Code (like 0x800F0922, when it failed); Restart; Threw (Windows
+# Update refused to start) }. One at a time, as some can't be installed together with others. Never restarts.
+function Install-FoundUpdate($Session, $Found) {
+    $u = $Found.Update
+    $r = @{ Result = 'Failed'; Code = $null; Restart = $false; Threw = $false }
+    $names = @{ 0 = 'NotStarted'; 1 = 'NotStarted'; 2 = 'Installed'; 3 = 'InstalledWithErrors'; 4 = 'Failed'; 5 = 'Aborted' }
+    try {
+        if (-not $u.EulaAccepted) { $u.AcceptEula() }
+        $one = New-Object -ComObject Microsoft.Update.UpdateColl
+        [void]$one.Add($u)
+        $done = $null
+        if (-not $u.IsDownloaded) {
+            $downloader = $Session.CreateUpdateDownloader()
+            $downloader.Updates = $one
+            $done = $downloader.Download()
+        }
+        if (-not $done -or $done.ResultCode -in 2, 3) {
+            $installer = $Session.CreateUpdateInstaller()
+            $installer.Updates = $one
+            $done = $installer.Install()
+            $r.Restart = [bool]$done.RebootRequired
+        }
+        $r.Result = $names[[int]$done.ResultCode]
+        if ($r.Result -ne 'Installed') {
+            $code = [int]$done.GetUpdateResult(0).HResult
+            if (-not $code) { $code = [int]$done.HResult }
+            if ($code) { $r.Code = '0x' + $code.ToString('X8') }
+        }
+    } catch {
+        $r.Result = 'Failed'; $r.Threw = $true
+        $r.Code = Get-WindowsErrorCode $_.Exception
+        if (-not $r.Code) { $r.Code = "$($_.Exception.Message)".Trim() }
+    }
+    # Defender also gets its definitions by itself: there before we were.
+    if ($r.Result -eq 'Failed' -and $r.Code -in '0x80240017', '0x80240024' -and (Test-VirusDefinitions $Found)) { $r.Result = 'NotNeeded' }
+    $r
+}
+
+# The code of the Windows error behind an exception, like 0x8024402C, or $null when it isn't one.
+function Get-WindowsErrorCode($Exception) {
+    for ($e = $Exception; $e; $e = $e.InnerException) {
+        if ($e -is [Runtime.InteropServices.COMException] -or $e -is [UnauthorizedAccessException]) { return '0x' + ([int]$e.HResult).ToString('X8') }
+    }
+}
+
+# An error of Windows Update in words, with its code. $Text: what Windows said, for a code without words here.
+function Format-UpdateError([string]$Code, [string]$Text) {
+    $hint = Get-UpdateErrorHint $Code
+    if ($hint -and $Code) { "$hint (error $Code)" } elseif ($Code -and $Text -and $Text -notlike "*$Code*") { "$Text (error $Code)" } elseif ($Text) { $Text } else { "error $Code" }
+}
+
+# Keeps what the Windows Update step left ($Updates), so that 'Optional updates' doesn't have to look again.
+function Save-WaitingUpdates($Updates) {
+    try {
+        Save-StepState 'waiting-updates' ([ordered]@{
+            When = (Get-Date).ToUniversalTime().ToString('o'); Drivers = Get-DriverStamp
+            Updates = @($Updates | Where-Object { $_ } | Select-Object Title, Kind, Optional, Bytes)
+        })
+    } catch { Write-Host "Couldn't keep the list of updates: $_" }
+}
+
+# Throws that list away: while the Windows Update step runs, and after it installed something that changes what Windows offers.
+function Clear-WaitingUpdates { Remove-Item -LiteralPath (Join-Path $LogRoot 'state\waiting-updates.json') -Force -ErrorAction SilentlyContinue }
+
+# That list, @{ When; Updates }, or $null when it doesn't count (any more): not of this run ($Results: the steps that ran), too
+# old, or drivers or updates were installed since.
+function Get-SavedWaitingUpdates($Results) {
+    if (-not $Results -or -not $Results.'Windows Update') { return }
+    $saved = Get-StepState 'waiting-updates'
+    if (-not $saved -or -not $saved.When) { return }
+    try {
+        $when = ([datetime]$saved.When).ToUniversalTime()
+        $age = ([datetime]::UtcNow - $when).TotalHours
+        if ($age -lt 0 -or $age -gt 12 -or "$($saved.Drivers)" -ne (Get-DriverStamp)) { return }
+        # (The Store's apps are in Windows Update's history too, and virus definitions change nothing here.)
+        $since = @(Get-WindowsUpdateHistory 30 | Where-Object { $_.Date.ToUniversalTime() -gt $when -and -not $_.Store -and $_.ResultCode -in 2, 3 -and $_.Title -notmatch 'KB2267602' })
+        if ($since.Count) { return }
+    } catch { return }
+    @{ When = $when.ToLocalTime(); Updates = @($saved.Updates | Where-Object { $_ }) }
+}
+
+# The updates Windows Update offers but hasn't installed: Title, Kind, Optional, Bytes. From the Windows Update step's
+# list when that still counts, else it looks itself.
+function Get-WaitingUpdates($Results) {
+    $saved = Get-SavedWaitingUpdates $Results
+    if ($saved) { return $saved.Updates }
+    @((Find-WindowsUpdates).Updates | Where-Object { -not $_.Restart } | Select-Object Title, Kind, Optional, Bytes)
 }
 
 # ----- Failing Windows updates (steps\830-windows-status.ps1) -----
 
 # Windows Update's history of installs, newest first: Date, Title, ResultCode (2 = succeeded,
-# 3 = succeeded with errors, 4 = failed, 5 = cancelled), HResult.
+# 3 = succeeded with errors, 4 = failed, 5 = cancelled), HResult, Store (an app of the Microsoft Store).
 function Get-WindowsUpdateHistory([int]$Max = 300) {
     $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
     $count = $searcher.GetTotalHistoryCount()
     if (-not $count) { return @() }
     @($searcher.QueryHistory(0, [math]::Min($count, $Max)) | Where-Object { $_.Operation -eq 1 -and $_.Title } | ForEach-Object {
-        [pscustomobject]@{ Date = $_.Date.ToLocalTime(); Title = $_.Title; ResultCode = [int]$_.ResultCode; HResult = [int]$_.HResult }
+        [pscustomobject]@{ Date = $_.Date.ToLocalTime(); Title = $_.Title; ResultCode = [int]$_.ResultCode; HResult = [int]$_.HResult; Store = "$($_.ServiceID)" -eq '855e8a7c-ecb4-4ca3-b045-1dfa50104289' }
     })
 }
 
@@ -131,6 +251,11 @@ function Get-UpdateErrorHint([string]$Code) {
         '0X800F0922' { return 'Often too little space on the hidden System Reserved partition, or no connection to Microsoft during the install.' }
         '0X80070070' { return 'Not enough free disk space.' }
         { $_ -in '0X80240034', '0X80070002', '0X80070003' } { return 'The download was incomplete: clearing Windows Update''s download folder (the Disk cleanup step does) usually helps.' }
+        { $_ -in '0X80240016', '0X80240044' } { return 'Another installation is going on, or Windows waits for a restart first.' }
+        '0X80070422' { return 'The Windows Update service is switched off on this PC.' }
+        '0X8024002E' { return "This PC's updates are managed by a company or school, which doesn't allow it." }
+        { $_ -in '0X80240438', '0X8024402C', '0X80072EE2', '0X80072EE7', '0X80072EFD', '0X80072EFE' } { return "No connection to Microsoft's update server." }
+        '0X80070005' { return 'Windows refused: this needs administrator rights.' }
     }
     $null
 }

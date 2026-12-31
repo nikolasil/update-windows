@@ -11,7 +11,7 @@
     When    = { $Settings.DriverBackupsToKeep -gt 0 }
     Run     = {
         $root = Join-Path $LogRoot 'Driver backups'
-        $installed = @(Get-WindowsDriver -Online -ErrorAction Stop)
+        $installed = @(Get-ThirdPartyDrivers)
         $drivers = @($installed | ForEach-Object { "$($_.ProviderName) | $($_.ClassName) | $(Split-Path $_.OriginalFileName -Leaf) | $($_.Version)" } | Sort-Object)
 
         # Interrupted backups (no drivers.txt) go first: their space may be needed for this one.
