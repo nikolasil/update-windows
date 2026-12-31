@@ -122,8 +122,8 @@ function Test-MorningSummaryWanted([string]$Mode, [hashtable]$Summary) {
     switch ($Mode) { 'always' { $true } 'changes' { [bool]$Summary.News } default { $false } }
 }
 
-# After a scheduled run: if nobody is at the PC and the summary is wanted, saves it and starts a
-# hidden "update.ps1 -MorningSummary" that shows it once someone is back.
+# After a scheduled run: if nobody is at the PC and the summary is wanted, saves it and starts what shows it once
+# someone is back: "Update Windows.exe" -MorningSummary, or without that program a hidden update.ps1 -MorningSummary.
 function Request-MorningSummary([hashtable]$Summary, [string]$ReportPath, [string]$ScriptPath) {
     if (-not $Run.Unattended -or -not (Test-MorningSummaryWanted "$($Run.Settings.MorningSummary)" $Summary)) { return }
     # Someone is here and saw the notification - unless it was held back for the quiet hours.
@@ -133,95 +133,11 @@ function Request-MorningSummary([hashtable]$Summary, [string]$ReportPath, [strin
     New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
     @{ Run = $Run.Started.ToString('o'); Title = $Summary.Title; Lines = @($Summary.Lines); ReportPath = $ReportPath } |
         ConvertTo-Json | Set-Content -LiteralPath $path -Encoding UTF8
-    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -MorningSummary"
+    # "Update Windows.exe" waits with little memory (launcher\MorningSummary.cs). Started from here it's the same account, and
+    # administrator as the run is.
+    $root = Split-Path $ScriptPath
+    $exe = Join-Path $root $LauncherName
+    if (Test-TrayProgram $exe) { Start-Process $exe -ArgumentList '-MorningSummary' -WorkingDirectory $root }
+    else { Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$ScriptPath`" -MorningSummary" }
     Write-Host 'The results will be shown again when someone is back at the PC.'
-}
-
-# update.ps1 -MorningSummary: waits (up to 8 days: longer than from one weekly run to the next) until the keyboard or mouse is used, then shows
-# the saved summary - unless a newer run replaced it meanwhile (its own waiter shows that one).
-function Show-MorningSummaryWhenBack([int]$CheckSeconds = 20) {
-    $path = Get-MorningSummaryPath
-    if (-not (Test-Path -LiteralPath $path)) { return }
-    $id = (Get-Content -LiteralPath $path -Raw | ConvertFrom-Json).Run
-    $began = Get-Date
-    $until = $began.AddDays(8)
-    while ((Get-Date) -lt $until) {
-        $idle = Get-IdleMinutes
-        # A newer run has its own waiter: no need for two.
-        $now = try { (Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json).Run } catch { $null }
-        if ($now -ne $id) { return }
-        # Not in the quiet hours, even if the PC is used then.
-        # Nor on top of a game, a presentation or a call. (A microphone can stay marked as used for good after a crash:
-        # that counts for two hours.)
-        if ($null -ne $idle -and $idle -lt 1 -and -not (Test-QuietHours "$($Run.Settings.QuietHours)") -and (Get-UserNotificationState) -notin 2, 3, 4 -and
-            -not (((Get-Date) - $began).TotalHours -lt 2 -and (Get-AppUsingMicOrCamera))) { break }
-        Start-Sleep -Seconds $CheckSeconds
-    }
-    if (-not (Test-Path -LiteralPath $path)) { return }
-    $saved = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-    if ($saved.Run -ne $id -or (Get-Date) -ge $until) { return }
-    Remove-Item -LiteralPath $path -Force
-    Show-MorningSummaryWindow $saved.Title @($saved.Lines) $saved.ReportPath
-}
-
-# The morning summary: @{ Window; Head; Lines (a panel, one row per line); OpenButton ($null without a
-# report); CloseButton }. $Lines: as New-MorningSummary makes them ('FAILED  step: why', 'Warning  ...',
-# '' before 'Updated (3):', and '  name: 1.0 -> 1.1').
-function New-MorningSummaryWindow([string]$Title, [string[]]$Lines, [string]$ReportPath, [switch]$Dark = (Test-DarkMode)) {
-    $ui = New-UiWindow -Title 'Update Windows' -Width 600 -Fixed -Dark:$Dark -Xaml @'
-<Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <Border Background="{DynamicResource Card}"><DockPanel Margin="24,20,8,20">
-    <TextBlock x:Name="Head" DockPanel.Dock="Top" FontSize="20" FontWeight="SemiBold" LineHeight="26" TextWrapping="Wrap" Margin="0,-3,16,4"/>
-    <TextBlock x:Name="Lead" DockPanel.Dock="Top" Margin="0,0,16,14"/>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="420"><StackPanel x:Name="Lines" Margin="0,0,16,0"/></ScrollViewer>
-  </DockPanel></Border>
-  <Border Grid.Row="1" Style="{StaticResource BarBorder}"><StackPanel x:Name="Bar" Orientation="Horizontal" HorizontalAlignment="Right" Margin="24,16"/></Border>
-</Grid>
-'@
-    foreach ($n in 'Head', 'Lead', 'Lines', 'Bar') { $ui[$n] = $ui.Window.FindName($n) }
-    $ui.Head.Text = $Title
-    $ui.Lead.Style = Get-UiStyle 'Caption'
-    $ui.Lead.Text = $(if ($Title -notlike "Updates didn't run*") { 'This is what the scheduled run did. ' }) + $(if (@($Lines | Where-Object { $_ -like 'FAILED *' }).Count) { 'The next run tries again what failed; the report says why it did. ' }) +
-                    'The settings (Morning summary) can turn this message off.'
-    foreach ($line in $Lines) {
-        $kind = if ($line -match '^FAILED\s+(.+)$') { 0xEA39, 'Bad' } elseif ($line -match '^Warning\s+(.+)$') { 0xE7BA, 'Warning' } elseif ($line -match '^(Restart the PC .+)$') { 0xE777, 'Accent' }
-        $words = if ($kind) { $Matches[1] -creplace ': FAILED\b', ': failed' } else { "$line".Trim() }
-        # '  Git: 1.0 -> 1.1', and 'new' or 'removed' for one of them.
-        if (-not $kind -and $line -match '^\s+\S') { $words = $words -replace ': new -> (.+)$', ' $1 (new)' -replace ': (.+) -> removed$', ' $1 (removed)' -replace ' -> ', " $([char]0x2192) " }
-        $text = New-UiText $words
-        $text.TextWrapping = 'Wrap'; $text.LineHeight = 20
-        if ($kind) {
-            $row = New-Object Windows.Controls.DockPanel
-            $row.Margin = '0,0,0,6'
-            $mark = New-UiText ([string][char]$kind[0]) 'Icon' $kind[1]
-            $mark.VerticalAlignment = 'Top'; $mark.Margin = '0,2,12,0'
-            # The icon alone says nothing to a screen reader.
-            [Windows.Automation.AutomationProperties]::SetName($text, "$(if ($kind[1] -eq 'Bad') { 'Failed: ' } elseif ($kind[1] -eq 'Warning') { 'Warning: ' })$($text.Text)")
-            [void]$row.Children.Add($mark); [void]$row.Children.Add($text)
-            [void]$ui.Lines.Children.Add($row)
-        } else {
-            if ($line -match '^\s+\S') { Set-UiColor $text 'Foreground' 'Text2' }
-            elseif ($line -match '^Updated \(') { $text.FontWeight = 'SemiBold'; $text.Margin = '0,6,0,4' }
-            elseif (-not $line) { continue }
-            [void]$ui.Lines.Children.Add($text)
-        }
-    }
-    if ($ReportPath -and (Test-Path -LiteralPath $ReportPath)) {
-        $ui.OpenButton = New-UiButton 'Open the report' 'AccentButton'
-        $ui.OpenButton.Tag = $ReportPath
-        Add-UiHandler $ui.OpenButton 'Click' { param($Source) Open-Report $Source.Tag; (Get-UiRoot $Source).Window.Close() } 'Morning summary'
-        [void]$ui.Bar.Children.Add($ui.OpenButton)
-    }
-    $ui.CloseButton = New-UiButton 'Close'
-    $ui.CloseButton.IsCancel = $true; $ui.CloseButton.MinWidth = 88; $ui.CloseButton.Margin = '8,0,0,0'
-    [void]$ui.Bar.Children.Add($ui.CloseButton)
-    $ui.CopyText = (@($Title, '') + $Lines) -join "`r`n"
-    Add-UiCopyKey $ui
-    $ui
-}
-
-function Show-MorningSummaryWindow([string]$Title, [string[]]$Lines, [string]$ReportPath) {
-    $ui = New-MorningSummaryWindow $Title $Lines $ReportPath
-    $ui.Window.Topmost = $true
-    [void](Show-UiWindow $ui)
 }

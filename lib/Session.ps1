@@ -68,12 +68,8 @@ function Start-App([string]$Root, [string[]]$Options) {
 # Opens a file, shortcut or address the way a double-click does. From an administrator's window, what it starts
 # would be administrator too; the desktop (explorer.exe) starts it as you.
 function Open-AsUser([string]$Path) {
-    if (Test-IsAdmin) { Start-Process explorer.exe -ArgumentList "`"$Path`"" } else { Start-Process $Path }
+    if (Test-IsAdmin) { Start-Process "$env:SystemRoot\explorer.exe" -ArgumentList "`"$Path`"" } else { Start-Process $Path }
 }
-
-# Opens a page this tool wrote. Only a page: where it is comes from files that any program of yours can change, and
-# this window may be running as administrator.
-function Open-Report([string]$Path) { if ($Path -match '\.html?$' -and (Test-Path -LiteralPath $Path)) { Open-AsUser $Path } }
 
 # After an update (the installer runs update.ps1 -AfterInstall): what an older version set up for this copy starts
 # it the way this version does. Only what is there; nothing new is added.
@@ -95,17 +91,20 @@ function Update-OwnSetup([string]$Root) {
         $path = (Get-ShortcutPaths)[$which]
         if (Test-OwnShortcut $path $Root) { Set-Shortcut $which $Root -NoStart }
     }
+    Send-TrayLook $Root
 }
 
-# For the windows' and the tray icon's timers: an error there would show .NET's error box and stop
-# the window (or the tray icon) from working. They catch it and write it here instead:
-# update-logs\window-errors.log, with where it happened. Never fails itself.
-function Write-WindowError([string]$Where, $ErrorRecord) {
-    try {
-        $text = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Where`: $ErrorRecord`r`n$($ErrorRecord.ScriptStackTrace)`r`n$($ErrorRecord.InvocationInfo.PositionMessage)`r`n`r`n"
-        [void][IO.Directory]::CreateDirectory($Run.LogRoot)
-        [IO.File]::AppendAllText([IO.Path]::Combine($Run.LogRoot, 'window-errors.log'), $text, [Text.Encoding]::UTF8)
-    } catch { }
+# Tells this copy's running icons by the clock, also those of others signed in, that the version changed: they start
+# again as the new one (each as who it is, never as administrator because this is), and the installer can delete the
+# old program (CurStepChanged in installer\setup.iss). One that doesn't hear it notices within 20 seconds.
+function Send-TrayLook([string]$Root) {
+    foreach ($p in Get-ScriptProcesses (Join-Path $Root 'update.ps1')) {
+        if ($p.Name -ne $LauncherName -or "$($p.CommandLine)" -match ' -MorningSummary\b') { continue }   # (a waiting summary looks for itself)
+        try {
+            $signal = [Threading.EventWaitHandle]::OpenExisting("Global\UpdateWindowsTray-$($p.ProcessId)", [Security.AccessControl.EventWaitHandleRights]::Modify)   # SignalName in launcher\Tray.cs
+            [void]$signal.Set(); $signal.Dispose()
+        } catch { Write-Host "The icon by the clock (process $($p.ProcessId)) wasn't told: $_" }
+    }
 }
 
 # "-Only a,b" can arrive as one string through update.cmd, so split on commas.
@@ -581,12 +580,16 @@ function Test-EventSource([string]$Source) {
     try { [Diagnostics.EventLog]::SourceExists($Source) } catch { $false }
 }
 
-# The running copies of this script that stay open: the tray icon and the morning summary's waiter, and with
-# -Windows its windows.
+# The running copies of this script that stay open: the tray icon and the morning summary's waiter ("Update
+# Windows.exe", or of older versions a powershell.exe), and with -Windows its windows, and whatever else its program does.
 function Get-ScriptProcesses([string]$ScriptPath, [switch]$Windows) {
     $which = if ($Windows) { ' -(Tray|MorningSummary|Window|Menu|Settings|EditSettings)\b' } else { ' -(Tray|MorningSummary)\b' }
-    @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
-        $_.ProcessId -ne $PID -and "$($_.CommandLine)".IndexOf($ScriptPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and "$($_.CommandLine)" -match $which
+    $exe = Join-Path (Split-Path $ScriptPath) $LauncherName
+    @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = '$LauncherName'" -ErrorAction SilentlyContinue | Where-Object {
+        if ($_.ProcessId -eq $PID) { return $false }
+        # (Windows keeps saying the path it was started from, also when an update has moved the file.)
+        if ($_.Name -eq $LauncherName) { return ($_.ExecutablePath -eq $exe -or "$($_.CommandLine)".IndexOf($exe, [StringComparison]::OrdinalIgnoreCase) -ge 0) -and ($Windows -or "$($_.CommandLine)" -match $which) }
+        "$($_.CommandLine)".IndexOf($ScriptPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and "$($_.CommandLine)" -match $which
     })
 }
 
@@ -621,7 +624,8 @@ function Remove-UninstallItem($Item) {
     try {
         switch ($Item.Kind) {
             'Task' { [void](Unregister-UpdateTask) }
-            'Process' { Stop-Process -Id $Item.Target -Force -ErrorAction Stop }
+            # Until it's gone: its file can't be deleted before.
+            'Process' { Stop-Process -Id $Item.Target -Force -ErrorAction Stop; Wait-Process -Id $Item.Target -Timeout 5 -ErrorAction SilentlyContinue }
             'Shortcut' { Remove-Item -LiteralPath $Item.Target -Force -ErrorAction Stop }
             'Link' { Remove-Item -LiteralPath $Item.Target -Recurse -Force -ErrorAction Stop }
             'EventSource' { Remove-EventLog -Source $Item.Target -ErrorAction Stop }
@@ -651,7 +655,7 @@ function Invoke-Uninstall([string]$Root, [string]$LogRoot, [switch]$Quiet) {
     }
     if ($Quiet) {
         # The program goes too: a window left open would have buttons that start what is gone.
-        foreach ($p in Get-ScriptProcesses (Join-Path $Root 'update.ps1') -Windows) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+        foreach ($p in Get-ScriptProcesses (Join-Path $Root 'update.ps1') -Windows) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $p.ProcessId -Timeout 5 -ErrorAction SilentlyContinue }
         return
     }
     if (Test-Path -LiteralPath $LogRoot) {

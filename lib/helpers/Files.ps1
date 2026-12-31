@@ -105,13 +105,22 @@ namespace UpdateWindows {
         struct Op32 { public IntPtr Window; public uint Func; public string From, To; public ushort Flags; public int Aborted; public IntPtr Map; public string Title; }
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")] static extern int Run(ref Op op);
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")] static extern int Run32(ref Op32 op);
-        [DllImport("user32.dll")] static extern IntPtr GetActiveWindow();
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+        // The window its question belongs to, or it could open behind it: this program's one in front, or else its main one. (Not
+        // GetActiveWindow: in "Update Windows.exe" this runs on another thread than the windows.)
+        static IntPtr Owner() {
+            using (var me = System.Diagnostics.Process.GetCurrentProcess()) {
+                IntPtr front = GetForegroundWindow(); uint of; GetWindowThreadProcessId(front, out of);
+                return of == me.Id ? front : me.MainWindowHandle;
+            }
+        }
         // To the bin; Windows asks before it deletes for good what the bin can't hold (0x4000).
         public static int Send(string path, out bool stopped) {
             const ushort flags = 0x40 | 0x10 | 0x4 | 0x4000;
             string from = path + "\0\0"; int code;
-            if (IntPtr.Size == 8) { var op = new Op { Window = GetActiveWindow(), Func = 3, From = from, Flags = flags }; code = Run(ref op); stopped = op.Aborted != 0; }
-            else { var op = new Op32 { Window = GetActiveWindow(), Func = 3, From = from, Flags = flags }; code = Run32(ref op); stopped = op.Aborted != 0; }
+            if (IntPtr.Size == 8) { var op = new Op { Window = Owner(), Func = 3, From = from, Flags = flags }; code = Run(ref op); stopped = op.Aborted != 0; }
+            else { var op = new Op32 { Window = Owner(), Func = 3, From = from, Flags = flags }; code = Run32(ref op); stopped = op.Aborted != 0; }
             return code;
         }
     }

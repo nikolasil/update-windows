@@ -9,9 +9,11 @@
 param()
 
 $RepoRoot = Split-Path $PSScriptRoot -Parent
-foreach ($lib in 'StepHelpers', 'Session', 'Theme', 'Ui', 'Settings', 'SettingsWindow', 'Menu', 'MenuWindows', 'RunWindow', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray', 'FirstStart') {
+foreach ($lib in 'StepHelpers', 'Session', 'Settings', 'WindowData', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray') {
     . (Join-Path $RepoRoot "lib\$lib.ps1")
 }
+
+. (Join-Path $PSScriptRoot 'Reference.ps1')
 
 $TestTemp = Join-Path ([IO.Path]::GetTempPath()) "update-windows-tests-$PID-$(Get-Random)"
 New-Item -ItemType Directory -Force -Path $TestTemp | Out-Null
@@ -70,6 +72,30 @@ function Invoke-StepBody([hashtable]$Step, [hashtable]$Vars = @{}, [switch]$Chec
         Trends   = $trends
         ExitCode = $global:LASTEXITCODE
     }
+}
+
+# Loads WPF and Windows Forms, for the windows' code.
+function Add-WindowTypes { Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing }
+
+# A colour of lib\Colors.csv, as '#RRGGBB'.
+function Get-TestColor([string]$Name, [switch]$Dark) { Import-Csv (Join-Path $RepoRoot 'lib\Colors.csv') | Where-Object Name -eq $Name | ForEach-Object { if ($Dark) { $_.Dark } else { $_.Light } } }
+
+# The code of "Update Windows.exe" (launcher\*.cs) as types: [UpdateWindowsApp.Words] and so on, with the tests' logs.
+function Add-AppCode {
+    $dll = & (Join-Path $RepoRoot 'installer\Build-Launcher.ps1') -Library -Out (Join-Path $TestTemp 'app.dll')
+    [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes($dll.FullName))   # (not from the file: that couldn't be deleted)
+    [UpdateWindowsApp.App]::Use($RepoRoot, $LogRoot)
+}
+
+# Waits for a task of that code (an async method), while its window's handlers run, and gives what it gives.
+function Wait-App($Task, [int]$Seconds = 20) {
+    $until = [datetime]::UtcNow.AddSeconds($Seconds)
+    while (-not $Task.IsCompleted) {
+        if ([datetime]::UtcNow -gt $until) { throw "The task didn't end in $Seconds seconds." }
+        [Windows.Threading.Dispatcher]::CurrentDispatcher.Invoke([Action]{ }, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+        [Threading.Thread]::Sleep(5)
+    }
+    $Task.GetAwaiter().GetResult()
 }
 
 # Every text in a panel, from top to bottom.

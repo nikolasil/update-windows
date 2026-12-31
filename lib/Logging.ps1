@@ -105,13 +105,7 @@ function Get-RunProgress([string]$LogRoot) {
     try { Get-Content -LiteralPath $path -Raw | ConvertFrom-Json } catch { $null }
 }
 
-# "step 5 of 26, winget apps (2 min so far)"
-function Format-RunProgress($Progress, [datetime]$Now = (Get-Date)) {
-    $mins = [math]::Floor(($Now - [datetime]$Progress.StepStarted).TotalMinutes)
-    "step $($Progress.Number) of $($Progress.Total), $($Progress.Step) ($(if ($mins -lt 1) { 'just started' } else { "$mins min so far" }))"
-}
-
-# ----- A run as its window shows it (lib\RunWindow.ps1) -----
+# ----- A run as its window shows it (launcher\RunWindow.cs) -----
 
 # state\run-view.json: Run, Process (its id), Kind ('run' or 'check'), Phase (what it does outside the steps), Log
 # (the transcript), Steps (each Name, State: 'waiting', 'running', 'skipped' or its result, Note), and at the end
@@ -152,17 +146,6 @@ function Save-RunView {
     }
 }
 
-# What the run going on (or the last one) wrote, or $null.
-function Get-RunView([string]$LogRoot) {
-    $path = Get-RunViewPath $LogRoot
-    if (-not [IO.File]::Exists($path)) { return $null }
-    try {
-        $file = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
-        try { $text = (New-Object IO.StreamReader $file, ([Text.Encoding]::UTF8)).ReadToEnd() } finally { $file.Dispose() }
-        $text | ConvertFrom-Json
-    } catch { $null }
-}
-
 # What a run leaves behind when it's cut off: a run that ends in any normal way (finished, stopped
 # by you, failed, Ctrl+C) clears its progress, so progress found when the next run starts means the
 # PC lost power or the run was ended from outside (the task's time limit, a killed window).
@@ -173,13 +156,6 @@ function Get-InterruptedRunWarning($Progress) {
     "The run of $when was cut off at step $($Progress.Number) of $($Progress.Total), $($Progress.Step) (started $since): the PC lost power or was switched off, or the run was ended from outside (the task's time limit, a closed or killed window). What that step was doing may be half done: run it again."
 }
 
-# Asks the run going on to stop (the menu's and the tray's "Stop the run"): the step running now is
-# stopped and the rest don't run.
-function Request-RunStop([string]$LogRoot) {
-    $path = Get-StopRequestPath $LogRoot
-    New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
-    Set-Content -LiteralPath $path -Value (Get-Date).ToString('s')
-}
 function Test-StopRequested { Test-Path -LiteralPath (Get-StopRequestPath) }
 
 # Waits this long, but not after "Stop the run". Returns whether that was asked for.

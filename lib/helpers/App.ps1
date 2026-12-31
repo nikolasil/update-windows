@@ -87,11 +87,6 @@ function Install-WaitingUpdate([string]$Root = $AppRoot, [switch]$Open) {
     Start-Process $file -ArgumentList $options
 }
 
-# Whether the downloaded installer is at work, or about to be: a restart then could leave half a program.
-# $Worker: the run that starts it at its end.
-function Test-AppInstalling([string]$Root = $AppRoot, $Worker) {
-    [bool]((Get-WaitingUpdate $Root) -and (($Worker -and -not $Worker.HasExited) -or (Get-Process -Name 'UpdateWindows-Setup-*' -ErrorAction SilentlyContinue)))
-}
 # Waits for it, 3 minutes at most.
 function Wait-AppInstaller {
     $p = @(Get-Process -Name 'UpdateWindows-Setup-*' -ErrorAction SilentlyContinue)
@@ -99,32 +94,6 @@ function Wait-AppInstaller {
 }
 
 # ----- What Home says about the version -----
-
-function Get-SeenVersionPath([string]$Root) { Join-Path (Get-DataFolder $Root) 'update-logs\state\seen-version.txt' }
-
-# This version's news was seen, or isn't wanted.
-function Set-VersionSeen([string]$Root) {
-    $file = Get-SeenVersionPath $Root
-    New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
-    Set-Content -LiteralPath $file -Value (Get-AppVersion $Root) -Encoding UTF8
-}
-
-# Something about the version to say on Home, or $null: @{ Kind; Title; Help }. 'waiting': a downloaded version
-# that didn't get installed. 'updated': this version is new since the last time.
-function Get-VersionNotice([string]$Root) {
-    $now = Get-AppVersion $Root
-    if (-not $now -or (Test-FirstStart $Root)) { return $null }
-    $file = Get-WaitingUpdate $Root
-    # Not while it's being installed, or a run that installs it at its end is going on.
-    if ($file -and -not (Get-Process -Name "$([IO.Path]::GetFileNameWithoutExtension($file))*" -ErrorAction SilentlyContinue) -and -not (Test-RunInProgress)) {
-        $new = [IO.Path]::GetFileNameWithoutExtension($file) -replace '^UpdateWindows-Setup-'
-        return @{ Kind = 'waiting'; Title = "Version $new of Update Windows was not installed"; Help = "You still have version $now, and it works. Try again now, or the next full run does." }
-    }
-    # Written by the first page, which a PC used before 1.2.0 may only have.
-    $seen = ''
-    foreach ($f in (Get-SeenVersionPath $Root), (Get-FirstStartMark $Root)) { if (Test-Path -LiteralPath $f) { $seen = "$(Get-Content -LiteralPath $f -TotalCount 1)".Trim(); break } }
-    if ($seen -ne $now) { @{ Kind = 'updated'; Title = "This is version $now of Update Windows"; Help = 'It changed since you last looked.' } }
-}
 
 # Whether a command starts this copy of the app and nothing else: its schedule or its tray icon. By the full path, as
 # another program could use the same names.

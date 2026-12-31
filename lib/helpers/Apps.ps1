@@ -121,7 +121,7 @@ function Test-PackageText([string]$Name, [string]$Version) { $Name -match '^[@\w
 # Count; Command; LeftOut (how many have an odd name or version) } per list. $SameVersions: the versions from then; otherwise the newest.
 function Get-ReinstallCommands([string]$Dir, [bool]$SameVersions) {
     $file = { param($n) Join-Path $Dir $n }
-    $q = { param($s) "'$($s -replace "'", "''")'" }
+    $q = { param($s) ConvertTo-QuotedText $s }
     $good = { param($list) @($list.Keys | Where-Object { Test-PackageText $_ $(if ($SameVersions) { "$($list[$_])" }) } | Sort-Object) }
     if (Test-Path -LiteralPath (& $file 'winget.json')) {
         $n = @((Read-AppList (& $file 'winget.json')).Keys).Count
@@ -175,13 +175,6 @@ function Get-StepLogs([string]$LogRoot) {
         $files = @($files | Sort-Object Name -Descending)
         if ($files.Count) { @{ Step = $d.Name; Files = @(foreach ($f in $files) { $f.FullName }) } }
     })
-}
-
-# The lines of a log that contain $Filter (case ignored; all of them without one).
-function Select-LogLines([string[]]$Lines, [string]$Filter) {
-    if (-not "$Filter".Trim()) { return @($Lines) }
-    $f = $Filter.Trim()
-    @($Lines | Where-Object { "$_".IndexOf($f, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
 }
 
 # ----- Leftovers of uninstalled apps (steps\846-leftovers.ps1) -----

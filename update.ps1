@@ -32,47 +32,27 @@ param(
     [switch]$Uninstall,
     [switch]$Unattended,
     [switch]$MorningSummary,  # used by scheduled runs: show the last run's results once someone is back
-    [switch]$Tray,            # the status icon by the clock (tray.cmd)
+    [switch]$Tray,            # the status icon by the clock (tray.cmd): "Update Windows.exe" is it, built first if need be
     [switch]$Doctor,          # quick checks of what runs depend on (winget, internet, schedule, ...)
     [string]$Link,            # an update-windows: link (the report's Go back links)
     [switch]$Quiet,           # with -Uninstall: don't ask, and leave the logs (the installer's uninstaller)
     [string]$Window,          # the main window at one of its tools (Biggest, Duplicates, Logs, ...), or Run or Progress
-    [switch]$Windowed,        # a window shows this run (lib\RunWindow.ps1): ask nothing in the terminal
+    [switch]$Windowed,        # a window shows this run (launcher\RunWindow.cs): ask nothing in the terminal
     [switch]$AfterInstall,    # from the installer: Update-OwnSetup
-    [string]$Splash           # from Update Windows.exe: what tells it a window is on the screen
+    [string]$Splash           # not used any more: programs before 1.9.0 give it
 )
 
-# PowerShell looks for modules in your Documents first, where any program of yours can put one: those of Windows and
-# Program Files first instead, as runs are administrator. (Not left out: PowerShell would put them back in front.)
-$folders = @(); $own = @()
-foreach ($p in $env:PSModulePath.Split(';')) {
-    if ($p -like "$env:ProgramFiles\*" -or $p -like "$env:SystemRoot\*") { $folders += $p } elseif ($p) { $own += $p }
-}
-$env:PSModulePath = ($folders + $own) -join ';'
-# Thailand, Saudi Arabia and Iran count years differently: files, logs and the history all use this one.
-$culture = [Globalization.CultureInfo]::CurrentCulture
-if ($culture.DateTimeFormat.Calendar -isnot [Globalization.GregorianCalendar]) {
-    try {
-        $culture = $culture.Clone()
-        $culture.DateTimeFormat.Calendar = New-Object Globalization.GregorianCalendar
-        [Threading.Thread]::CurrentThread.CurrentCulture = $culture
-        [Globalization.CultureInfo]::DefaultThreadCurrentCulture = $culture
-    } catch { }
-}
-$libs = 'Session', 'Theme', 'Ui', 'Settings', 'SettingsWindow', 'Menu', 'MenuWindows', 'RunWindow', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray', 'FirstStart'
-$WarmUp = $null
-# (With fewer than four processors there is nothing to gain: they would be in its way.)
-if (($Window -or $Menu -or $EditSettings -or $Link) -and [Environment]::ProcessorCount -ge 4) {
-    . "$PSScriptRoot\lib\WarmUp.ps1"
-    # (Those of helpers\ and report\ in the order that StepHelpers.ps1 and Report.ps1 load them.)
-    $files = 'App', 'Apps', 'Browsers', 'Cleanup', 'Drivers', 'Files', 'More', 'System' | ForEach-Object { "helpers\$_" }
-    $files += foreach ($lib in $libs) { $lib; if ($lib -eq 'Report') { 'Changes', 'HistoryPage', 'SupportBundle', 'Monthly' | ForEach-Object { "report\$_" } } }
-    try { $WarmUp = Start-WarmUp $PSScriptRoot @($files | ForEach-Object { "$PSScriptRoot\lib\$_.ps1" }) } catch { }   # without it: only slower
+. "$PSScriptRoot\lib\Paths.ps1"
+# The windows are "Update Windows.exe" itself.
+if ($Window -or $Menu -or $EditSettings -or $Link -or $MorningSummary) {
+    . "$PSScriptRoot\lib\StepHelpers.ps1"
+    foreach ($lib in 'Session', 'Tray', 'WindowData') { . (Get-ScriptFile "$PSScriptRoot\lib\$lib.ps1") }
+    Start-AppWindow $PSScriptRoot $PSBoundParameters
+    exit
 }
 . "$PSScriptRoot\lib\StepHelpers.ps1"
-foreach ($lib in $libs) { . (Get-ScriptFile "$PSScriptRoot\lib\$lib.ps1") }
+foreach ($lib in 'Session', 'Settings', 'WindowData', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray') { . (Get-ScriptFile "$PSScriptRoot\lib\$lib.ps1") }
 
-$SplashName = $Splash
 $DataFolder = Get-DataFolder $PSScriptRoot   # settings.local.psd1 and update-logs
 
 if ($History) {
@@ -81,9 +61,8 @@ if ($History) {
     exit
 }
 
-# Relaunch as administrator once, so installers don't each ask for admin rights. Listing the steps
-# showing a run going on, and changing settings don't need it (the settings window asks only to apply a new schedule).
-if (-not $List -and -not $EditSettings -and -not $MorningSummary -and -not $Tray -and -not $Doctor -and $Window -ne 'Progress' -and -not (Test-IsAdmin)) {
+# Relaunch as administrator once, so installers don't each ask for admin rights. Listing the steps doesn't need it.
+if (-not $List -and -not $Tray -and -not $Doctor -and -not (Test-IsAdmin)) {
     Restart-Elevated $PSCommandPath $PSBoundParameters
     exit
 }
@@ -115,12 +94,8 @@ $Run = @{
 $Settings = $Run.Settings   # for the steps' When conditions
 $LogRoot  = $Run.LogRoot
 
-if ($MorningSummary) {
-    Show-MorningSummaryWhenBack
-    exit
-}
 if ($Tray) {
-    Show-TrayIcon $PSScriptRoot
+    Start-TrayIcon $PSScriptRoot
     exit
 }
 
@@ -129,16 +104,6 @@ if ($AfterInstall) {
     exit
 }
 
-if ($EditSettings) {
-    Show-SettingsWindow $PSScriptRoot
-    exit
-}
-if ($Link) {
-    # Only the main window at Home, or going back with a run and an app picked (ConvertFrom-UpdateLink checks the link).
-    $what = ConvertFrom-UpdateLink $Link
-    if ($what) { Show-MenuWindow $PSScriptRoot $what.Action $Link }
-    exit
-}
 if ($Doctor) {
     Show-DoctorReport @(Get-DoctorChecks $Settings $Run.LogRoot @($SettingProblems))
     exit
@@ -146,28 +111,9 @@ if ($Doctor) {
 # Problems in the settings files (a typo, a value that doesn't fit); the report lists them too.
 foreach ($p in $SettingProblems) { Write-Host $p -ForegroundColor Yellow }
 
-# The first time: what it does, and a few choices. The menu comes after.
-if (($Menu -or $Window -eq 'Dashboard') -and (Test-FirstStart $PSScriptRoot) -and -not (Show-FirstStart $PSScriptRoot)) { exit }
-
-if ($Menu) {
-    Show-MenuWindow $PSScriptRoot 'Dashboard'
-    exit
-}
-if ($Window -in 'Run', 'Progress') {
-    Add-Type -AssemblyName System.Windows.Forms
-    [Windows.Forms.Application]::EnableVisualStyles()
-    $options = @($(if ($Check) { '-Check' }), $(if ($Run.Only.Count) { '-Only', ($Run.Only -join ',') }), $(if ($Run.Skip.Count) { '-Skip', ($Run.Skip -join ',') })) | ForEach-Object { $_ }
-    if ($Window -eq 'Run') { Show-RunWindow $PSScriptRoot @($options | Where-Object { $_ }) } else { Show-RunWindow $PSScriptRoot $null }
-    exit
-}
-if ($Window) {
-    Show-MenuWindow $PSScriptRoot $Window
-    exit
-}
-
 if ($Schedule) {
     if (Test-OtherAccount) {
-        if ($Windowed) { [void](Show-Message @((Get-OtherAccountText), 'Update Windows', 'OK', 'Warning')) } else { Write-Host (Get-OtherAccountText) -ForegroundColor Yellow; Wait-ForUser 'Press Enter to close' }
+        if ($Windowed) { Show-Message (Get-OtherAccountText) } else { Write-Host (Get-OtherAccountText) -ForegroundColor Yellow; Wait-ForUser 'Press Enter to close' }
         exit 1
     }
     Register-UpdateTask $PSCommandPath $Settings

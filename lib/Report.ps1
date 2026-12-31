@@ -9,13 +9,6 @@ function Get-HistoryPath { Join-Path $Run.LogRoot 'history.csv' }
 # A run's time as the logs hold it, the same whatever the region Windows is set to: '2026-12-28 17:27'.
 function Format-RunTime([datetime]$When, [string]$Format = 'yyyy-MM-dd HH:mm') { $When.ToString($Format, [Globalization.CultureInfo]::InvariantCulture) }
 
-# The time of a run's text, also with the dot some regions wrote ('2026-12-28 17.27'); $null when it isn't one.
-function ConvertTo-RunTime([string]$Text) {
-    $time = [datetime]::MinValue
-    $plain = $Text -replace '^(\d{4}-\d\d-\d\d \d\d)\D(\d\d)', '$1:$2'
-    if ([datetime]::TryParse($plain, [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$time)) { $time }
-}
-
 # Rows of a csv in the logs; times and minutes that an earlier version wrote the region's way
 # ('17.27', '1,5') are put right, and so are dates that Excel rewrote ('27/12/2026 03:00'). A row without a time is left out.
 function Repair-RunRows($Rows) {
@@ -50,18 +43,6 @@ function Read-RunRowsToKeep([string]$Path, [string]$KeepFrom) {
     $good = @(Repair-RunRows $all)
     if ($good.Count -lt $all.Count -and -not (Test-Path -LiteralPath "$Path.bad")) { Copy-Item -LiteralPath $Path -Destination "$Path.bad" -ErrorAction SilentlyContinue }
     $good | Where-Object { $_.Run -ge $KeepFrom }
-}
-
-# The rows of the newest run in $History.
-function Get-LastRunRows($History) {
-    $last = ''; $rows = New-Object 'Collections.Generic.List[object]'
-    foreach ($r in $History) {
-        if (-not $r) { continue }
-        $order = [string]::CompareOrdinal($r.Run, $last)
-        if ($order -gt 0) { $last = $r.Run; $rows.Clear() }
-        if ($order -ge 0) { $rows.Add($r) }
-    }
-    $rows
 }
 
 # The newest row of each step in $History: step -> row (of two with the same time, the later one).

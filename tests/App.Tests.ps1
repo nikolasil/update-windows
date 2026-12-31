@@ -1,4 +1,4 @@
-# The tool itself (lib\helpers\App.ps1): version, where the data is, newer releases; and the first page (lib\FirstStart.ps1).
+# The tool itself (lib\helpers\App.ps1): version, where the data is, newer releases; and the first page (lib\WindowData.ps1).
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
@@ -34,15 +34,6 @@ Describe 'Version and folders' {
         Test-NewerVersion '0.9.0' '1.0.0' | Should -BeFalse
         Test-NewerVersion 'latest' '1.0.0' | Should -BeFalse
         Test-NewerVersion '1.0.1' '' | Should -BeFalse
-    }
-    It 'restarts the tray icon for a new version only' {
-        $root = New-TestCopy 'tray'
-        $state = @{ Root = $root; Version = '1.0.0'; Panel = $null }
-        Test-TrayOutdated $state | Should -BeFalse
-        Set-Content (Join-Path $root 'VERSION') '1.1.0'
-        Test-TrayOutdated $state | Should -BeTrue
-        Remove-Item (Join-Path $root 'VERSION')
-        Test-TrayOutdated $state | Should -BeFalse
     }
     It 'every file the installer copies is there' {
         foreach ($m in [regex]::Matches((Get-Content (Join-Path $RepoRoot 'installer\setup.iss') -Raw), '(?m)^Source: "([^"]+)"(.*)$')) {
@@ -81,36 +72,6 @@ Describe 'Newer releases' {
         # Installed by now: not again.
         Set-Content (Join-Path $root 'VERSION') '1.1.0'
         Get-WaitingUpdate $root | Should -BeNullOrEmpty
-    }
-    It 'the button <Case>' -ForEach @(
-        @{ Case = 'says this is the newest'; Release = { New-TestRelease '1.0.0' }; Says = 'You have the newest version (1.0.0).' }
-        @{ Case = 'says it is offline'; Release = { throw 'offline' }; Says = "Couldn't reach GitHub*" }
-        @{ Case = 'waits for the installer'; Release = { New-TestRelease -Digest '' }; Says = "Version 1.1.0 is out; you have 1.0.0. Its installer can't be downloaded yet*" }
-        @{ Case = 'tells a git copy how'; Git = $true; Release = { New-TestRelease }; Says = '*git pull*' }
-        @{ Case = 'waits for a run'; Busy = $true; Release = { New-TestRelease }; Says = '*A run is going on*' }
-        @{ Case = 'does nothing after a no'; Release = { New-TestRelease }; Says = '' }
-        @{ Case = 'says why it failed'; Yes = $true; Bytes = 'something else'; Release = { New-TestRelease }; Says = 'Version 1.1.0 was not installed*checksum differs*' }
-        @{ Case = 'installs it after a yes, and closes the window'; Yes = $true; Bytes = 'the installer'; Release = { New-TestRelease }; Says = ''; Installs = 1 }
-    ) {
-        $root = New-TestCopy "button$([guid]::NewGuid().ToString('N'))" -Installed:(-not $Git)
-        $script:runGoing = [bool]$Busy; $script:sent = "$Bytes"; $script:MenuCloses = $false; $answer = [bool]$Yes
-        Mock Test-RunInProgress { $script:runGoing }
-        Mock Invoke-RestMethod $Release
-        Mock Invoke-WebRequest { [IO.File]::WriteAllText($OutFile, $script:sent) }
-        Mock Start-Process { }
-        $item = Get-MenuItems $false | Where-Object Key -eq 'newversion'
-        "$(Invoke-MenuItem $item $root @() { $answer })" | Should -BeLike $Says
-        Should -Invoke Start-Process -Times ([int]$Installs) -Exactly -ParameterFilter { $ArgumentList -contains '/OPENAFTER=1' }
-        $script:MenuCloses | Should -Be ([bool]$Installs)
-        Should -Invoke Invoke-WebRequest -Times ([int]$answer) -Exactly
-    }
-    It 'says what is new before it asks' {
-        $root = New-TestCopy 'news' -Installed
-        Mock Test-RunInProgress { $false }
-        Mock Invoke-RestMethod { $r = New-TestRelease; $r | Add-Member body "**To install or update:** x`r`n`r`n- **No more terminals.** A run has a window.`r`n- Small things`r`n- **Quick**: yes" -PassThru }
-        $script:question = ''
-        [void](Invoke-MenuItem (Get-MenuItems $false | Where-Object Key -eq 'newversion') $root @() { param($q) $script:question = $q; $false })
-        $script:question | Should -Be "Version 1.1.0 is out; you have 1.0.0.`n`nWhat's new:`n- No more terminals`n- Quick`n`nInstall it now? This window closes, and opens again by itself in about a minute. Your settings and reports stay."
     }
     It 'Home says that a version is new, until it was seen, or that one was not installed' {
         $root = New-TestCopy 'notice' -Installed
@@ -172,16 +133,6 @@ Describe 'The first page' {
         Mock Stop-Process { }
         Mock Test-OtherAccount { $false }
     }
-    It 'keeps what this copy already has, and offers no schedule under another account' {
-        $root = New-TestCopy 'again'
-        Set-Content (Join-Path $root 'settings.local.psd1') '@{ UpgradeAllPipPackages = $true; RecycleBinAgeDays = 14 }'
-        Mock Get-ScheduledTask { [pscustomobject]@{ TaskName = 'x' } }
-        $c = Get-FirstStartChoices $root $null
-        $c.Schedule | Should -BeTrue; $c.Pip | Should -BeTrue; $c.Bin | Should -BeTrue
-        Mock Test-OtherAccount { $true }
-        $ui = New-FirstStartForm (Get-FirstStartChoices $root $null) (Get-DefaultSettings) $null
-        $ui.Schedule.IsChecked | Should -BeFalse; $ui.Schedule.IsEnabled | Should -BeFalse
-    }
     It "schedules the other copy's time without bringing it over, and points the desktop shortcut here" {
         $old = New-TestCopy 'old2'; $root = New-TestCopy 'moved2' -Installed
         Set-Content (Join-Path $old 'settings.local.psd1') "@{ ScheduleDays = @('Monday'); ScheduleTime = '05:15'; MinFreeSpaceGB = 77 }"
@@ -189,12 +140,6 @@ Describe 'The first page' {
         Set-FirstStart $root @{ Bring = $false; Schedule = $true; Desktop = $true } $old
         Should -Invoke Register-UpdateTask -Times 1 -Exactly -ParameterFilter { "$($Settings.ScheduleDays) $($Settings.ScheduleTime)" -eq 'Monday 05:15' -and $Settings.MinFreeSpaceGB -ne 77 }
         Should -Invoke Set-Shortcut -Times 1 -Exactly -ParameterFilter { $Which -eq 'Desktop' -and -not $Remove }
-    }
-    It 'turns nothing risky on by itself' {
-        $c = Get-FirstStartChoices (New-TestCopy 'fresh') $null
-        $ui = New-FirstStartForm $c (Get-DefaultSettings) $null
-        $ui.Bring | Should -BeNullOrEmpty
-        foreach ($k in 'Schedule', 'Desktop', 'Pip', 'Bin') { $ui[$k].IsChecked | Should -BeFalse -Because $k }
     }
     It 'saves the choices, and does not come again' {
         $root = New-TestCopy 'first'
@@ -231,15 +176,5 @@ Describe 'The first page' {
         $s = Read-Settings (Join-Path $root 'settings.psd1') (Get-LocalSettingsPath $root)
         $s.RecycleBinAgeDays | Should -Be 14
         Should -Invoke Register-UpdateTask -Times 1 -Exactly -ParameterFilter { $ScriptPath -eq (Join-Path $root 'update.ps1') -and "$($Settings.ScheduleDays)" -eq 'Monday' }
-    }
-    It 'does what is on the page when you continue, and nothing for "Not now"' {
-        $root = New-TestCopy 'page'
-        Mock Show-UiWindow { $Ui.Schedule.IsChecked = $true; $Ui.StartButton.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent))) }
-        Show-FirstStart $root | Should -BeTrue
-        Should -Invoke Register-UpdateTask -Times 1 -Exactly
-        $later = New-TestCopy 'later'
-        Mock Show-UiWindow { }
-        Show-FirstStart $later | Should -BeFalse
-        Test-FirstStart $later | Should -BeTrue
     }
 }

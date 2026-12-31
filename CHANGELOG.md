@@ -3,6 +3,33 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.9.0
+
+- **The windows open much faster**: the main window shows in about a third of a second, and settings, the tools and a
+  run's window sooner too. They are a program of their own now, no longer PowerShell. They look and work the same.
+- **Less memory** while a window is open, and a waiting morning summary takes about 15 MB.
+- A run shows its progress on its icon in the taskbar.
+- The question before something is deleted for good no longer opens behind the window.
+- **A name with a curly apostrophe (Bob’s) in the settings** no longer makes the settings file unreadable.
+- **The morning summary comes after a restart or a sign-out too**, not only if the PC stayed on (with the icon by the clock).
+- A run that prints a lot no longer makes its window stop answering, and the last lines are always there.
+- Two windows that save settings at the same time no longer lose each other's changes, and closing the settings stays
+  open and says why when they can't be saved.
+- Importing a file that isn't one with settings says so, instead of setting everything back to the standard.
+
+## 1.8.0
+
+- **The icon by the clock takes about 26 MB of memory instead of 160 MB**: it's a small program of its own now, no
+  longer PowerShell. It looks and works the same. Once you've opened its panel it's
+  about 60 MB. Windows may put the icon behind the arrow by the clock, as it's a new program to it: drag it back once.
+- **After an update the icon is the new version at once**, instead of within 20 seconds.
+
+## 1.7.0
+
+- **Settings from the tray icon** open in the main window that is open already, not in a second one.
+- **An open main window comes to the front at once** when you start the app again,
+  or choose a tool in the tray icon's panel: nothing is loaded and Windows asks nothing.
+
 ## 1.6.0
 
 - **One window**: the settings, step logs, unused apps, startup apps and all other tools open as pages of the main

@@ -1,5 +1,5 @@
 # Checking, describing and saving settings: used by Read-Settings (lib\Session.ps1), the settings
-# window (lib\SettingsWindow.ps1, settings.cmd) and the tests.
+# page (launcher\SettingsPage.cs) and the tests.
 
 # Settings that take one of a few words.
 $SettingChoices = @{
@@ -136,10 +136,24 @@ function ConvertTo-SettingText($Value) {
     if ($Value -is [int] -or $Value -is [long] -or $Value -is [double]) { return "$Value" }
     if ($Value -is [hashtable]) {
         if (-not $Value.Count) { return '@{}' }
-        return '@{ ' + (($Value.Keys | Sort-Object | ForEach-Object { "'$($_ -replace "'", "''")' = $(ConvertTo-SettingText $Value[$_])" }) -join '; ') + ' }'
+        return '@{ ' + (($Value.Keys | Sort-Object | ForEach-Object { "$(ConvertTo-QuotedText $_) = $(ConvertTo-SettingText $Value[$_])" }) -join '; ') + ' }'
     }
     if ($Value -is [array]) { return '@(' + ((@($Value) | ForEach-Object { ConvertTo-SettingText $_ }) -join ', ') + ')' }
-    "'$("$Value" -replace "'", "''")'"
+    ConvertTo-QuotedText "$Value"
+}
+
+# Runs $UwDo (it reads, changes and writes the settings file $UwFile) while no other program does that: a change would get lost.
+# (Its own names are odd ones: $UwDo sees them.)
+function Invoke-WithSettingsFile([string]$UwFile, [scriptblock]$UwDo) {
+    $UwSha = [Security.Cryptography.SHA256]::Create()
+    try { $UwName = 'Local\UpdateWindows-Settings-' + ([BitConverter]::ToString($UwSha.ComputeHash([Text.Encoding]::UTF8.GetBytes($UwFile.ToLowerInvariant())), 0, 8) -replace '-') } finally { $UwSha.Dispose() }
+    $UwLock = $null; $UwMine = $false
+    try {
+        # Without it (one that is administrator has it): as if alone.
+        try { $UwLock = New-Object Threading.Mutex $false, $UwName; $UwMine = $UwLock.WaitOne(10000) }
+        catch { $UwMine = $_.Exception.GetBaseException() -is [Threading.AbandonedMutexException] }
+        & $UwDo
+    } finally { if ($UwLock) { if ($UwMine) { $UwLock.ReleaseMutex() }; $UwLock.Dispose() } }
 }
 
 # Adds $Items to the list setting $Name in settings.local.psd1 (of the copy in $Root), keeping
@@ -147,12 +161,14 @@ function ConvertTo-SettingText($Value) {
 function Add-LocalSettingItems([string]$Root, [string]$Name, [string[]]$Items, [switch]$Replace) {
     $mainPath = Join-Path $Root 'settings.psd1'; $localPath = Get-LocalSettingsPath $Root
     $base = Read-Settings $mainPath $null
-    $values = Read-Settings $mainPath $localPath
-    if ($SettingsUnreadable) { throw "$SettingsUnreadable Correct the file, or open the settings and save them again." }
-    $list = @(@(if (-not $Replace) { $values[$Name] }) + @($Items) | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim() } | Select-Object -Unique)
-    $values[$Name] = [string[]]$list
-    [void](Save-LocalSettings $localPath $values $base)
-    $list
+    Invoke-WithSettingsFile $localPath {
+        $values = Read-Settings $mainPath $localPath
+        if ($SettingsUnreadable) { throw "$SettingsUnreadable Correct the file, or open the settings and save them again." }
+        $list = @(@(if (-not $Replace) { $values[$Name] }) + @($Items) | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim() } | Select-Object -Unique)
+        $values[$Name] = [string[]]$list
+        [void](Save-LocalSettings $localPath $values $base)
+        $list
+    }
 }
 
 # Writes settings.local.psd1 with the settings in $Values that differ from $Base (settings.psd1 and
@@ -162,10 +178,14 @@ function Add-LocalSettingItems([string]$Root, [string]$Name, [string[]]$Items, [
 function Save-LocalSettings([string]$Path, [System.Collections.IDictionary]$Values, [hashtable]$Base,
                             [string[]]$Comment = @('# Settings for this PC only: they override settings.psd1 and are not committed to git.',
                                                    '# Written by the settings window (settings.cmd); editing it by hand works too.')) {
-    $changed = @($Values.Keys | Where-Object { (ConvertTo-SettingText $Values[$_]) -ne (ConvertTo-SettingText $Base[$_]) })
+    $changed = @($Values.Keys | Where-Object { (ConvertTo-SettingText $Values[$_]) -cne (ConvertTo-SettingText $Base[$_]) })
     $lines = @($Comment) + '@{'
     foreach ($k in $changed) { $lines += "    $k = $(ConvertTo-SettingText $Values[$k])" }
     $lines += '}'
+    # Never a file that can't be read back: a run doesn't start with one.
+    $mistakes = $null
+    [void][Management.Automation.Language.Parser]::ParseInput($lines -join "`r`n", [ref]$null, [ref]$mistakes)
+    if ($mistakes.Count) { throw "These settings can't be written in a file: $($mistakes[0].Message)" }
     if (Test-Path -LiteralPath $Path) {
         $readable = try { [void](Import-PowerShellDataFile -LiteralPath $Path -ErrorAction Stop); $true } catch { $false }
         if (-not $readable) { Copy-Item -LiteralPath $Path -Destination "$Path.broken-$((Get-Date).ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture))" -ErrorAction Stop }

@@ -308,14 +308,6 @@ $HealthAreas = @(
     @{ Name = 'Backups'; Of = 15; Steps = @('Backups') }
 )
 
-# The areas none of whose checks ran lately ($Statuses: Get-LatestStatuses), except those left out in the settings.
-function Get-UncheckedAreas($Statuses, [hashtable]$Settings) {
-    @(foreach ($a in $HealthAreas) {
-        if (@($a.Steps | Where-Object { $Statuses[$_] }).Count) { continue }
-        if (@($a.Steps | Where-Object { $s = $_; -not @(@($Settings.DisabledSteps) | Where-Object { $_ -and $s -like $_ }).Count }).Count) { $a.Name }
-    })
-}
-
 # How healthy the PC is, 0-100, from the checks' last results ($Statuses: step -> status) and the
 # free space on the Windows drive ($Drives from Get-DiskSpace): @{ Score; Parts } with a part per
 # area: Name, Points, Of and Why (what took points off). A check that passed gives its share, one
