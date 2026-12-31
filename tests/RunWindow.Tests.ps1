@@ -27,7 +27,7 @@ Describe 'What a run writes for its window' {
         Start-RunView 'run' ''
         Set-RunViewSteps @('One', 'Two', 'Three')
         Invoke-Step @{ Name = 'One'; Run = { '##note: fine' } }
-        Invoke-StepGroup @(@{ Name = 'Two'; Run = { 'WARNING: look' } }, @{ Name = 'Three'; Run = { throw 'oops' } }) 2
+        Invoke-RunPlan @((New-PlanItem 'Two' { 'WARNING: look' }), (New-PlanItem 'Three' { throw 'oops' })) 2
         @((Get-RunView $Run.LogRoot).Steps | ForEach-Object { "$($_.Name)=$($_.State) $($_.Note)".Trim() }) | Should -Be @('One=OK fine', 'Two=OK (warnings)', 'Three=FAILED (oops)')
     }
     It 'does nothing without one' {

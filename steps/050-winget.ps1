@@ -15,6 +15,7 @@
 # - An app that fails WingetFailStreak runs in a row gets a warning with what to do about it.
 @{
     Name     = 'winget apps'
+    Phase = 'update'; Locks = 'msi', 'winget'
     Timeout  = 180
     Run      = {
         if (-not (Test-Tool winget)) { Write-MissingWinget; return }
@@ -86,7 +87,7 @@
                 $installerCode = if (($out -join "`n") -match 'Installer failed with exit code: (-?\d+)') { $Matches[1] }
                 if ($code -eq 0) { $ok = $true; break }
                 # Another installation is running: wait a minute and try again (3 times).
-                if ($installerCode -eq '1618' -and $try -le 3) {
+                if (($installerCode -eq '1618' -or $code -eq -1978334974) -and $try -le 3) {   # (0x8A150102: winget's own code for it)
                     Write-Host "Another installation was in progress - retrying $($app.Id) in 60 s (attempt $try of 3)..."
                     Start-Sleep -Seconds 60
                     continue
@@ -109,7 +110,7 @@
                              elseif ($result.Problem -eq 'checksum') { "not updated: the download doesn't match winget's checksum" }
                              elseif ($result.Problem -eq 'user only') { "not updated: installed for your user only" }
                              elseif ($installerCode) { "failed (installer exit code $installerCode)" }
-                             else { "failed (winget exit code $code)" }
+                             else { "failed ($(Get-WingetFailure $code))" }
             $results.Add($result)
         }
         if ($Settings.CheckInstallerSigners) {
@@ -127,7 +128,7 @@
 
         # Apps that keep failing.
         $notUpdated = @($all | Where-Object { -not $_.Ok -and ($_.Problem -or $_.Result -like 'failed*') })
-        $streaks = Update-FailStreaks (Get-StepState 'winget-failures') @($notUpdated | ForEach-Object Id) @($all | Where-Object Ok | ForEach-Object Id)
+        $streaks = Update-FailStreaks (Get-StepState 'winget-failures') @($notUpdated | ForEach-Object Id) @($all | Where-Object Ok | ForEach-Object Id) @($apps | ForEach-Object Id)
         Save-StepState 'winget-failures' $streaks
         foreach ($r in $notUpdated) {
             $n = [int]$streaks[$r.Id]

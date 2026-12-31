@@ -114,6 +114,22 @@ function Send-CancelAlerts([string[]]$Problems) {
     if (Test-PushWanted $true) { Send-PushNotification "$env:COMPUTERNAME updates: not started" ($Problems -join "`n") }
 }
 
+# A run that an error ended: what did run goes in the history, and it's told as a failed one is. $ScriptPath: update.ps1.
+function Save-BrokenRun([string]$Message, [string]$ScriptPath) {
+    $said = "Something went wrong, and the run ended early: $Message"
+    foreach ($do in @(
+        { if ($Run.Results.Count -and -not $Run.Recorded) { Add-RunHistory } }
+        { Write-RunEvent 1003 $said }
+        { if ($Run.Settings.Notifications) { Show-Toast 'Updates ended early' $said } }
+        { if (Test-PushWanted $true) { Send-PushNotification "$env:COMPUTERNAME updates: ended early" $said } }
+        { Request-MorningSummary (New-BrokenSummary $said) $null $ScriptPath }
+    )) { try { [void](& $do) } catch { Write-Host "$_" } }
+}
+function New-BrokenSummary([string]$Said) {
+    @{ Title = "Updates ($($Run.Started.ToString('ddd HH:mm', [Globalization.CultureInfo]::InvariantCulture))) ended early"; News = $true
+       Lines = @("FAILED  $Said", "$($Run.Results.Count) steps had run by then. Run the updates again; if it keeps happening, Check this setup may say why.") }
+}
+
 # ----- Weekly digest (WeeklyDigest) -----
 
 # Whether a digest is due: on the first run on or after WeeklyDigest's day each week. $Last: when

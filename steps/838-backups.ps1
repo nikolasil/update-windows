@@ -3,7 +3,7 @@
 # your documents (a system image only counts when it's newer than BackupMaxAgeDays). Changes nothing.
 @{
     Name = 'Backups'
-    Parallel = $true
+    Phase = 'check'; Anytime = $true
     When = { $Settings.BackupMaxAgeDays -gt 0 }
     Run  = {
         $state = Get-BackupState

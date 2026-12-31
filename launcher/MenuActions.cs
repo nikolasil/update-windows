@@ -179,7 +179,7 @@ namespace UpdateWindowsApp
         {
             if (!Runs.Going()) return "No run is going on.";
             RunProgress p = StatusReader.ReadProgress();
-            if (!await Ask(item, "Stop the run?\n\n" + (p == null ? "" : "It's on " + Words.Progress(p, DateTime.Now) + ". ") + "That step is stopped where it is, so what it was installing may be half done, and the steps after it are not run. What is already updated stays. Run it again later for the rest.")) return null;
+            if (!await Ask(item, Words.StopQuestion(p, 0, DateTime.Now))) return null;
             Runs.AskToStop();
             return "Stopping the run. Its window says when it's done; the report lists what was stopped.";
         }

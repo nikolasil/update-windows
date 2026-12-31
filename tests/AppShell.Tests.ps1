@@ -229,7 +229,7 @@ Describe 'The program''s main window' {
         $texts = @(Get-TestTexts $shell.Places['Home'])
         foreach ($t in '1 step failed, 6 things need a look', "winget apps: didn't finish", 'No internet. The next run tries it again. If it keeps failing, its log says why.', 'Do this.', 'Note 4') { $texts | Should -Contain $t }
         $texts | Should -Not -Contain 'Note 5'
-        $shell.Home.LastRun.Text | Should -BeLike 'Last run yesterday at *. 41 steps, 1 update installed.'
+        $shell.Home.LastRun.Text | Should -BeLike 'Last run yesterday at *. 41 steps, 1 app updated.'
         $all = @($shell.Home.Body.Children | Where-Object { "$($_.Content)" -eq 'Show all 7' })[0]
         Invoke-Click $all; Wait-Ui
         Get-TestTexts $shell.Places['Home'] | Should -Contain 'Note 6'

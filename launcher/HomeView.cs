@@ -58,12 +58,12 @@ namespace UpdateWindowsApp
         public void Show(HomeData d)
         {
             Actions.Visibility = Note.Visibility = d.Running ? Visibility.Collapsed : Visibility.Visible;
-            Headline.Text = d.Progress != null ? "Running: " + d.Progress.Step : d.Running ? "A run is going on" : Words.Headline(d.LastRun, d.Problems, d.NotChecked.Contains("Security"));
+            Headline.Text = d.Progress != null ? "Running: " + Words.Step(d.Progress) : d.Running ? "A run is going on" : Words.Headline(d.LastRun, d.Problems, d.NotChecked.Contains("Security"));
             char icon; string tone = d.Running ? HeadTone(null, out icon) : HeadTone(d, out icon);
             HeadMark.Visibility = tone != null ? Visibility.Visible : Visibility.Collapsed;
             if (tone != null) { HeadMark.Text = icon.ToString(); Theme.Set(HeadMark, TextBlock.ForegroundProperty, tone); }
             LastRun.Text = string.IsNullOrEmpty(d.LastRun) ? "Press Update everything: the first run also checks the PC, and what it finds shows here."
-                : "Last run " + Menu.RunWhen(d.LastRun) + ". " + Ui.Count(d.LastSteps, "step") + (d.LastUpdates != null ? ", " + Ui.Count(d.LastUpdates.Value, "update") + " installed" : "") + ".";
+                : "Last run " + Menu.RunWhen(d.LastRun) + ". " + Ui.Count(d.LastSteps, "step") + (d.LastUpdates != null ? ", " + Ui.Count(d.LastUpdates.Value, "app") + " updated" : "") + ".";
             LastRun.ToolTip = string.IsNullOrEmpty(d.LastRun) ? null : d.LastRunText;
             Show(d.Notice);
             // The rest is made again only when it changed, so the keyboard's place in it isn't lost.
@@ -101,7 +101,7 @@ namespace UpdateWindowsApp
             return "Good";
         }
 
-        // At the top: that this version is new, or that a new one wasn't installed.
+        // At the top: that this version is new, that a new one wasn't installed, or that a restart is waiting.
         public void Show(Notice n)
         {
             string now = n == null ? "" : n.Kind + " " + n.Title;
@@ -109,21 +109,28 @@ namespace UpdateWindowsApp
             noticeShown = now;
             NoticePlace.Children.Clear();
             if (n == null) return;
-            bool waits = n.Kind == "waiting";
+            bool waits = n.Kind == "waiting", restart = n.Kind == "restart";
             var row = new StackPanel { Orientation = Orientation.Horizontal };
-            Button go = Ui.Button(waits ? "Try again" : "See what's new");
-            Ui.On(go, "Menu", delegate { return shell.Do(waits ? "newversion" : "whatsnew"); });
+            Button go = Ui.Button(restart ? "Restart now..." : waits ? "Try again" : "See what's new");
+            if (restart) Ui.On(go, "Menu", (Func<Task>)Restart); else Ui.On(go, "Menu", delegate { return shell.Do(waits ? "newversion" : "whatsnew"); });
             row.Children.Add(go);
-            if (!waits)
+            if (!waits && !restart)
             {
                 Button hide = Ui.Button("Hide");
                 hide.Margin = new Thickness(8, 0, 0, 0);
                 Ui.On(hide, "Menu", delegate { HomeReader.VersionSeen(); Show((Notice)null); });
                 row.Children.Add(hide);
             }
-            Card card = Ui.Card(new CardOptions { Icon = waits ? '\uE7BA' : '\uE781', Title = n.Title, Help = n.Help, Control = row });
+            Card card = Ui.Card(new CardOptions { Icon = restart ? '\uE777' : waits ? '\uE7BA' : '\uE781', Title = n.Title, Help = n.Help, Control = row });
             card.Root.Margin = new Thickness(0, 0, 0, 16);
             NoticePlace.Children.Add(card.Root);
+        }
+
+        async Task Restart()
+        {
+            if (Runs.Going()) { await Message.Show(shell.Window, "A run is going on. Restart once it's done.", App.Name, "OK", "Information"); return; }
+            if (await Message.Show(shell.Window, RunWindow.RestartQuestion, App.Name, "YesNo", "Warning", new Dictionary<string, string> { { "Yes", "Restart" }, { "No", "Cancel" } }) != "Yes") return;
+            if (!await RunWindow.RestartPc()) await Message.Show(shell.Window, RunWindow.NoRestart, App.Name, "OK", "Warning");
         }
 
         // The health card, what needs a look, the drives and the next run.
@@ -170,6 +177,8 @@ namespace UpdateWindowsApp
         {
             string note = Menu.Capital(r.Note), advice;
             d.Advice.TryGetValue(r.Step, out advice);
+            // (Addresses that only a click could use: the log has a button for them.)
+            if (advice != null) advice = Regex.Replace(advice, @"\s*\([a-z-]+://[^\s)]*\)", "");
             if (Words.Failed(r)) return new CardRow { Icon = '\uEA39', Tone = "Bad", Tag = r.Step,
                 Title = r.Step + ": " + Regex.Replace(Regex.Replace(r.Status, @"^FAILED \(exit code -?\d+\)$", "didn't finish"), "^FAILED", "failed"),
                 Help = (note != "" ? note + ". " : "") + "The next run tries it again. If it keeps failing, its log says why." };

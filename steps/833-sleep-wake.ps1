@@ -5,7 +5,7 @@
 # Power Options (Allow wake timers).
 @{
     Name = 'Sleep and wake'
-    Parallel = $true
+    Phase = 'check'
     When = { $Settings.CheckSleepWake }
     Run  = {
         $since = Get-StepLastDone 'sleep-wake'

@@ -3,6 +3,7 @@
 # Packages in KeepPackages (npm too) are left as they are.
 @{
     Name     = 'npm global packages'
+    Phase = 'update'; After = 'winget apps', 'Chocolatey packages', 'Node.js'
     Requires = 'npm'
     Run      = {
         # npm update -g reinstalls every global package even when none is outdated, so ask first.
@@ -78,12 +79,12 @@
         # npm outdated exits with 1 when something is outdated.
         $json = npm outdated -g --json 2>$null | Out-String
         $global:LASTEXITCODE = 0
-        $outdated = @(if ($json.Trim()) { ($json | ConvertFrom-Json).PSObject.Properties | ForEach-Object { "$($_.Name) $($_.Value.current) -> $($_.Value.latest)" } })
+        $outdated = @(if ($json.Trim()) { ($json | ConvertFrom-Json).PSObject.Properties | Where-Object { -not (Test-KeptPackage $_.Name) } | ForEach-Object { "$($_.Name) $($_.Value.current) -> $($_.Value.latest)" } })
         $outdated | ForEach-Object { Write-Host "  $_" }
         $npmNow = (npm -v).Trim(); $npmLatest = "$(npm view npm@latest version 2>$null)".Trim()
         $global:LASTEXITCODE = 0
         $note = if ($outdated.Count) { "$($outdated.Count) available" } else { 'up to date' }
-        if ($npmLatest -and $npmLatest -ne $npmNow -and -not ($outdated -like 'npm *')) { $note += ", npm $npmNow -> $npmLatest" }
+        if ($npmLatest -and $npmLatest -ne $npmNow -and -not (Test-KeptPackage 'npm') -and -not ($outdated -like 'npm *')) { $note += ", npm $npmNow -> $npmLatest" }
         Set-StepNote $note
     }
 }

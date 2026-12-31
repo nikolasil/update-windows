@@ -91,6 +91,26 @@ Describe 'Morning summary' {
         $s.Lines | Should -Contain 'Warning  C: is filling up'
         $s.Lines | Should -Contain 'Restart the PC to finish installing the updates.'
     }
+    It 'never says all was up to date when something needs you' {
+        (New-MorningSummary @{ Warnings = @(); Changes = @(); Restart = $true }).Title | Should -BeLike '*: the PC needs a restart'
+        (New-MorningSummary @{ Warnings = @('C: is filling up'); Changes = @() }).Title | Should -BeLike '*: nothing new, 1 thing needs a look'
+        $Run.Notes['Windows Update'] = '2 installed, 1 failed'
+        $s = New-MorningSummary @{ Warnings = @(); Changes = @(); Restart = $true }
+        $s.Title | Should -BeLike '*: 2 Windows updates installed, restart to finish'
+        $s.Lines | Should -Contain 'Windows Update: 2 installed'
+    }
+    It 'says in a sentence what a run did' {
+        $Run.Started = (Get-Date).AddMinutes(-4)
+        Get-RunResultText @{ Changes = @() } | Should -Be 'Nothing new to install; it took 4 minutes.'
+        $Run.Notes['Windows Update'] = '1 installed'
+        Get-RunResultText @{ Changes = @(1, 2) } | Should -Be 'Updated in 4 minutes: 2 apps and 1 Windows update.'
+    }
+    It 'tells about a run that an error ended' {
+        Mock Request-MorningSummary { }; Mock Add-RunHistory { }; Mock Write-RunEvent { }; Mock Show-Toast { throw 'no' }; Mock Send-PushNotification { }
+        Save-BrokenRun 'the disk is full' 'x' 6>$null
+        Should -Invoke Request-MorningSummary -Times 1 -Exactly -ParameterFilter { $Summary.Title -like '*ended early' -and $Summary.Lines[0] -like '*the disk is full' }
+        Should -Invoke Add-RunHistory -Times 1 -Exactly
+    }
     It 'says why a run was cancelled' {
         $s = New-MorningSummary @{} @('Only 3 GB free on C:')
         $s.Title | Should -BeLike "Updates didn't run*"

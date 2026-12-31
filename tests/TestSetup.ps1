@@ -9,7 +9,7 @@
 param()
 
 $RepoRoot = Split-Path $PSScriptRoot -Parent
-foreach ($lib in 'StepHelpers', 'Session', 'Settings', 'WindowData', 'Logging', 'Runner', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray') {
+foreach ($lib in 'StepHelpers', 'Session', 'Settings', 'WindowData', 'Logging', 'Runner', 'Plan', 'Discovery', 'Report', 'Alerts', 'Trends', 'Presence', 'Tray') {
     . (Join-Path $RepoRoot "lib\$lib.ps1")
 }
 
@@ -72,6 +72,14 @@ function Invoke-StepBody([hashtable]$Step, [hashtable]$Vars = @{}, [switch]$Chec
         Trends   = $trends
         ExitCode = $global:LASTEXITCODE
     }
+}
+
+# A step in a plan as Get-RunPlan makes them; $More: what else it has (WaitsFor, Gate, Locks, Alone, Usual, and the
+# step's own Variables, Requires, ...).
+function New-PlanItem([string]$Name, [scriptblock]$Code, [hashtable]$More = @{}) {
+    $item = @{ Step = @{ Name = $Name; Run = $Code }; Name = $Name; WaitsFor = @(); Gate = @(); Locks = @{}; Alone = $false; Usual = $null }
+    foreach ($k in $More.Keys) { if ($item.ContainsKey($k)) { $item[$k] = $More[$k] } else { $item.Step[$k] = $More[$k] } }
+    $item
 }
 
 # Loads WPF and Windows Forms, for the windows' code.

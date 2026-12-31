@@ -1,7 +1,7 @@
 # Updates modules installed from the PowerShell Gallery, except those in KeepPackages.
-# Runs before Windows Update so PSWindowsUpdate is current when that step uses it.
 @{
     Name = 'PowerShell modules'
+    Phase = 'update'
     Run  = {
         $installed = @(Get-InstalledModule -ErrorAction SilentlyContinue)
         if (-not $installed.Count) { Set-StepNote 'none installed from the PowerShell Gallery'; return }
@@ -27,6 +27,7 @@
         Enable-Tls12
         $available = @()
         foreach ($m in $installed) {
+            if (Test-KeptPackage $m.Name) { continue }
             $latest = Find-Module -Name $m.Name -Repository $m.Repository -ErrorAction SilentlyContinue
             if (($latest.Version -as [version]) -gt ($m.Version -as [version])) {
                 Write-Host "  $($m.Name) $($m.Version) -> $($latest.Version)"

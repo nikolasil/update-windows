@@ -3,7 +3,7 @@
 # expires (local accounts; a Microsoft account's password doesn't expire here). Changes nothing.
 @{
     Name = 'Certificates and passwords'
-    Parallel = $true
+    Phase = 'check'; Anytime = $true
     When = { $Settings.CertificateWarnDays -gt 0 }
     Run  = {
         $certs = @(Get-PersonalCertificates)

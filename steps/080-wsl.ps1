@@ -4,6 +4,7 @@
 # WSL still works, at the version it has.
 @{
     Name     = 'WSL'
+    Phase = 'update'; Locks = 'msi'
     Requires = 'wsl'
     When     = { Test-WslInstalled }
     WhenNot  = 'WSL is not installed'

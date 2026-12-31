@@ -2,6 +2,7 @@
 # restart needed" (3010, 1641, 350) aren't failures.
 @{
     Name     = 'Chocolatey packages'
+    Phase = 'update'; Locks = 'msi'
     Requires = 'choco'
     Run      = {
         $keep = @(Get-KeptPackages)
@@ -29,7 +30,14 @@
         # -r: one "name|current|available|pinned" line per outdated package.
         $outdated = @(choco outdated -r | Where-Object { $_ -match '^[^|]+\|[^|]+\|[^|]+\|' })
         if ($LASTEXITCODE -ne 0) { return }
-        $outdated | ForEach-Object { $p = $_ -split '\|'; Write-Host "  $($p[0]) $($p[1]) -> $($p[2])$(if ($p[3] -eq 'true') { ' (pinned)' })" }
-        Set-StepNote $(if ($outdated.Count) { "$($outdated.Count) available" } else { 'up to date' })
+        # Those a run leaves as they are don't count.
+        $stay = @(foreach ($line in $outdated) {
+            $p = $line -split '\|'
+            $why = if ($p[3] -eq 'true') { 'pinned' } elseif (Test-KeptPackage $p[0]) { 'KeepPackages' }
+            Write-Host "  $($p[0]) $($p[1]) -> $($p[2])$(if ($why) { " ($why)" })"
+            if ($why) { $p[0] }
+        })
+        $n = $outdated.Count - $stay.Count
+        Set-StepNote "$(if ($n) { "$n available" } else { 'up to date' })$(if ($stay.Count) { ", $($stay.Count) kept as they are" })"
     }
 }

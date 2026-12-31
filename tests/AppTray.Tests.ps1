@@ -70,6 +70,13 @@ Describe 'What the buttons of the icon by the clock do' {
         $asked.App | Should -BeLike "Stop the run?`n`nIt's on step 5 of 26, winget apps (just started). That step is stopped where it is, so what it was installing may be half done, and the steps after it are not run. What is already updated stays. Run it again later for the rest."
         $did | Should -Be @('stopped', "tip Stopping the run. Its window says when it's done; the report lists what was stopped.")
     }
+    It 'says so when several steps go on' {
+        $asked = @{}
+        $status.Progress = [UpdateWindowsApp.RunProgress]@{ Step = 'winget apps'; Number = 5; Total = 26; Others = 3; StepStarted = Get-Date }
+        $tray::Ask = [Func[string, string, bool]]{ param($Text) $asked.App = $Text; $false }.GetNewClosure()
+        $tray::Do('stop')
+        $asked.App | Should -BeLike "*It's on step 5 of 26, winget apps and 3 more (just started). The 4 steps going on now are stopped where they are*"
+    }
     It 'has a plain menu for when the panel cannot be made' {
         $menu = $tray::MakeMenu()
         try {

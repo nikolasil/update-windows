@@ -16,7 +16,7 @@ namespace UpdateWindowsApp
     public class RunRow { public string Run, Step, Status, Note; }
 
     // update-logs\state\progress.json.
-    public class RunProgress { public string Step; public int Number, Total; public DateTime StepStarted; }
+    public class RunProgress { public string Step; public int Number, Total, Others; public DateTime StepStarted; }   // Others: how many more go on beside it
 
     // Everything the icon and its panel show.
     public class Status
@@ -92,7 +92,6 @@ namespace UpdateWindowsApp
             try
             {
                 if (File.Exists(path)) Load(path, rows, newest);
-                else if (File.Exists(path + ".tmp")) return;   // the run is putting the new one in its place
             }
             catch (IOException) { return; }   // what was known stays, and it's read again next time
             catch (UnauthorizedAccessException) { return; }
@@ -147,7 +146,7 @@ namespace UpdateWindowsApp
             p.TryGetValue("StepStarted", out started);
             // The file is written when a step starts, so its own time does it too.
             if (!DateTime.TryParse(started, CultureInfo.InvariantCulture, DateTimeStyles.None, out at)) at = File.GetLastWriteTime(path);
-            return new RunProgress { Step = step, Number = Json.Number(p, "Number") ?? 0, Total = Json.Number(p, "Total") ?? 0, StepStarted = at };
+            return new RunProgress { Step = step, Number = Json.Number(p, "Number") ?? 0, Total = Json.Number(p, "Total") ?? 0, Others = Json.Number(p, "Others") ?? 0, StepStarted = at };
         }
 
         // Whether DisabledSteps has all of the Security area's checks, from both settings files as Read-Settings
@@ -245,7 +244,20 @@ namespace UpdateWindowsApp
         public static string Progress(RunProgress p, DateTime now)
         {
             double mins = Math.Floor((now - p.StepStarted).TotalMinutes);
-            return "step " + p.Number + " of " + p.Total + ", " + p.Step + " (" + (mins < 1 ? "just started" : mins.ToString(En) + " min so far") + ")";
+            return "step " + p.Number + " of " + p.Total + ", " + Step(p) + " (" + (mins < 1 ? "just started" : mins.ToString(En) + " min so far") + ")";
+        }
+
+        // "winget apps", or "winget apps and 3 more".
+        public static string Step(RunProgress p) { return p.Step + (p.Others > 0 ? " and " + p.Others.ToString(En) + " more" : ""); }
+
+        // What "Stop the run" asks, everywhere. running: how many steps go on; 0: as p says.
+        public static string StopQuestion(RunProgress p, int running, DateTime now)
+        {
+            if (running == 0 && p != null) running = p.Others + 1;
+            return "Stop the run?\n\n" + (p == null ? "" : "It's on " + Progress(p, now) + ". ")
+                + (running > 1 ? "The " + running.ToString(En) + " steps going on now are stopped where they are, so what they were installing may be half done, and the others are not run."
+                               : "That step is stopped where it is, so what it was installing may be half done, and the steps after it are not run.")
+                + " What is already updated stays. Run it again later for the rest.";
         }
 
         // Get-MenuHeadline.
@@ -264,7 +276,7 @@ namespace UpdateWindowsApp
         // Get-TrayStatus' Text: at most 63 characters, more would be an error.
         public static string Tooltip(Status s)
         {
-            if (s.Running) return s.Progress == null ? "Update Windows: a run is going on..." : Limit("Update Windows: running\nStep " + s.Progress.Number + " of " + s.Progress.Total + "\n" + s.Progress.Step);
+            if (s.Running) return s.Progress == null ? "Update Windows: a run is going on..." : Limit("Update Windows: running\nStep " + s.Progress.Number + " of " + s.Progress.Total + "\n" + Step(s.Progress));
             if (s.Last.Count == 0) return "Update Windows: no runs yet";
             int failed = s.Last.FindAll(Failed).Count, warned = s.Last.FindAll(Warned).Count;
             // With the health score it's the first line (there's no room for both).

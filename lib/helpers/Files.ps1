@@ -7,74 +7,23 @@
 # folders to leave out. -SkipApps also skips where programs and games are installed (Program Files, ProgramData, Steam,
 # Xbox, Epic, ...): they ship identical files on purpose, and those can't be deleted. $Stop: ends it early.
 function Get-LargeFiles([string]$Root, [double]$MinBytes, [string[]]$Skip = @(), [switch]$SkipApps, [Threading.CancellationToken]$Stop = [Threading.CancellationToken]::None) {
-    Add-LargeFilesType
+    Add-FolderSizesType
     # Your own folder can be called Windows or Recovery too: those only count at the top of the drive.
     $top = '^(Windows|\$WinREAgent|\$SysReset|\$Windows\.~BT|\$Windows\.~WS|Recovery|Config\.Msi)$'
     $names = '\$Recycle\.Bin|System Volume Information|WindowsApps|WinSxS'
     if ($SkipApps) { $names += '|Program Files|Program Files \(x86\)|ProgramData|steamapps|SteamLibrary|XboxGames|Epic Games|Riot Games|GOG Games|GOG Galaxy|EA Games|Ubisoft Game Launcher|Battle\.net|ModifiableWindowsApps' }
-    foreach ($f in [UpdateWindows.LargeFiles]::Find($Root, [long]$MinBytes, $top, "^($names)$", [string[]]@($Skip | Where-Object { $_ }), $Stop)) {
-        [pscustomobject]@{ Path = $f.FullName; Bytes = [double]$f.Length }
+    foreach ($f in [UpdateWindows.BigFiles]::Find($Root, [long]$MinBytes, $top, "^($names)$", [string[]]@($Skip | Where-Object { $_ }), [UpdateWindows.Disk]::Threads($Root, 8), $Stop)) {
+        [pscustomobject]@{ Path = $f.Path; Bytes = [double]$f.Bytes }
     }
 }
 
-# Compiled, with a few threads: a whole drive takes PowerShell a minute or more.
+# Comparing two files, and the Recycle Bin. (Finding big files is in Cleanup.ps1, with the other work on whole drives.)
 function Add-LargeFilesType {
     if ('UpdateWindows.LargeFiles' -as [type]) { return }
     Add-Type -TypeDefinition @'
-using System; using System.Collections.Concurrent; using System.Collections.Generic; using System.IO; using System.Runtime.InteropServices; using System.Text.RegularExpressions; using System.Threading; using System.Threading.Tasks;
+using System; using System.IO; using System.Runtime.InteropServices; using System.Threading;
 namespace UpdateWindows {
     public static class LargeFiles {
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
-        struct FindData {
-            public uint Attributes; public long Created, Accessed, Written; public uint SizeHigh, SizeLow, Tag, Reserved;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string Short;
-        }
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr FindFirstFile(string name, out FindData data);
-        [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr find);
-
-        // Links, but not OneDrive's folders, which have the same mark.
-        static bool IsLink(FileSystemInfo f) {
-            if ((f.Attributes & FileAttributes.ReparsePoint) == 0) return false;
-            FindData data;
-            IntPtr find = FindFirstFile(f.FullName, out data);
-            if (find == new IntPtr(-1)) return true;
-            FindClose(find);
-            return (data.Tag & 0x20000000) != 0;
-        }
-        static void List(DirectoryInfo dir, long min, Regex skip, string[] skipPaths, Action<DirectoryInfo> into, ConcurrentQueue<FileInfo> found, CancellationToken stop) {
-            try {
-                foreach (var e in dir.EnumerateFileSystemInfos()) {
-                    if (stop.IsCancellationRequested) return;
-                    var sub = e as DirectoryInfo;
-                    if (sub == null) {
-                        var f = (FileInfo)e;
-                        try { if (f.Length >= min && ((int)f.Attributes & 0x441000) == 0 && !IsLink(f)) found.Enqueue(f); } catch (IOException) { }
-                        continue;
-                    }
-                    if (((int)sub.Attributes & 0x40000) != 0 || skip.IsMatch(sub.Name) || IsLink(sub)) continue;
-                    string full = sub.FullName.TrimEnd('\\') + "\\";
-                    if (Array.Exists(skipPaths, p => full.StartsWith(p.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))) continue;
-                    into(sub);
-                }
-            } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (System.Security.SecurityException) { }
-        }
-        public static FileInfo[] Find(string root, long min, string topNames, string names, string[] skipPaths, CancellationToken stop) {
-            var how = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-            var top = new Regex(topNames + "|" + names, how); var below = new Regex(names, how);
-            var found = new ConcurrentQueue<FileInfo>();
-            var level = new List<DirectoryInfo> { new DirectoryInfo(root) };
-            for (bool first = true; level.Count > 0 && !stop.IsCancellationRequested; first = false) {
-                var next = new ConcurrentQueue<DirectoryInfo>();
-                var skip = first ? top : below;
-                Parallel.ForEach(level, new ParallelOptions { MaxDegreeOfParallelism = 4 }, d => List(d, min, skip, skipPaths, next.Enqueue, found, stop));
-                level = new List<DirectoryInfo>(next);
-            }
-            var all = found.ToArray();
-            Array.Sort(all, (a, b) => string.Compare(a.FullName, b.FullName, StringComparison.OrdinalIgnoreCase));
-            return all;
-        }
-
         static int Fill(Stream s, byte[] buffer) {
             int n = 0, got;
             while (n < buffer.Length && (got = s.Read(buffer, n, buffer.Length - n)) > 0) n += got;
@@ -128,33 +77,18 @@ namespace UpdateWindows {
 '@
 }
 
-# A fingerprint of a file from its size and 1 MB from its start, middle and end: files with the same
-# one look the same (comparing every byte of big files would take too long; that's done before one is removed).
-function Get-FileFingerprint([string]$Path) {
-    $stream = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
-    try {
-        $sha = [Security.Cryptography.SHA256]::Create()
-        $chunk = 1MB; $buffer = New-Object byte[] $chunk
-        $len = $stream.Length
-        foreach ($at in @(0, [math]::Max(0, [math]::Floor($len / 2) - $chunk / 2), [math]::Max(0, $len - $chunk)) | Select-Object -Unique) {
-            [void]$stream.Seek([long]$at, 'Begin')
-            $n = $stream.Read($buffer, 0, $chunk)
-            [void]$sha.TransformBlock($buffer, 0, $n, $null, 0)
-        }
-        [void]$sha.TransformFinalBlock((New-Object byte[] 0), 0, 0)
-        "$len-" + [BitConverter]::ToString($sha.Hash).Replace('-', '')
-    } finally { $stream.Dispose() }
-}
-
 # Groups of identical files ($Files: Path, Bytes), the most space wasted first: Bytes (each), Count,
-# Wasted (all copies but one), Paths. $Fingerprint: how to fingerprint a path (Get-FileFingerprint).
-function Find-DuplicateFiles($Files, [scriptblock]$Fingerprint = { param($p) Get-FileFingerprint $p }) {
-    @(foreach ($sameSize in @($Files | Group-Object Bytes | Where-Object Count -gt 1)) {
-        $prints = @($sameSize.Group | ForEach-Object {
-            $print = try { & $Fingerprint $_.Path } catch { $null }
-            if ($print) { [pscustomobject]@{ Path = $_.Path; Bytes = $_.Bytes; Print = $print } }
-        })
-        foreach ($same in @($prints | Group-Object Print | Where-Object Count -gt 1)) {
+# Wasted (all copies but one), Paths. Files of the same size count as identical when 1 MB from their start, middle and end is
+# the same (comparing every byte of big files would take too long; that's done before one is removed).
+function Find-DuplicateFiles($Files) {
+    Add-FolderSizesType
+    $sizes = @($Files | Group-Object Bytes | Where-Object Count -gt 1)
+    $paths = [string[]]@($sizes | ForEach-Object { $_.Group } | ForEach-Object Path)
+    $found = [UpdateWindows.BigFiles]::Fingerprints($paths, 4)
+    $prints = @{}
+    for ($i = 0; $i -lt $paths.Count; $i++) { $prints[$paths[$i]] = $found[$i] }   # $null: can't be read
+    @(foreach ($sameSize in $sizes) {
+        foreach ($same in @($sameSize.Group | Where-Object { $prints[$_.Path] } | Group-Object { $prints[$_.Path] } | Where-Object Count -gt 1)) {
             $bytes = [double]$same.Group[0].Bytes
             [pscustomobject]@{ Bytes = $bytes; Count = $same.Count; Wasted = $bytes * ($same.Count - 1); Paths = @($same.Group | ForEach-Object Path | Sort-Object) }
         }

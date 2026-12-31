@@ -4,6 +4,7 @@
 # installed (they ship identical files on purpose) and this script's driver backups and OneDrive are left out. Files count as the same when their size and samples of their content match.
 @{
     Name    = 'Duplicate files'
+    Phase = 'check'; Anytime = $true; After = 'Driver backup'; Locks = 'disk'
     Heavy   = $true   # waits for a run on the charger (LightRunOnBattery)
     Timeout = 60
     When    = { $Settings.DuplicateFilesEveryDays -gt 0 }
@@ -18,8 +19,8 @@
         $skip = @(@(Join-Path $LogRoot 'Driver backups') + @($env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial) | Where-Object { $_ })
         $files = @(foreach ($d in $drives) { Write-Host "Looking at $d\ ..."; Get-LargeFiles "$d\" 100MB $skip -SkipApps })
         $dupes = @(Find-DuplicateFiles $files)
-        Save-StepDone 'duplicate-files'
         Save-StepState 'duplicate-files' @{ Run = (Get-Date -Format 's'); Groups = @($dupes) }   # for the menu's window
+        Save-StepDone 'duplicate-files'
         if (-not $dupes.Count) { Set-StepNote "no duplicates among $($files.Count) big files"; return }
         $wasted = ($dupes | Measure-Object Wasted -Sum).Sum
         Write-Host "Files stored more than once ($(Format-Size $wasted) in extra copies):"

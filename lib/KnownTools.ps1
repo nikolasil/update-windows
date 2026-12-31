@@ -13,9 +13,18 @@
 #             earlier one that failed. (Windows PowerShell drops double quotes inside a program's argument.)
 #   Timeout   optional: minutes (default StepTimeoutMinutes)
 #   Note      optional: why it's worth adding, or what to watch out for
+#   Phase, After, Locks   when it may run beside others (lib\Plan.ps1)
+
+# A tool can come from any of these, and nothing may replace it while it runs: the extra steps wait for them.
+$own = 'winget apps', 'Microsoft Store apps', 'Chocolatey packages', 'WSL', 'Node.js', 'npm global packages', 'pip (*', 'VS Code extensions',
+       '.NET tools', 'GitHub CLI extensions', 'Docker cleanup', 'Flutter'
+$tools = $own + 'Scoop apps'
+# mise brings languages of its own (Node.js, PHP, Java), and takes the old one away: what runs on those waits for it too.
+$more = $tools + 'mise', 'Rust toolchains', 'pipx apps', 'uv tools', 'MSYS2 packages'
 
 @{
     Name     = 'Scoop apps'
+    Phase    = 'update'; After = $own; Locks = 'msi'
     Help     = 'Programs installed with Scoop'
     Requires = 'scoop'
     Run      = @'
@@ -28,6 +37,7 @@ if ($first) { $global:LASTEXITCODE = $first }
 
 @{
     Name     = 'Rust toolchains'
+    Phase    = 'update'; After = $tools
     Help     = 'The Rust programming language'
     Requires = 'rustup'
     Run      = 'rustup update'
@@ -35,6 +45,7 @@ if ($first) { $global:LASTEXITCODE = $first }
 
 @{
     Name     = 'pipx apps'
+    Phase    = 'update'; After = $tools
     Help     = 'Python programs installed with pipx'
     Requires = 'pipx'
     Run      = 'pipx upgrade-all'
@@ -42,6 +53,7 @@ if ($first) { $global:LASTEXITCODE = $first }
 
 @{
     Name     = 'uv tools'
+    Phase    = 'update'; After = $tools
     Help     = 'Python programs installed with uv'
     Requires = 'uv'
     Run      = 'uv tool upgrade --all'
@@ -49,6 +61,7 @@ if ($first) { $global:LASTEXITCODE = $first }
 
 @{
     Name     = 'Conda'
+    Phase    = 'update'; After = $more
     Help     = 'Conda itself, not the packages in your environments'
     Detect   = { Get-CondaPath }
     Run      = '@() | & (Get-CondaPath) update -n base conda -y'
@@ -57,6 +70,7 @@ if ($first) { $global:LASTEXITCODE = $first }
 
 @{
     Name     = 'pnpm global packages'
+    Phase    = 'update'; After = $tools
     Help     = 'Command-line tools installed with pnpm'
     Requires = 'pnpm'
     Run      = 'pnpm update -g'
@@ -64,6 +78,7 @@ if ($first) { $global:LASTEXITCODE = $first }
 
 @{
     Name     = 'Bun'
+    Phase    = 'update'; After = $tools
     Help     = 'The Bun JavaScript runtime'
     Requires = 'bun'
     Run      = 'bun upgrade'
@@ -71,6 +86,7 @@ if ($first) { $global:LASTEXITCODE = $first }
 
 @{
     Name     = 'Deno'
+    Phase    = 'update'; After = $tools
     Help     = 'The Deno JavaScript runtime'
     Requires = 'deno'
     Run      = 'deno upgrade'
@@ -78,6 +94,7 @@ if ($first) { $global:LASTEXITCODE = $first }
 
 @{
     Name     = 'mise'
+    Phase    = 'update'; After = $tools + @('Rust toolchains', 'pipx apps', 'uv tools', 'pnpm global packages', 'Bun', 'Deno')
     Help     = 'mise, and the developer tools it installed'
     Requires = 'mise'
     Run      = @'
@@ -89,6 +106,7 @@ mise upgrade
 
 @{
     Name     = 'Ruby gems'
+    Phase    = 'update'; After = $more
     Help     = 'Ruby''s packages'
     Requires = 'gem'
     Run      = @'
@@ -100,6 +118,7 @@ if ($LASTEXITCODE -ne 0) { Write-Warning 'RubyGems itself could not be updated. 
 
 @{
     Name     = 'Composer'
+    Phase    = 'update'; After = $more
     Help     = 'Composer, and PHP''s global packages'
     Requires = 'composer'
     Run      = @'
@@ -114,6 +133,7 @@ if ($first) { $global:LASTEXITCODE = $first }
 
 @{
     Name     = 'Google Cloud CLI'
+    Phase    = 'update'; After = $tools
     Help     = 'Google Cloud''s command-line tools'
     Requires = 'gcloud'
     Run      = @'
@@ -131,6 +151,7 @@ try {
 
 @{
     Name     = 'Azure CLI'
+    Phase    = 'update'; After = $tools
     Help     = 'Extensions of Microsoft Azure''s command-line tool; winget updates the tool itself'
     Requires = 'az'
     Run      = @'
@@ -146,6 +167,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
 
 @{
     Name     = 'Android SDK'
+    Phase    = 'update'; After = $more
     Help     = 'The parts of the Android developer kit'
     Timeout  = 60
     Detect   = { Get-SdkManagerPath }
@@ -155,6 +177,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
 
 @{
     Name     = '.NET workloads'
+    Phase    = 'update'; After = $tools; Locks = 'msi', 'dotnet'
     Help     = 'Extra parts of the .NET developer kit'
     Requires = 'dotnet'
     Detect   = { (Test-Tool dotnet) -and (dotnet --list-sdks 2>$null) }
@@ -163,6 +186,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
 
 @{
     Name     = 'VS Code Insiders extensions'
+    Phase    = 'update'; After = $tools
     Help     = 'Add-ons of the Insiders edition of Visual Studio Code'
     Requires = 'code-insiders'
     Run      = 'code-insiders --update-extensions'
@@ -170,6 +194,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
 
 @{
     Name     = 'PowerShell 7 modules'
+    Phase    = 'update'; After = $tools; Locks = 'msi'
     Help     = 'Add-ons of PowerShell 7'
     Detect   = { (Test-Tool pwsh) -and @(Get-ChildItem -LiteralPath (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Modules'), "$env:ProgramFiles\PowerShell\Modules" -Directory -ErrorAction SilentlyContinue).Count }
     Run      = @'
@@ -181,6 +206,7 @@ pwsh -NoProfile -NonInteractive -Command ('$keep = @(' + $keep + '); $bad = 0; G
 
 @{
     Name     = 'Microsoft Office'
+    Phase    = 'update'; After = $tools; Locks = 'msi'
     Help     = 'Starts Office''s own updater, which goes on in the background'
     Detect   = { Test-Path "$env:ProgramFiles\Common Files\microsoft shared\ClickToRun\OfficeC2RClient.exe" }
     Run      = @'
@@ -192,6 +218,7 @@ Set-StepNote 'Office update started'
 
 @{
     Name     = 'WSL Linux packages'
+    Phase    = 'update'; After = $tools
     Help     = 'The programs inside your Linux systems'
     Timeout  = 60
     # Any distribution besides Docker Desktop's own.
@@ -211,6 +238,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
 
 @{
     Name     = 'Go tools'
+    Phase    = 'update'; After = $more
     Help     = 'Programs installed with go install'
     Requires = 'gup'
     Run      = 'gup update'
@@ -219,6 +247,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
 
 @{
     Name     = 'Cargo apps'
+    Phase    = 'update'; After = $more
     Help     = 'Programs installed with cargo install'
     Requires = 'cargo-install-update'
     Run      = 'cargo install-update -a'
@@ -227,6 +256,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
 
 @{
     Name     = 'Poetry'
+    Phase    = 'update'; After = $more + 'Conda'
     Help     = 'Python''s Poetry tool'
     Requires = 'poetry'
     Run      = 'poetry self update'
@@ -235,6 +265,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
 
 @{
     Name     = 'Yarn global packages'
+    Phase    = 'update'; After = $more
     Help     = 'Command-line tools installed with Yarn 1'
     Detect   = { (Test-Tool yarn) -and (Test-Path -LiteralPath "$env:LOCALAPPDATA\Yarn\Data\global\package.json") }
     Run      = @'
@@ -246,6 +277,7 @@ yarn global upgrade
 
 @{
     Name     = 'Julia'
+    Phase    = 'update'; After = $tools
     Help     = 'The Julia programming language'
     Requires = 'juliaup'
     Run      = 'juliaup update'
@@ -253,6 +285,7 @@ yarn global upgrade
 
 @{
     Name     = 'MSYS2 packages'
+    Phase    = 'update'; After = $tools
     Help     = 'The programs inside MSYS2'
     Timeout  = 60
     Detect   = { Test-Path "$env:SystemDrive\msys64\usr\bin\bash.exe" }
@@ -264,6 +297,7 @@ foreach ($i in 1, 2) { @() | & "$env:SystemDrive\msys64\usr\bin\bash.exe" -lc 'p
 
 @{
     Name     = 'Dell drivers and BIOS'
+    Phase    = 'update'; After = $tools + 'Windows Update'; Locks = 'msi', 'servicing', 'wua'
     Help     = 'With Dell Command | Update; may need a restart'
     Timeout  = 60
     Detect   = { Get-DellUpdatePath }
@@ -279,6 +313,7 @@ elseif ($LASTEXITCODE -eq 0) { Set-StepNote 'updates installed' }
 
 @{
     Name     = 'Lenovo drivers and BIOS'
+    Phase    = 'update'; After = $tools + 'Windows Update'; Locks = 'msi', 'servicing', 'wua'
     Help     = 'With Lenovo System Update; may need a restart'
     Timeout  = 60
     Detect   = { Test-Path "${env:ProgramFiles(x86)}\Lenovo\System Update\tvsu.exe" }
@@ -292,6 +327,7 @@ elseif ($LASTEXITCODE -eq 0) { Set-StepNote 'updates installed' }
 
 @{
     Name     = 'HP drivers and BIOS'
+    Phase    = 'update'; After = $tools + 'Windows Update'; Locks = 'msi', 'servicing', 'wua'
     Help     = 'With HP Image Assistant; may need a restart'
     Timeout  = 60
     Detect   = { Test-Path "$env:ProgramFiles\HP\HPIA\HPImageAssistant.exe" }

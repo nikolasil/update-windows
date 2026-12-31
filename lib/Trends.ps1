@@ -111,7 +111,7 @@ function Get-FolderGrowth {
 
 # ----- trends.csv: other measurements, one row per measure, item and run -----
 # Steps record them with Set-StepTrend (lib\StepHelpers.ps1): drive wear and temperature, battery
-# capacity, startup time, crashes; update.ps1 adds how many apps each run updated.
+# capacity, startup time, crashes; update.ps1 adds how many apps each run updated and how long it took.
 
 function Get-TrendsPath { Join-Path $Run.LogRoot 'trends.csv' }
 
@@ -156,6 +156,16 @@ function Get-TrendWarnings($Rows, $Values, [datetime]$Now = (Get-Date)) {
         $worn = [double]$v.Value
         if ($worn - $low -ge 5) { "$($v.Item) wore $($worn - $low)% in the last 30 days (now $worn% worn) - much faster than usual; check what is writing to it." }
     }
+}
+
+# How many minutes each run in $History took, by its time: 'Run minutes' in $Trends, as steps that run side by side take less
+# than their minutes together; those together for a run of before that was kept.
+function Get-RunLengths($History, $Trends) {
+    $length = @{}
+    foreach ($r in @($History)) { if ($r) { $length[[string]$r.Run] += [double]$r.Minutes } }
+    foreach ($t in @($Trends)) { if ($t.Measure -eq 'Run minutes' -and $length.ContainsKey([string]$t.Run) -and "$($t.Value)" -match '^\d+(\.\d+)?$') { $length[[string]$t.Run] = [double]$t.Value } }
+    foreach ($k in @($length.Keys)) { $length[$k] = [math]::Round($length[$k], 1) }
+    $length
 }
 
 # Chart points (Date, Value, Series) from trends.csv rows of the given measures. $SeriesBy: 'Item'
@@ -370,10 +380,7 @@ function Get-HealthDrop($Previous, $Health, [int]$MinDrop) {
 # The last health score, kept in update-logs\state\health.json: @{ When; Score; Parts } or $null.
 function Save-HealthScore($Health, [string]$LogRoot = $Run.LogRoot) {
     if (-not $Health) { return }
-    $dir = Join-Path $LogRoot 'state'
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    ConvertTo-Json -InputObject @{ When = Format-RunTime (Get-Date); Score = $Health.Score; Parts = @($Health.Parts) } -Depth 4 |
-        Set-Content -LiteralPath (Join-Path $dir 'health.json') -Encoding UTF8
+    Save-StateFile (Join-Path $LogRoot 'state\health.json') (ConvertTo-Json -InputObject @{ When = Format-RunTime (Get-Date); Score = $Health.Score; Parts = @($Health.Parts) } -Depth 4)
 }
 function Get-SavedHealthScore([string]$LogRoot = $Run.LogRoot) {
     $file = Join-Path $LogRoot 'state\health.json'

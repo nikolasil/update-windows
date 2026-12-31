@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using Microsoft.Win32;
 using System.Text.RegularExpressions;
 
 namespace UpdateWindowsApp
@@ -111,7 +112,6 @@ namespace UpdateWindowsApp
             try
             {
                 if (File.Exists(path)) StatusReader.Load(path, rows, steps);
-                else if (File.Exists(path + ".tmp")) return;   // the run is putting the new one in its place
             }
             catch (IOException) { return; }   // what was known stays, and it's read again next time
             catch (UnauthorizedAccessException) { return; }
@@ -340,7 +340,16 @@ namespace UpdateWindowsApp
         // True until the first page has been answered, or a run has been made (Test-FirstStart).
         public static bool FirstStart() { return !File.Exists(State("first-start.txt")) && !File.Exists(Path.Combine(App.LogRoot, "history.csv")); }
 
-        // Get-VersionNotice.
+        // Windows waits for a restart (Test-RestartPending). Another one for the tests.
+        public static Func<bool> RestartPending = delegate
+        {
+            using (RegistryKey pc = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                foreach (string name in new[] { @"Component Based Servicing\RebootPending", @"WindowsUpdate\Auto Update\RebootRequired" })
+                    using (RegistryKey k = pc.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\" + name)) if (k != null) return true;
+            return false;
+        };
+
+        // Get-VersionNotice, and a restart that is waiting.
         static Notice FindNotice()
         {
             string now = App.Version();
@@ -349,6 +358,8 @@ namespace UpdateWindowsApp
             // Not while it's being installed, or a run that installs it at its end is going on.
             if (file != null && !Installing(file) && !Runs.Going())
                 return new Notice { Kind = "waiting", Title = "Version " + file.Substring("UpdateWindows-Setup-".Length) + " of Update Windows was not installed", Help = "You still have version " + now + ", and it works. Try again now, or the next full run does." };
+            if (!Runs.Going() && RestartPending())
+                return new Notice { Kind = "restart", Title = "Restart the PC to finish installing updates", Help = "Until then some of them, security updates among them, may not be in use yet." };
             // Written by the first page, which a PC used before 1.2.0 may only have.
             string seen = File.Exists(State("seen-version.txt")) ? FirstLine(State("seen-version.txt")) : FirstLine(State("first-start.txt"));
             return seen == now ? null : new Notice { Kind = "updated", Title = "This is version " + now + " of Update Windows", Help = "It changed since you last looked." };

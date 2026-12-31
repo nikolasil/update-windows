@@ -4,6 +4,7 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'TestSetup.ps1')
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
     Add-AppCode
+    [UpdateWindowsApp.HomeReader]::RestartPending = { $false }   # not this PC's
     $Root = Join-Path $TestTemp 'program'
     $LogRoot = $Run.LogRoot = Join-Path $Root 'update-logs'
     [UpdateWindowsApp.App]::Use($Root, $LogRoot)
@@ -91,6 +92,8 @@ Describe 'What Home reads' {
         "$($n.Kind): $($n.Title). $($n.Help)" | Should -Be 'waiting: Version 1.10.0 of Update Windows was not installed. You still have version 1.9.0, and it works. Try again now, or the next full run does.'
         Set-Content (Join-Path $Root 'VERSION') '1.10.0'
         (New-Reader).Read($true).Notice.Kind | Should -Be 'updated'
+        [UpdateWindowsApp.HomeReader]::RestartPending = { $true }
+        try { (New-Reader).Read($true).Notice.Kind | Should -Be 'restart' } finally { [UpdateWindowsApp.HomeReader]::RestartPending = { $false } }
         [UpdateWindowsApp.HomeReader]::VersionSeen()
         (New-Reader).Read($true).Notice | Should -BeNullOrEmpty
         Get-Content (Join-Path $LogRoot 'state\seen-version.txt') | Should -Be '1.10.0'

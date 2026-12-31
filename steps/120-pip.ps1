@@ -11,6 +11,7 @@ foreach ($version in $pythons.Keys) {
     if ($dir -and ((Test-Path -LiteralPath (Join-Path $dir 'conda-meta')) -or (Test-Path -LiteralPath (Join-Path $dir 'Lib\EXTERNALLY-MANAGED')))) { continue }
     @{
         Name      = "pip (Python $version)"
+        Phase = 'update'; After = 'winget apps', 'Chocolatey packages', 'Node.js', 'Microsoft Store apps'; Locks = 'pip'   # (a Python can come from the Store)
         Variables = @{ Python = $pythons[$version] }
         Run       = {
             $done = @()
@@ -83,6 +84,8 @@ foreach ($version in $pythons.Keys) {
         Check     = {
             $outdated = @(& $Python -m pip list --outdated --format=json --disable-pip-version-check 2>$null | Out-String | ConvertFrom-Json | ForEach-Object { $_ })
             if ($LASTEXITCODE -ne 0) { return }
+            if (-not $Settings.UpgradeAllPipPackages) { $outdated = @($outdated | Where-Object { $_.name -eq 'pip' }) }
+            $outdated = @($outdated | Where-Object { -not (Test-KeptPackage $_.name) })
             $outdated | ForEach-Object { Write-Host "  $($_.name) $($_.version) -> $($_.latest_version)" }
             Set-StepNote $(if ($outdated.Count) { "$($outdated.Count) available" } else { 'up to date' })
         }

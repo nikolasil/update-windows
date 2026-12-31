@@ -3,6 +3,45 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.11.0
+
+- **Runs are much shorter: steps that don't get in each other's way now run at the same time.** Nothing is installed before
+  the restore point, the driver backup and the list of apps are done, two installers never run at once, and the cleanup
+  still comes last. Your own steps run alone, as before.
+- **New setting "Steps at the same time"** instead of the one for checks: automatic, or 1 for one after another. It's
+  at most 2 on battery, or while you use the PC during a scheduled run.
+- **Stopping a step, or its time limit, ends only what that step started**, and a step that crashes doesn't end the run.
+- **Windows is searched for updates once per run** instead of twice. The PSWindowsUpdate module isn't needed any more; if you
+  have it, it stays (`Uninstall-Module PSWindowsUpdate` removes it).
+- **Faster on an SSD**: measuring folders takes about a third of the time, and deleting old temp files less than half. After a big
+  cleanup, writing down what was removed takes under a second, and no longer close to a GB of memory.
+- The run's window says it's done as soon as the report is there, and History shows how long a run really took.
+- Windows updates that only wait for a restart are said as such, and their errors come in plain words. When Windows is
+  installing something itself, the run waits for it, up to 10 minutes.
+- **The cleanup checks each file's own dates right before deleting it.** In rare cases it could delete a new temp file.
+- "Stop the run" says how many steps it stops.
+- A cleanup that is stopped halfway leaves a list of what it had removed.
+- Duplicate files over 2 GB are found too: they were skipped without a word. Folder sizes count files with very long paths.
+
+## 1.10.0
+
+- **A run no longer ends halfway because a window was reading its progress** at that moment. If an error does end one, it
+  says so: in a notification, the morning summary and the history. Until now it just stopped.
+- **Home says when a restart is waiting**, with a button to restart.
+- **A run's window says about how many minutes are left.** At the end, what needs a look is on top, and it says what was
+  updated and how long it took.
+- **The morning summary no longer says "everything was already up to date"** when Windows was updated, a restart is
+  waiting or something needs a look.
+- Store apps that are ordinary programs, such as Viber, are no longer "waiting for the Store", which never updates those: it says
+  to update them from their own menu.
+- A warning when Windows threw away all restore points because they had too little space.
+- Windows updates are counted right: virus definitions are said apart, and one that wasn't installed isn't counted.
+- "Check for updates" no longer counts packages that a run leaves as they are.
+- Stop the run also counts while the report is written: the PC then doesn't restart by itself.
+- A check that ran out of time no longer leaves its programs running, and a changed clock no longer upsets the time limits.
+- Smaller things: long lines in the step logs wrap, common winget errors are in words, "failed N runs in a row" only counts
+  runs in a row, and apps that update themselves (such as Discord) are left to do so.
+
 ## 1.9.0
 
 - **The windows open much faster**: the main window shows in about a third of a second, and settings, the tools and a

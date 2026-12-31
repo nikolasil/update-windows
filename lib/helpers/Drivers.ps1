@@ -1,5 +1,27 @@
 # Step helpers (loaded by lib\StepHelpers.ps1). Driver backups, old driver versions, graphics driver and BIOS.
 
+# ----- The list of drivers -----
+
+# Changes when a driver package is added or removed: Windows keeps the .inf of each in one folder.
+function Get-DriverStamp([string]$Folder = "$env:SystemRoot\INF") {
+    $files = @(foreach ($f in ([IO.DirectoryInfo]$Folder).GetFiles('oem*.inf')) { "$($f.Name) $($f.Length) $($f.LastWriteTimeUtc.Ticks)" })
+    [Array]::Sort($files, [StringComparer]::Ordinal)
+    "$([Environment]::OSVersion.Version)|$($files -join '|')"
+}
+
+# The third-party drivers in Windows' driver store, as from Get-WindowsDriver -Online. That takes several seconds, so its list
+# is kept, and used while no driver was added or removed since. $Fresh: ask Windows anyway.
+function Get-ThirdPartyDrivers([switch]$Fresh) {
+    $stamp = try { Get-DriverStamp } catch { $null }   # (before the list: a driver that comes meanwhile makes the list old)
+    if (-not $Fresh -and $stamp) {
+        $kept = Get-StepState 'drivers'
+        if ($kept -and "$($kept.Stamp)" -eq $stamp -and @($kept.Drivers).Count) { return $kept.Drivers }
+    }
+    $drivers = @(Get-WindowsDriver -Online -ErrorAction Stop | Select-Object Driver, OriginalFileName, ProviderName, ClassName, Version, Date)
+    if ($stamp) { try { Save-StepState 'drivers' ([ordered]@{ Stamp = $stamp; Drivers = $drivers }) } catch { Write-Host "Couldn't keep the list of drivers: $_" } }
+    $drivers
+}
+
 # ----- Driver backups (steps\025-driver-backup.ps1) -----
 
 # The folders the Driver backup step made, by their names. Never a link or another folder: these get deleted when they are

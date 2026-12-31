@@ -64,17 +64,15 @@ namespace UpdateWindowsApp
 
         static void OpenPage(string path, string missing) { if (path != null && File.Exists(path)) App.Open(path); else Tip(missing); }
 
-        // The words of Stop in MenuActions.cs.
         static void StopRun()
         {
             if (!Going()) { Tip("No run is going on."); return; }
             RunProgress p = Read(false).Progress;
-            string now = p == null ? "" : "It's on " + Words.Progress(p, DateTime.Now) + ". ";
             bool was = asking;   // asked a second time while the first question is open
             asking = true;
             try
             {
-                if (!Ask("Stop the run?\n\n" + now + "That step is stopped where it is, so what it was installing may be half done, and the steps after it are not run. What is already updated stays. Run it again later for the rest.", "Stop the run")) return;
+                if (!Ask(Words.StopQuestion(p, 0, DateTime.Now), "Stop the run")) return;
             }
             finally { asking = was; }
             if (!Going()) { Tip("No run is going on."); return; }   // it ended meanwhile

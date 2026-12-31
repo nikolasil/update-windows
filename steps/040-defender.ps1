@@ -1,6 +1,7 @@
 # Updates Microsoft Defender's virus definitions, when Defender is the antivirus in charge.
 @{
     Name = 'Defender definitions'
+    Phase = 'update'; After = 'Windows Update'; Locks = 'wua'   # both bring the definitions
     Run  = {
         $s = try { Get-MpComputerStatus -ErrorAction Stop } catch { $why = $_; $null }
         $other = if (-not $s) { Get-OtherAntivirus }

@@ -166,33 +166,29 @@ Describe 'Running steps' {
     It 'an error fails the step with its message' { $Run.Results['Throw'] | Should -Be 'FAILED (boom)' }
     It 'steps see their Variables, $Settings, $LogRoot and the helpers' { $Run.Results['Vars'] | Should -Be 'OK' }
     It 'a step that hangs is stopped at its time limit' { $Run.Results['Hang'] | Should -BeLike 'FAILED (timed out*' }
-    It "the hung step's program is killed" { Get-Process ping -ErrorAction SilentlyContinue | Should -BeNullOrEmpty }
+    It "the hung step's program is killed" { Get-CimInstance Win32_Process -Filter "Name = 'ping.exe' AND ParentProcessId = $PID" | Should -BeNullOrEmpty }
     It 'how long each step took is recorded' { $Run.Minutes.Keys | Should -Contain 'Ok' }
     It 'step output is written to its log' { Get-Content (Get-LogFile 'Ok') | Should -Contain 'hello' }
     It 'step output is kept for the report' { $Run.Output['Ok'] | Should -Be @('hello') }
 }
 
-Describe 'Checks side by side' {
+Describe 'Steps side by side' {
     BeforeAll {
         $Run.Settings.StepTimeouts = @{ 'G-Hang' = 0.05 }
         $Run.Settings.NetworkRetryDelaySeconds = 0
         $flaky = Join-Path $TestTemp 'G-Net.count'
         Remove-Item $flaky -ErrorAction SilentlyContinue
         $started = New-Object System.Collections.ArrayList
-        $watch = [Diagnostics.Stopwatch]::StartNew()
-        $shown = @(Invoke-StepGroup @(
-            @{ Name = 'G-One'; Run = { Start-Sleep 2; 'one says hi'; Set-StepNote 'one done' } }
-            @{ Name = 'G-Two'; Run = { Start-Sleep 2; Write-Warning 'two is odd'; Set-StepTrend 'Ping ms' '' 12 } }
-            @{ Name = 'G-Three'; Run = { Start-Sleep 2; throw 'three broke' } }
-            @{ Name = 'G-Hang'; Run = { Start-Sleep 60 } }
-            @{ Name = 'G-Net'; Variables = @{ Counter = $flaky }
-               Run = { $n = 1 + [int](Get-Content $Counter -ErrorAction SilentlyContinue); Set-Content $Counter $n; if ($n -eq 1) { throw 'getaddrinfo ENOTFOUND example.org' }; Set-StepNote 'net ok' } }
+        $shown = @(Invoke-RunPlan @(
+            New-PlanItem 'G-One' { Start-Sleep 1; 'one says hi'; Set-StepNote 'one done' }
+            New-PlanItem 'G-Two' { Write-Warning 'two is odd'; Set-StepTrend 'Ping ms' '' 12 }
+            New-PlanItem 'G-Three' { throw 'three broke' }
+            New-PlanItem 'G-Hang' { Start-Sleep 60 }
+            New-PlanItem 'G-Net' { $n = 1 + [int](Get-Content $Counter -ErrorAction SilentlyContinue); Set-Content $Counter $n; "try $n"; if ($n -eq 1) { throw 'getaddrinfo ENOTFOUND example.org' }; Set-StepNote 'net ok' } @{ Variables = @{ Counter = $flaky } }
         ) 4 { param($s) [void]$started.Add($s.Name) } 6>&1 | ForEach-Object { "$_" })
-        $watch.Stop()
     }
     AfterAll { $Run.Settings.StepTimeouts = @{}; $Run.Settings.NetworkRetryDelaySeconds = 60 }
 
-    It 'runs them at the same time' { $watch.Elapsed.TotalSeconds | Should -BeLessThan 7 }
     It 'records their results as Invoke-Step does, in their order' {
         $names = @($Run.Results.Keys | Where-Object { $_ -like 'G-*' })
         $names | Should -Be @('G-One', 'G-Two', 'G-Three', 'G-Hang', 'G-Net')
@@ -211,48 +207,34 @@ Describe 'Checks side by side' {
         $shown[$i + 1] | Should -Be 'one says hi'
         $shown[$i + 2] | Should -Be 'OK - one done'
     }
-    It 'runs one that hit a network error again on its own' {
+    It 'runs one that hit a network error again on its own, after the others' {
         [int](Get-Content $flaky) | Should -Be 2
         $Run.Results['G-Net'] | Should -Be 'OK'
-        $Run.Notes['G-Net'] | Should -Be 'net ok'
+        $Run.Notes['G-Net'] | Should -Be 'net ok (worked on the second try)'
+        [array]::IndexOf($shown, 'try 2') | Should -BeGreaterThan ([array]::IndexOf($shown, '=== G-Hang ==='))
+        Get-Content (Get-LogFile 'G-Net') | Where-Object { $_ -like '*network problem*' } | Should -Not -BeNullOrEmpty
+    }
+    It 'passes over a step whose When has a mistake' {
+        Get-StepSkipReason @{ Name = 'Mine'; When = { throw 'no such thing' } } | Should -BeLike "its When can't be worked out: no such thing"
+    }
+    It 'writes the log of a step with brackets in its name' {
+        Write-Log (Join-Path $TestTemp 'pip (3.14[-64]).log') 'hello'
+        Get-Content -LiteralPath (Join-Path $TestTemp 'pip (3.14[-64]).log') | Should -Be 'hello'
+        { Write-Log (Join-Path $TestTemp 'no such folder\x.log') 'hello' } | Should -Not -Throw
     }
     It 'says when each started, for the progress' { @($started) | Should -Be @('G-One', 'G-Two', 'G-Three', 'G-Hang', 'G-Net') }
     It 'gives each check its own time, not the time of the whole group' {
-        Invoke-StepGroup @(
-            @{ Name = 'T-Quick'; Run = { } }
-            @{ Name = 'T-Slow'; Run = { Start-Sleep 5 } }) 2 6>&1 | Out-Null
+        Invoke-RunPlan @((New-PlanItem 'T-Quick' { }), (New-PlanItem 'T-Slow' { Start-Sleep 5 })) 2 6>&1 | Out-Null
         $Run.Minutes['T-Quick'] | Should -Be 0
         $Run.Minutes['T-Slow'] | Should -Be 0.1
     }
     It 'stops them all when you ask, and leaves out those not started' {
-        Request-RunStop $Run.LogRoot
         try {
-            Invoke-StepGroup @(
-                @{ Name = 'S-One'; Run = { Start-Sleep 60 } }
-                @{ Name = 'S-Two'; Run = { Start-Sleep 60 } }
-                @{ Name = 'S-Three'; Run = { Start-Sleep 60 } }) 2 6>&1 | Out-Null
+            Invoke-RunPlan @(foreach ($n in 'S-One', 'S-Two', 'S-Three') { New-PlanItem $n { Start-Sleep 2; New-Item "$LogRoot\state\stop-requested" -Force; Start-Sleep 60 } }) 2 6>&1 | Out-Null
         } finally { Clear-RunProgress }
         $Run.Results['S-One'] | Should -Be 'FAILED (stopped by you)'
         $Run.Results['S-Two'] | Should -Be 'FAILED (stopped by you)'
         $Run.Skipped['S-Three'] | Should -Be 'stopped by you'
-    }
-    It 'moves every side-by-side check up to the first one, so they run in one group' {
-        $steps = @(@{ Name = 'a' }, @{ Name = 'p1'; Parallel = $true }, @{ Name = 'slow' }, @{ Name = 'p2'; Parallel = $true }, @{ Name = 'last' })
-        @(Get-RunOrder $steps | ForEach-Object Name) | Should -Be @('a', 'p1', 'p2', 'slow', 'last')
-        @(Get-RunOrder @(@{ Name = 'p'; Parallel = $true }, @{ Name = 'b' }) | ForEach-Object Name) | Should -Be @('p', 'b')
-        @(Get-RunOrder @(@{ Name = 'a' }, @{ Name = 'b' }) | ForEach-Object Name) | Should -Be @('a', 'b')
-        $real = @(Get-RunOrder @(Get-StepDefinitions (Join-Path $RepoRoot 'steps')))
-        $names = @($real | ForEach-Object Name)
-        $names[-1] | Should -Be 'Disk cleanup'
-        $p = @(for ($i = 0; $i -lt $real.Count; $i++) { if ($real[$i].Parallel) { $i } })
-        ($p[-1] - $p[0] + 1) | Should -Be $p.Count   # all next to each other
-    }
-    It 'marks only checks that change nothing as Parallel' {
-        $parallel = @(Get-StepDefinitions (Join-Path $RepoRoot 'steps') | Where-Object { $_.Parallel })
-        $parallel.Count | Should -BeGreaterThan 10
-        foreach ($s in $parallel) { $s.File | Should -Match '^8\d\d-' }
-        foreach ($s in $parallel) { $s.Heavy | Should -Not -BeTrue }
-        @($parallel.Name) | Should -Not -Contain 'Old driver versions'
     }
 }
 
@@ -265,6 +247,11 @@ Describe 'A PC that slept' {
         Update-StepClock $clock @($x)
         ((Get-Date) - $x.TryStart).TotalMinutes | Should -BeGreaterThan 5.9
     }
+    It 'keeps the time limit when the clock goes back an hour' {
+        $x = @{ TryStart = (Get-Date).AddMinutes(54) }   # started six minutes ago, an hour later by the old clock
+        Update-StepClock @{ At = (Get-Date).AddMinutes(60) } @($x)
+        ((Get-Date) - $x.TryStart).TotalMinutes | Should -BeGreaterThan 5.9
+    }
 }
 
 Describe 'Stopping a run' {
@@ -275,7 +262,7 @@ Describe 'Stopping a run' {
             Invoke-Step @{ Name = 'Stopped'; Run = { ping -n 60 127.0.0.1 | Out-Null } } 6>&1 | Out-Null
         } finally { Clear-RunProgress }
         $Run.Results['Stopped'] | Should -Be 'FAILED (stopped by you)'
-        Get-Process ping -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Get-CimInstance Win32_Process -Filter "Name = 'ping.exe' AND ParentProcessId = $PID" | Should -BeNullOrEmpty
         Test-StopRequested | Should -BeFalse
     }
     It 'a stop request left from before can be cleared without touching the progress (check runs)' {

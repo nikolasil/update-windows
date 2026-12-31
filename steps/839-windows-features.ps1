@@ -3,7 +3,7 @@
 # command shown.
 @{
     Name    = 'Windows features'
-    Parallel = $true
+    Phase = 'check'; Locks = 'servicing'
     Timeout = 10
     When    = { $Settings.CheckWindowsFeatures }
     Run     = {

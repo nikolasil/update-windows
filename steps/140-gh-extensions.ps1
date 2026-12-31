@@ -1,6 +1,7 @@
 # Updates GitHub CLI extensions.
 @{
     Name     = 'GitHub CLI extensions'
+    Phase = 'update'; After = 'winget apps', 'Chocolatey packages', 'Node.js'
     Requires = 'gh'
     Run      = {
         $ext = @(gh extension list 2>$null | Where-Object { $_.Trim() })

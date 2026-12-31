@@ -4,7 +4,7 @@
 # board maker's tool shows them. Changes nothing.
 @{
     Name = 'Temperatures'
-    Parallel = $true
+    Phase = 'check'; Locks = 'disk:shared'   # not while the drives work hard
     When = { $Settings.CheckTemperatures }
     Run  = {
         $zones = @(Get-CimInstance -Namespace 'root/wmi' -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction SilentlyContinue | ForEach-Object {

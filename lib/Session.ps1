@@ -23,7 +23,8 @@ function Test-HiddenStart([hashtable]$Options) { [bool]($Options.Window -or $Opt
 # Starts update.ps1 again as administrator with the same options.
 function Restart-Elevated([string]$ScriptPath, [hashtable]$Options) {
     $style = if (Test-HiddenStart $Options) { 'Hidden' } else { 'Normal' }
-    Start-Process powershell -Verb RunAs -WindowStyle $style -ArgumentList (Get-RelaunchArguments $ScriptPath $Options)
+    # (Its full path: a name alone may be looked up where any program can write, and this one becomes administrator.)
+    Start-Process "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Verb RunAs -WindowStyle $style -ArgumentList (Get-RelaunchArguments $ScriptPath $Options)
 }
 
 # ----- Starting the tool without a terminal -----
@@ -142,7 +143,7 @@ function Get-DefaultSettings {
         MorningSummary           = 'changes'
         RetryOnNetworkError      = $true
         NetworkRetryDelaySeconds = 60
-        ParallelChecks           = 4
+        StepsAtOnce              = 0
         DisabledSteps            = @()
         ExtraSteps               = @()
         WingetExclude            = @()
@@ -232,6 +233,11 @@ function Read-Settings([string]$Path, [string]$LocalPath) {
         foreach ($k in $fromFile.Keys) {
             # Most are as they were: nothing to check.
             $value = $fromFile[$k]
+            # Until 1.11.0 only the checks ran side by side. One after another stays that, and so does a low number.
+            if ($k -eq 'ParallelChecks') {
+                if ($value -is [int] -and $value -ge 0 -and $value -lt 4 -and -not $fromFile.ContainsKey('StepsAtOnce')) { $settings.StepsAtOnce = [math]::Max(1, $value) }
+                continue
+            }
             if (($value -is [bool] -or $value -is [int] -or $value -is [string]) -and $value.Equals($settings[$k])) { continue }
             if (-not $settings.ContainsKey($k)) {
                 $near = Get-ClosestSettingName $k

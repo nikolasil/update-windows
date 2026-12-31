@@ -6,7 +6,7 @@
 # update-logs\Battery report\.
 @{
     Name = 'Disk and battery health'
-    Parallel = $true
+    Phase = 'check'; Anytime = $true; Locks = 'disk:shared'
     Run  = {
         $notes = @()
         $disks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Sort-Object DeviceId)

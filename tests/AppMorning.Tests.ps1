@@ -155,7 +155,7 @@ Describe 'Starting to wait with the morning summary' {
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq (Join-Path $copy 'Update Windows.exe') -and "$ArgumentList" -eq '-MorningSummary' }
         Mock Test-TrayProgram { $false }
         Request-MorningSummary @{ Title = 'T'; Lines = @('a'); News = $true } $null (Join-Path $copy 'update.ps1')
-        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'powershell.exe' -and "$ArgumentList" -like '*\a copy\update.ps1" -MorningSummary' }
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $FilePath -like '*\powershell.exe' -and "$ArgumentList" -like '*\a copy\update.ps1" -MorningSummary' }
     }
 }
 

@@ -5,9 +5,12 @@
 # driver versions" removes the ones you tick.
 @{
     Name    = 'Old driver versions'
+    Phase = 'check'; Locks = 'servicing'
     Timeout = 20
     Run     = {
-        $old = @(Select-OldDrivers @(Get-WindowsDriver -Online -ErrorAction Stop))
+        $old = @(Select-OldDrivers @(Get-ThirdPartyDrivers))
+        # What gets removed comes from Windows itself, not from the list it kept.
+        if ($old.Count -and $Settings.RemoveOldDrivers) { $old = @(Select-OldDrivers @(Get-ThirdPartyDrivers -Fresh)) }
         if (-not $old.Count) { Set-StepNote 'no old driver versions'; return }
         $total = ($old | Measure-Object Bytes -Sum).Sum
         Write-Host "Old versions of drivers in the driver store ($(Format-Size $total)):"

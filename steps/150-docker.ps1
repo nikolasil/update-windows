@@ -2,6 +2,7 @@
 # them a stopped database's data) are left alone unless DockerPruneAll is on.
 @{
     Name     = 'Docker cleanup'
+    Phase = 'update'; After = 'winget apps', 'Chocolatey packages', 'Node.js', 'WSL'
     Requires = 'docker'
     Run      = {
         # Only this PC's own Docker: a context or DOCKER_HOST can point at a server.

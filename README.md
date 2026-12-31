@@ -60,13 +60,13 @@ backs up the drivers. Then come the updates, the checks and the cleanup, in file
 
 | Step | What it updates |
 |---|---|
-| Restore point | Makes one first, with the space System Restore may use capped (`RestorePointMaxGB`; a PC that allows more than the default keeps that). |
+| Restore point | Makes one first, with the space System Restore may use capped (`RestorePointMaxGB`; a PC that allows more than the default keeps that). Warns when Windows threw them all away for lack of space. |
 | PowerShell modules | Modules from the PowerShell Gallery. |
 | Driver backup | Not an update: backs up the third-party drivers when they changed (see [Reports and alerts](#reports-and-alerts)). |
 | Windows Update | What Windows Update installs by itself, drivers included (`WindowsUpdateSkipDrivers`, `WindowsUpdateSkipKBs`). Optional and preview updates are left to you. Never restarts by itself. |
 | Defender definitions | Microsoft Defender's virus definitions. |
 | winget apps | Every app winget knows, one at a time, so one that fails doesn't stop the rest; each app's result is in the log and the report. Retries ones blocked by another installation. With `CheckInstallerSigners` it first checks who signed each new installer and skips one signed by someone else than last time, with a warning, until a run on a later day finds the same signer again. When most of its 3 hours are gone, it starts no new app: the next run does the rest. A download that doesn't match winget's checksum, or an app installed only for you, is a warning with what to do, not a failed step. An app that fails `WingetFailStreak` runs in a row gets a warning saying what to do (reinstall it, or leave it out with `WingetExclude`). |
-| Microsoft Store apps | Asks the Store to update, and updates what it can through winget's `msstore` source right away. Names the apps only the Store itself can update (winget says the update doesn't apply here), with a link to the Store's updates page. |
+| Microsoft Store apps | Asks the Store to update, and updates what it can through winget's `msstore` source right away. Names the apps only the Store itself can update (winget says the update doesn't apply here), with a link to the Store's updates page, and the ordinary programs it only lists, which update from their own menu. |
 | Chocolatey packages | All Chocolatey packages. |
 | WSL | The Windows Subsystem for Linux itself. When Microsoft's update server turns the update down (403 and other HTTP errors), it tries again once, then warns instead of failing. |
 | Node.js | Moves to the current LTS release when on an older major version. |
@@ -85,9 +85,11 @@ update all its extensions, so the kept ones are put back afterwards).
 
 The checks only look, except System file check (it repairs Windows' own files) and Old driver versions (it removes them if
 you turn that on). They warn (the step turns yellow) when something needs a look. Most can
-be turned off with the setting named. The ones that only look run side by side, `ParallelChecks`
-at a time (4), all in one group before the slower checks, which makes a run shorter; each one's
-output is shown in one piece when it ends.
+be turned off with the setting named.
+
+Steps that don't get in each other's way run side by side, `StepsAtOnce` at a time (0: automatic, half of what the processor
+can do at once, 2 to 8; 1: one after another). Nothing is installed before the restore point, the driver backup and the list of
+apps are done, and two installers never run at once. Each step's output is shown in one piece when it ends.
 
 | Step | What it looks at | Setting |
 |---|---|---|
@@ -375,7 +377,9 @@ Setup 6.7).
 | `update.ps1` | Entry point: admin check, settings, lock, checks, app lists, the steps, summary. |
 | `settings.psd1` | The settings, with a comment on each. Defaults are in `Get-DefaultSettings` in `lib\Session.ps1`. |
 | `steps\` | One file per step, run in file-name order: updates up to `799`, checks `800`-`899`, cleanup `900`. |
-| `lib\Runner.ps1` | Loads step files and runs each step (own runspace, time limit, log, result). |
+| `lib\Runner.ps1` | Loads step files and runs each step (time limit, log, result). |
+| `lib\Plan.ps1` | Which steps wait for which, and how many run at a time. |
+| `lib\StepHost.ps1`, `launcher\StepRunner.cs` | The PowerShells that steps run in, and what starts, follows and stops them. |
 | `lib\StepHelpers.ps1`, `lib\helpers\` | Functions the steps use (`Set-StepNote`, `Test-Tool`, ...); the ones for one step or the menu are in `lib\helpers\` by topic (the tool itself, apps, browsers, cleanup, drivers, files, system). |
 | `lib\Session.ps1` | Admin rights, settings, lock, keep-awake, checks before the run, scheduling, restarts, notifications. |
 | `lib\Settings.ps1` | Checking and saving settings. |
@@ -430,7 +434,7 @@ Create a file in `my-steps\` (or in `steps\`, for a step that everyone gets); it
     WhenNot  = 'the tool is not set up' # optional: why it's left out then (default: turned off in settings)
     Timeout  = 30                      # optional: minutes (default StepTimeoutMinutes)
     Heavy    = $true                   # optional: waits for a run on the charger (LightRunOnBattery)
-    Parallel = $true                   # optional, for a check that only looks: runs beside the others
+    Phase    = 'check'                 # optional: lets it run beside others (see below); without it, it runs alone
     Run      = {
         rustup update
         Set-StepNote 'toolchains updated'   # optional: short note for the summary
@@ -441,6 +445,11 @@ Create a file in `my-steps\` (or in `steps\`, for a step that everyone gets); it
     }
 }
 ```
+
+Without a `Phase` a step runs alone, in its place. `Phase` lets it run beside others: `'prepare'` (before anything changes),
+`'update'` (after those), `'check'` (after all updates) or `'last'`. `After` names steps it waits for too, `Locks` what it needs for
+itself (`'msi'` for an installer: two steps with the same one never overlap), and `Anytime = $true` is for a check that updates
+don't change. `lib\Plan.ps1` has the details. A step gets copies of `$Settings` and `$Results`.
 
 Rules for `Run` and `Check`:
 

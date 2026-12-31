@@ -75,6 +75,15 @@ function Set-StepTrend([string]$Measure, [string]$Item, [double]$Value) {
     "##trend: $m|$i|$($Value.ToString([Globalization.CultureInfo]::InvariantCulture))"
 }
 
+# For a step that began early, only to look: waits until the steps that prepare the PC (restore point, driver backup) are
+# done and nobody else holds $Locks ('msi', 'network:shared'), which it has from then on. Before it, change nothing: the
+# step's other locks are free meanwhile. $false: the run is being stopped, so change nothing and return. Without a run
+# around it (a step by itself, one after another): $true at once. The wait doesn't count towards the time limit.
+function Wait-StepGate([string[]]$Locks) {
+    $worker = Get-Variable StepWorker -Scope Global -ValueOnly -ErrorAction SilentlyContinue   # StepWorker in launcher\StepRunner.cs
+    if ($worker) { $worker.WaitAtGate($Locks) } else { $true }
+}
+
 # Writes a text file the safe way: to a .tmp file next to it first, then moved over the old one, so
 # a power cut leaves the old file or the new one, never half of either (a broken settings.local.psd1
 # loses KeepPackages, a broken history.csv the run history). The .tmp file is flushed to the disk
@@ -88,14 +97,26 @@ function Write-FileSafely([string]$Path, [string[]]$Lines) {
         $bytes = (New-Object Text.UTF8Encoding $true).GetPreamble() + [Text.Encoding]::UTF8.GetBytes((@($Lines | ForEach-Object { "$_`r`n" }) -join ''))
         $stream = [IO.File]::Open($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
         try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
-        # An antivirus or a backup can have the old one open for a moment.
+        # An antivirus or a backup can have one of them open for a moment. (Not Move-Item -Force: that deletes the old one
+        # first, and then may not get the new one in its place.)
         for ($try = 1; ; $try++) {
-            try { Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop; break }
-            catch { if ($try -ge 3) { throw }; Start-Sleep -Milliseconds 200 }
+            try {
+                if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp, $Path, [NullString]::Value, $true) } else { [IO.File]::Move($tmp, $Path) }
+                break
+            } catch { if ($try -ge 4) { throw }; Start-Sleep -Milliseconds 200 }
         }
     } catch {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
         throw
+    }
+}
+
+# Writes one of the small files in update-logs\state that the program's windows read all the time: tried a few times, and
+# never fails the run.
+function Save-StateFile([string]$Path, [string]$Text) {
+    foreach ($try in 1..3) {
+        try { [void][IO.Directory]::CreateDirectory((Split-Path $Path)); Write-FileSafely $Path @($Text); return }
+        catch { Start-Sleep -Milliseconds 40 }
     }
 }
 
@@ -145,6 +166,23 @@ function Test-SignerChange([string]$Old, $New) {
     $null
 }
 
+# winget's own exit codes in words, for the ones that say what to do about it.
+function Get-WingetFailure([int]$Code) {
+    switch ($Code) {
+        -1978335224 { 'the download failed' }                                          # 0x8A150008
+        -1978335216 { 'it has no installer that fits this PC' }                        # 0x8A150010
+        -1978334975 { 'the app is open: close it first' }                              # 0x8A150101
+        -1978334974 { 'another installation was in progress' }                         # 0x8A150102
+        -1978334973 { 'some of its files are in use: close it first' }                 # 0x8A150103
+        -1978334971 { 'the disk is full' }                                             # 0x8A150105
+        -1978334969 { 'it needs the Internet' }                                        # 0x8A150107
+        -1978334966 { 'the PC needs a restart first' }                                 # 0x8A15010A
+        -1978334964 { 'its installer was cancelled' }                                  # 0x8A15010C
+        -1978334961 { "this PC's rules don't allow it" }                               # 0x8A15010F
+        default { "winget exit code $Code" }
+    }
+}
+
 # Whether winget lists package $Id at $Version (an installer that reported an error may have updated).
 function Test-WingetVersionInstalled([string]$Id, [string]$Version) {
     $listed = @(winget list --id $Id --exact --accept-source-agreements --disable-interactivity 2>$null)
@@ -153,13 +191,15 @@ function Test-WingetVersionInstalled([string]$Id, [string]$Version) {
 }
 
 # How many runs in a row each package has failed (a hashtable, or what Get-StepState gives back),
-# after this run: one more for those in $Failed, gone for those in $Updated.
-function Update-FailStreaks($Old, [string[]]$Failed, [string[]]$Updated) {
+# after this run: one more for those in $Failed, gone for those in $Updated and those that had no update waiting ($Listed: the
+# ones that had).
+function Update-FailStreaks($Old, [string[]]$Failed, [string[]]$Updated, [string[]]$Listed) {
     $h = @{}
     if ($Old -is [System.Collections.IDictionary]) { foreach ($k in $Old.Keys) { $h["$k"] = [int]$Old[$k] } }
     elseif ($Old) { foreach ($p in $Old.PSObject.Properties) { $h[$p.Name] = [int]$p.Value } }
     foreach ($id in @($Failed | Where-Object { $_ })) { $h[$id] = $(if ($h.ContainsKey($id)) { $h[$id] } else { 0 }) + 1 }
     foreach ($id in @($Updated | Where-Object { $_ })) { $h.Remove($id) }
+    if ($PSBoundParameters.ContainsKey('Listed')) { foreach ($id in @($h.Keys)) { if ($Listed -notcontains $id) { $h.Remove($id) } } }
     $h
 }
 
@@ -178,7 +218,8 @@ function Merge-StoreWaiting($Old, $Behind, [datetime]$Now = (Get-Date)) {
 }
 
 # The rows of a table winget prints (winget upgrade, winget list): Name, Id, Version, Available,
-# cut at the header's column starts. Lines before the header and after the table are left out.
+# cut at the header's column starts. Lines before the header and after the table are left out. A second table, or one after
+# "... require explicit targeting for upgrade:", has the apps that winget only updates when asked for by name: Explicit.
 function ConvertFrom-WingetTable([string[]]$Lines) {
     # Chinese, Japanese and Korean letters are two columns wide: a filler after each makes positions match the screen.
     $wide = '[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6]'
@@ -191,14 +232,15 @@ function ConvertFrom-WingetTable([string[]]$Lines) {
             ForEach-Object { @{ Name = $_; Start = $head.IndexOf($_) } } | Sort-Object { $_.Start }
     } else {
         # In another language: the line above the dashes, when it has all five columns, which are always in this
-        # order.
+        # order. (Without the last one when only one source was asked for.)
         for ($i = 1; $i -lt $all.Count; $i++) { if ($all[$i] -match '^-{5,}\s*$') { $h = $i - 1; break } }
         if ($h -lt 0) { return }
         $words = @([regex]::Matches($all[$h], '\S+'))
-        if ($words.Count -ne 5) { return }
+        if ($words.Count -notin 4, 5) { return }
         $names = 'Name', 'Id', 'Version', 'Available', 'Source'
-        $cols = @(for ($c = 0; $c -lt 5; $c++) { @{ Name = $names[$c]; Start = $words[$c].Index } })
+        $cols = @(for ($c = 0; $c -lt $words.Count; $c++) { @{ Name = $names[$c]; Start = $words[$c].Index } })
     }
+    $explicit = [bool]@($all | Select-Object -First $h | Where-Object { $_ -match 'explicit targeting' }).Count
     for ($i = $h + 1; $i -lt $all.Count; $i++) {
         $line = $all[$i]
         if ($line -match '^-{5,}') { continue }
@@ -212,8 +254,10 @@ function ConvertFrom-WingetTable([string[]]$Lines) {
             $row[$cols[$c].Name] = if ($line.Length -gt $from) { $line.Substring($from, [math]::Min($to, $line.Length) - $from).Replace([string][char]0, '').Trim() } else { '' }
         }
         if (-not $row.Id -or $row.Id -match '\s') { continue }   # no app: the line under the table in another language
+        if ($explicit) { $row.Explicit = $true }
         [pscustomobject]$row
     }
+    if ($i -lt $all.Count) { ConvertFrom-WingetTable $Lines[$i..($Lines.Count - 1)] | ForEach-Object { $_ | Add-Member Explicit $true -Force -PassThru } }
 }
 
 # What "winget upgrade" lists ($More: more options for it). winget writes UTF-8, and a run has the old DOS letters: an
@@ -250,7 +294,9 @@ function Get-WingetInstalled {
 function Select-WingetApps($Apps) {
     $leaveOut = @(@($Settings.WingetExclude) + @(Get-KeptPackages) | Where-Object { $_ })
     foreach ($a in @($Apps | Where-Object { $_.Id -and $_.Source -ne 'msstore' })) {
-        if ($leaveOut -contains $a.Id) { Write-Host "Leaving $($a.Name) at $($a.Version): the settings say so." } else { $a }
+        if ($leaveOut -contains $a.Id) { Write-Host "Leaving $($a.Name) at $($a.Version): the settings say so." }
+        elseif ($a.Explicit) { Write-Host "Leaving $($a.Name) at $($a.Version) ($($a.Available) is out): it updates itself when you use it, says winget." }
+        else { $a }
     }
 }
 
@@ -298,7 +344,7 @@ function Get-NodeSkipReason {
     $null
 }
 
-# Splatting parameters for PSWindowsUpdate's Get-/Install-WindowsUpdate from the settings
+# Which Windows updates to leave out, from the settings
 # (WindowsUpdateSkipDrivers, WindowsUpdateSkipKBs). BrowseOnly: what Windows lists under 'Optional updates'
 # (previews, some drivers); it installs those only when you ask, and so do runs.
 function Get-WindowsUpdateFilter {

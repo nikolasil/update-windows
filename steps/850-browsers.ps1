@@ -5,7 +5,7 @@
 # Still a whole version behind afterwards: a warning; a newer patch of the same version: a note.
 @{
     Name  = 'Browsers'
-    Parallel = $true
+    Phase = 'check'; Locks = 'msi', 'network:shared'
     Run   = {
         Enable-Tls12
         $browsers = @(Get-InstalledBrowsers)
