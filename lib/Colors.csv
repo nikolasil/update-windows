@@ -8,9 +8,10 @@ Control,#FFFFFF,#373737,Window
 ControlStroke,#D1D1D1,#4A4A4A,WindowText
 StrongStroke,#8A8A8A,#9A9A9A,WindowText
 Selected,#EAEAEA,#2F2F2F,Window
-Track,#DCDCDC,#4A4A4A,Window
+Track,#DCDCDC,#4A4A4A,GrayText
 Text,#1A1A1A,#FFFFFF,WindowText
 Text2,#5D5D5D,#C8C8C8,WindowText
+OnTrack,#5D5D5D,#C8C8C8,Window
 Accent,#005FB8,#60CDFF,Highlight
 OnAccent,#FFFFFF,#000000,HighlightText
 Link,#003E92,#99EBFF,HotTrack

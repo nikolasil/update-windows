@@ -81,7 +81,7 @@
       <ControlTemplate.Triggers>
         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Opacity" Value="0.9"/></Trigger>
         <Trigger Property="IsPressed" Value="True"><Setter TargetName="Back" Property="Opacity" Value="0.8"/></Trigger>
-        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Track}"/><Setter Property="Foreground" Value="{DynamicResource Text2}"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Back" Property="Background" Value="{DynamicResource Track}"/><Setter Property="Foreground" Value="{DynamicResource OnTrack}"/></Trigger>
       </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
