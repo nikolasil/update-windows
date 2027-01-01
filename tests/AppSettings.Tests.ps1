@@ -43,7 +43,7 @@ BeforeAll {
             'Update-ScheduleFromSettings' { if ($script:taskFails) { throw $script:taskFails }; $script:scheduled += (Read-Settings $main $local).ScheduleTime; return }
             'Get-ScheduledTask *' { if ($script:taskOn) { return 'the task' }; return }
             'Update-RunSettings' { $script:updated++; return }
-            'Get-CleanupSizes' { return [pscustomobject]@{ Name = 'Temp'; Bytes = 3GB; Freeable = 2GB } }
+            'Get-CleanupSizes' { if ($script:sizesFail) { throw 'no access' }; return [pscustomobject]@{ Name = 'Temp'; Bytes = 3GB; Freeable = 2GB } }
             '* *' { throw "not known here: $What" }
             default { & $What @with }
         }
@@ -281,16 +281,31 @@ Describe 'The settings page' {
         foreach ($c in @(@('ScheduleDays', 'Sunday'), @('ScheduleWakePC', 'On'), @('RestartWhenNeeded', 'Just say so'), @('WingetExclude', 'none'), @('StepTimeouts', 'none'), @('UnusedAppDays', '90'))) { (Get-Editor $c[0]).BaseWords | Should -Be $c[1] }
         (Get-Editor 'ScheduleDays').Reset.ToolTip | Should -Be 'Back to the default: Sunday'
     }
+    It 'says what the cleanup would free: <Case>' -ForEach @(
+        @{ Case = 'as administrator'; Admin = $true; Says = 'Frees about *' }
+        @{ Case = 'without, when some folders are closed'; Admin = $false; Says = 'Frees at least *' }
+        @{ Case = 'nothing, when it cannot be measured'; Admin = $true; Fails = $true; Says = '' }
+    ) {
+        $was = [UpdateWindowsApp.App]::Admin; $script:sizesFail = $Fails
+        try {
+            [UpdateWindowsApp.App]::Admin = New-TestAnswer $Admin
+            Open-Settings
+            $p.ShowSection((Get-SectionOf 'Cleanup')); Wait-Idle
+            $p.Cleanup.Fact.Text | Should -BeLike $Says
+            if ($Fails) { $p.CleanupTotal.Text | Should -Be ''; Remove-Item (Join-Path $folder 'update-logs\window-errors.log') }
+        } finally { [UpdateWindowsApp.App]::Admin = $was; $script:sizesFail = $false }
+    }
     It 'has "Clean up now" at the end of the Cleanup section: measures, asks, and starts that step' {
         Open-Settings
         $script:started = $null
-        $was = [UpdateWindowsApp.App]::Start
+        $was = [UpdateWindowsApp.App]::Start; $admin = [UpdateWindowsApp.App]::Admin
         [UpdateWindowsApp.App]::Start = [Action[string[]]]{ param($Options) $script:started = $Options -join ' ' }
+        [UpdateWindowsApp.App]::Admin = New-TestAnswer $false
         try {
             $p.ShowSection((Get-SectionOf 'Cleanup')); Wait-Idle
             $p.Cleanup.Button.Content | Should -Be 'Clean up now...'
             (Get-SectionOf 'Cleanup').Panel.Children[-1].IsAncestorOf($p.Cleanup.Button) | Should -BeTrue
-            $p.Cleanup.Fact.Text | Should -Be "Frees about $(Format-Size 2GB)"
+            $p.Cleanup.Fact.Text | Should -Be "Frees at least $(Format-Size 2GB)"
             $p.CleanupTotal.Text | Should -BeLike '*the cleanup would free about*'
             (Get-Editor 'TempFileAgeDays').Control.Text = '9'
             Invoke-Click $p.Cleanup.Button

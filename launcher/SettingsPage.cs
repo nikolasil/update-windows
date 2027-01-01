@@ -628,13 +628,13 @@ namespace UpdateWindowsApp
             List<System.Management.Automation.PSObject> sizes;
             try { sizes = await Engine.Apart("Get-CleanupSizes", Gone, "Settings", fileValues); }
             catch (OperationCanceledException) { throw; }
-            catch (Exception e) { App.WriteError("Settings (cleanup size)", e); sizes = new List<System.Management.Automation.PSObject>(); }
+            catch (Exception e) { App.WriteError("Settings (cleanup size)", e); Cleanup.Fact.Text = CleanupTotal.Text = ""; return; }   // (not known isn't 0)
             if (IsGone) return;
             double free = 0;
             foreach (object s in sizes) free += Engine.Number(s, "Freeable");
             string total = Engine.Text((await Engine.Call("Format-CleanupTotal", "Sizes", sizes.ToArray()))[0]);
             CleanupTotal.Text = total;
-            Cleanup.Fact.Text = "Frees about " + Ui.Size(free);
+            Cleanup.Fact.Text = (App.IsAdmin() ? "Frees about " : "Frees at least ") + Ui.Size(free);   // (some folders are closed to who isn't)
         }
 
         // A run of the Disk cleanup step only. It reads the saved settings, so offer to save changes first.
