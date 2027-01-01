@@ -3,6 +3,12 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.12.2
+
+- After the window opened again as administrator, the icon by the clock and other starts couldn't reach it: a click there took
+  seconds and opened a second window. They reach it now.
+- The Android SDK step says which parts it updated, and the run no longer calls that "nothing new".
+
 ## 1.12.1
 
 - The extra step "Android SDK" no longer fails when the kit's own update tool has an update: a copy of it does the work now.
