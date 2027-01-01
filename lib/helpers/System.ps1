@@ -24,9 +24,10 @@ function Get-BackupState {
     $image = $null
     try {
         foreach ($line in @(wbadmin get versions 2>$null)) {
-            if ($line -match '^\s*Backup time:\s*(.+)$') {
+            # The version identifier (03/31/2026-09:00, in UTC): the same in every language of Windows, unlike the rest.
+            if ($line -match ':\s*(\d{2}/\d{2}/\d{4}-\d{2}:\d{2})\s*$') {
                 $t = [datetime]::MinValue
-                if ([datetime]::TryParse($Matches[1].Trim(), [ref]$t) -and (-not $image -or $t -gt $image)) { $image = $t }
+                if ([datetime]::TryParseExact($Matches[1], 'MM/dd/yyyy-HH:mm', [Globalization.CultureInfo]::InvariantCulture, 'AssumeUniversal', [ref]$t) -and (-not $image -or $t -gt $image)) { $image = $t }
             }
         }
     } catch { }
@@ -451,12 +452,19 @@ function Get-SecureBootAdvice([hashtable]$State) {
 # ----- Network (steps\834-network.ps1) -----
 
 # The Wi-Fi connection from "netsh wlan show interfaces": @{ Ssid; Signal (%); RxMbps; TxMbps }, or
-# $null when not on Wi-Fi.
+# $null when not on Wi-Fi. Its words are in the language of Windows, so this goes by what they look like: only a
+# connection has a percentage (the signal), and the speeds, down and then up, have their unit in brackets.
 function ConvertFrom-WlanInterfaces([string[]]$Lines) {
-    $v = @{}
-    foreach ($l in @($Lines)) { if ($l -match '^\s*([^:]+?)\s*:\s*(.*)$') { if (-not $v.ContainsKey($Matches[1])) { $v[$Matches[1]] = $Matches[2].Trim() } } }
-    if ("$($v['State'])" -ne 'connected' -or -not $v['Signal']) { return $null }
-    @{ Ssid = $v['SSID']; Signal = [int]("$($v['Signal'])" -replace '\D', ''); RxMbps = [double]("$($v['Receive rate (Mbps)'])" -replace '[^\d.]', ''); TxMbps = [double]("$($v['Transmit rate (Mbps)'])" -replace '[^\d.]', '') }
+    $ssid = $null; $signal = $null; $rates = @()
+    foreach ($l in @($Lines)) {
+        if ($l -notmatch '^\s*([^:]+?)\s*:\s*(.*?)\s*$') { continue }
+        $name = $Matches[1]; $value = $Matches[2]
+        if ($name -eq 'SSID') { if ($null -eq $ssid) { $ssid = $value } }
+        elseif ($null -eq $signal -and $value -match '^(\d{1,3}\s*%|%\s*\d{1,3})$') { $signal = [int]($value -replace '\D', '') }
+        elseif ($name -match '\)$' -and $value -match '^\d+([.,]\d+)?$') { $rates += [double]($value -replace ',', '.') }
+    }
+    if ($null -eq $signal) { return $null }
+    @{ Ssid = $ssid; Signal = $signal; RxMbps = [double]$rates[0]; TxMbps = [double]$rates[1] }
 }
 
 # $Count pings of $Target: @{ Target; Sent; Lost; AvgMs ($null when none came back) }.
@@ -550,10 +558,11 @@ function Get-WakeSummary($Events, [string]$OwnTask) {
     } | Sort-Object Count -Descending)
 }
 
-# The wake-ups since $Since from the System log: Time, Source.
+# The wake-ups since $Since from the System log: Time, Source. (What woke it is the last line of the event, after a colon;
+# the words before that are in the language of Windows.)
 function Get-WakeEvents([datetime]$Since) {
     foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Power-Troubleshooter'; Id = 1; StartTime = $Since } -ErrorAction SilentlyContinue)) {
-        $src = if ("$($e.Message)" -match 'Wake Source:\s*(.+)') { $Matches[1].Trim() } else { 'Unknown' }
+        $src = if ("$($e.Message)".Trim() -match '(?:^|\n)[^:\uFF1A\n]+[:\uFF1A][ \t]*([^\r\n]+)$') { $Matches[1].Trim() } else { 'Unknown' }
         [pscustomobject]@{ Time = $e.TimeCreated; Source = $src }
     }
 }
@@ -609,21 +618,23 @@ function Get-CrashEvents([datetime]$Since) {
 # ----- Certificates and passwords (steps\803-certificates.ps1) -----
 
 # Your certificates (with a private key) that expire within $Days or expired in the last 90 days,
-# unless one with the same subject is valid for longer (renewed): Subject, Store, NotAfter, Expired.
+# unless one with the same subject is valid for longer (renewed): Subject, Store, NotAfter, Expired. Not those made for
+# $Days or less, such as the one-day ones of a work account: they always expire soon, and Windows renews them by itself.
 function Select-ExpiringCertificates($Certs, [int]$Days = 30, [datetime]$Now = (Get-Date)) {
     $mine = @($Certs | Where-Object HasPrivateKey)
     @(foreach ($c in $mine) {
         if ($c.NotAfter -gt $Now.AddDays($Days) -or $c.NotAfter -lt $Now.AddDays(-90)) { continue }
+        if ($c.NotBefore -and ($c.NotAfter - $c.NotBefore).TotalDays -le $Days) { continue }
         if (@($mine | Where-Object { $_.Subject -eq $c.Subject -and $_.NotAfter -gt $Now.AddDays($Days) }).Count) { continue }
         [pscustomobject]@{ Subject = "$($c.Subject)"; Store = "$($c.Store)"; NotAfter = $c.NotAfter; Expired = $c.NotAfter -lt $Now }
     }) | Sort-Object NotAfter
 }
 
-# The certificates in your and the PC's personal stores: Subject, NotAfter, HasPrivateKey, Store.
+# The certificates in your and the PC's personal stores: Subject, NotBefore, NotAfter, HasPrivateKey, Store.
 function Get-PersonalCertificates {
     foreach ($store in 'CurrentUser', 'LocalMachine') {
         foreach ($c in @(Get-ChildItem "Cert:\$store\My" -ErrorAction SilentlyContinue)) {
-            [pscustomobject]@{ Subject = $c.Subject; NotAfter = $c.NotAfter; HasPrivateKey = $c.HasPrivateKey; Store = $(if ($store -eq 'CurrentUser') { 'yours' } else { "the PC's" }) }
+            [pscustomobject]@{ Subject = $c.Subject; NotBefore = $c.NotBefore; NotAfter = $c.NotAfter; HasPrivateKey = $c.HasPrivateKey; Store = $(if ($store -eq 'CurrentUser') { 'yours' } else { "the PC's" }) }
         }
     }
 }
