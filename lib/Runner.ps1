@@ -164,7 +164,7 @@ function Start-StepRunspace([hashtable]$Step, $Output) {
 # Warning lines that don't mean anything went wrong: Node.js deprecation notices that
 # tools built on Node (code, npm, ...) print to stderr, and Chocolatey's count of its own checks when a restart is
 # waiting (Windows status says that).
-$IgnoredWarningPattern = '(?i)DeprecationWarning|--trace-deprecation|^\d+ validations performed\.'
+$IgnoredWarningPattern = '(?i)DeprecationWarning|--trace-deprecation|^\d+ validations performed\.|\(sdkmanager\) is deprecated'
 function Test-IgnoredWarning([string]$Line) { $Line -match $IgnoredWarningPattern }
 
 # ----- Warnings that come back -----
