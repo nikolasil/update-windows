@@ -3,13 +3,14 @@
 # Options (pass them to update.cmd or update.ps1):
 #   -Only winget,pip      run only the steps whose names contain one of these words
 #   -Skip "Disk cleanup"  skip the steps whose names contain one of these words
+#   -Apps Mozilla.Firefox update only these apps (winget's ids, with commas between them) and run no other step
 #   -List                 show the steps and whether each would run, without running anything
 #   -Check                show what would be updated, without installing anything
 #   -History              open the page with every past run (update-logs\History.html)
 #   -Menu                 a menu of everything below (menu.cmd)
 #   -Settings             a window to change the settings (settings.cmd)
 #   -Window Biggest       the main window (the menu) with one of its tools open (the tray icon's Tools)
-#   -Window Run           a run in a window instead of the terminal; also with -Only, -Skip or -Check
+#   -Window Run           a run in a window instead of the terminal; also with -Only, -Skip, -Apps or -Check
 #   -Window Progress      the window of the run going on
 #   -Schedule             run by itself on ScheduleDays at ScheduleTime (enable-schedule.cmd)
 #   -Unschedule           stop the scheduled runs (disable-schedule.cmd)
@@ -22,6 +23,7 @@
 param(
     [string[]]$Only,
     [string[]]$Skip,
+    [string[]]$Apps,
     [switch]$List,
     [switch]$Check,
     [switch]$History,
@@ -61,6 +63,13 @@ if ($History) {
     exit
 }
 
+# Only these apps. (Without one that can be, nothing runs, instead of everything.)
+$picked = $null
+if ($PSBoundParameters.ContainsKey('Apps')) {
+    $picked = @(Split-StepPatterns $Apps | Where-Object { Test-AppId $_ })
+    if (-not $picked.Count) { Write-Host 'None of these can be the id of an app, so nothing was updated.' -ForegroundColor Yellow; exit 1 }
+}
+
 # Relaunch as administrator once, so installers don't each ask for admin rights. Listing the steps doesn't need it.
 if (-not $List -and -not $Tray -and -not $Doctor -and -not (Test-IsAdmin)) {
     Restart-Elevated $PSCommandPath $PSBoundParameters
@@ -74,7 +83,7 @@ $Run = @{
     Today      = Get-Date -Format 'yyyy-MM-dd'
     Month      = Get-Date -Format 'yyyy-MM'
     Settings   = Read-Settings (Join-Path $PSScriptRoot 'settings.psd1') (Get-LocalSettingsPath $PSScriptRoot)
-    Only       = Split-StepPatterns $Only
+    Only       = $(if ($picked) { @('winget apps') } else { Split-StepPatterns $Only })
     Skip       = Split-StepPatterns $Skip
     Unattended = [bool]$Unattended
     Windowed   = [bool]$Windowed
@@ -93,6 +102,8 @@ $Run = @{
     Began      = [ordered]@{}   # step name -> when it started (Start-PlanStep)
     Gentle     = $false         # takes it easy: fewer steps at a time, and those give way to other programs
 }
+# Picked by hand: also when the settings leave that step out.
+if ($picked) { $Run.Settings.DisabledSteps = @($Run.Settings.DisabledSteps | Where-Object { $_ -and 'winget apps' -notlike "*$_*" }) }
 $Settings = $Run.Settings   # for the steps' When conditions
 $LogRoot  = $Run.LogRoot
 
@@ -141,6 +152,7 @@ if ($Uninstall) {
 }
 
 $steps = @(Get-AllSteps $PSScriptRoot)
+if ($picked) { foreach ($s in $steps) { if ($s.Name -eq 'winget apps') { $s.Variables = @{ OnlyApps = [string[]]$picked } } } }
 
 if ($List) {
     Show-StepList $steps
@@ -168,7 +180,8 @@ Start-RunView $(if ($Check) { 'check' } else { 'run' }) 'Getting ready...'
 
 $info = $null; $checked = $false; $broken = $null
 try {
-    if ($Run.Only.Count) { Write-Host "Only running steps matching: $($Run.Only -join ', ')" }
+    if ($picked) { Write-Host "Only updating these apps: $($picked -join ', ')" }
+    elseif ($Run.Only.Count) { Write-Host "Only running steps matching: $($Run.Only -join ', ')" }
     if ($Run.Skip.Count) { Write-Host "Skipping steps matching: $($Run.Skip -join ', ')" }
     # Progress left from before means that run was cut off (power cut, killed): say so in this run's
     # report. (A check run doesn't touch it, so the next real run still can.) A request to stop left

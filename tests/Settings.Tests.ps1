@@ -286,6 +286,70 @@ Describe 'Settings search, Gaming Services and safety restore points' {
         Get-CrashFixHint 'GamingServices.exe' | Should -BeLike "*Repair Gaming Services*"
         Get-CrashFixHint 'other.exe' | Should -BeNullOrEmpty
     }
+    Context 'the other repairs' {
+        BeforeAll { function Invoke-Repair([string]$What) { $was = $env:SystemRoot; $env:SystemRoot = $TestDrive; try { & ([scriptblock]::Create((Get-RepairCommand $What))) } finally { $env:SystemRoot = $was } } }
+        BeforeEach {
+            $script:done = @()
+            Mock Start-Sleep { }
+            Mock Start-Service { $script:done += "start $Name" }
+            Mock Stop-Service { $script:done += "stop $($Name -join ' ')" }
+        }
+        Context 'Windows Update' {
+            BeforeEach {
+                Mock Get-Service { [pscustomobject]@{ Name = 'BITS'; Status = 'Stopped' }, [pscustomobject]@{ Name = 'wuauserv'; Status = $(if ($script:done.Count) { 'Stopped' } else { 'Running' }) } }
+                Mock New-Object { throw 'no look' } -ParameterFilter { $ComObject }
+                foreach ($f in 'Download\a\b.cab', 'DataStore\DataStore.edb', 'Download.old\left.cab', 'ReportingEvents.log') { [void](New-Item -ItemType File -Force "$TestDrive\SoftwareDistribution\$f") }
+            }
+            It 'empties what it downloaded and its list, and starts what was running' {
+                $said = @(Invoke-Repair 'update')
+                (Get-ChildItem "$TestDrive\SoftwareDistribution").Name | Should -Be 'ReportingEvents.log'
+                $done | Should -Be 'stop UsoSvc BITS wuauserv', 'start wuauserv'
+                $said[-1] | Should -Be 'Windows looks for updates by itself later.'
+            }
+            It 'says so when its files stay in use, with everything running and in its place again' {
+                Mock Rename-Item { throw 'in use.' }
+                { Invoke-Repair 'update' } | Should -Throw '*still using its files: in use.*'
+                Test-Path "$TestDrive\SoftwareDistribution\Download\a\b.cab" | Should -BeTrue
+                Test-Path "$TestDrive\SoftwareDistribution\DataStore\DataStore.edb" | Should -BeTrue
+                $done[-1] | Should -Be 'start wuauserv'
+            }
+        }
+        Context 'printing' {
+            BeforeEach {
+                $script:spooler = [pscustomobject]@{ Name = 'Spooler'; StartType = 'Automatic'; DependentServices = @([pscustomobject]@{ Name = 'Fax'; Status = 'Running' }, [pscustomobject]@{ Name = 'Other'; Status = 'Stopped' }) }
+                $spooler | Add-Member ScriptMethod WaitForStatus { $script:done += "waits for $($args[0])" }
+                Mock Get-Service { $script:spooler }
+                Mock Get-ItemProperty { [pscustomobject]@{ DefaultSpoolDirectory = "$TestDrive\spool" } } -ParameterFilter { $Name -eq 'DefaultSpoolDirectory' }
+                foreach ($f in '1.SPL', '1.SHD', '2.SPL', 'mine.txt') { [void](New-Item -ItemType File -Force "$TestDrive\spool\$f") }
+            }
+            It 'throws away only what waits to be printed' {
+                @(Invoke-Repair 'print') | Should -Contain 'Waiting to be printed, and removed: 2.'
+                (Get-ChildItem "$TestDrive\spool").Name | Should -Be 'mine.txt'
+                $done | Should -Be 'stop Spooler', 'waits for Stopped', 'start Spooler', 'start Fax'
+            }
+            It 'starts it again when that fails' {
+                Mock Remove-Item { throw 'in use' }
+                { Invoke-Repair 'print' } | Should -Throw 'in use'
+                $done | Select-Object -Last 2 | Should -Be 'start Spooler', 'start Fax'
+            }
+            It 'leaves printing off when someone switched it off' {
+                $spooler.StartType = 'Disabled'
+                { Invoke-Repair 'print' } | Should -Throw '*nothing was changed*'
+                $done.Count | Should -Be 0
+                Test-Path "$TestDrive\spool\1.SPL" | Should -BeTrue
+            }
+        }
+        Context 'the Store' {
+            BeforeEach {
+                $script:store = [pscustomobject]@{ InstallLocation = 'C:\Store' }
+                Mock Get-AppxPackage { $script:store }
+                Mock Add-AppxPackage { $script:done += "set up $Path$Register" }
+                Mock Start-Process { $script:done += "$(Split-Path $FilePath -Leaf) $ArgumentList".Trim(); $p = [pscustomobject]@{ Id = 1 }; $p | Add-Member ScriptMethod WaitForExit { $true } -PassThru }
+            }
+            It 'is set up again and its cache emptied' { [void](Invoke-Repair 'store'); $done[-1] | Should -Be 'wsreset.exe'; Should -Invoke Add-AppxPackage -Times 1 -Exactly }
+            It 'is installed when it is missing' { $script:store = $null; [void](Invoke-Repair 'store'); $done | Should -Be 'wsreset.exe -i' }
+        }
+    }
     It 'makes a safety restore point only when RestorePointBeforeChanges is on' {
         Mock Enable-ComputerRestore { }
         Mock Checkpoint-Computer { }

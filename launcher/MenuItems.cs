@@ -29,6 +29,9 @@ namespace UpdateWindowsApp
         // A step's name as -Only and -Skip take it.
         public static string Pattern(string step) { return step.Replace(',', '?').Replace('[', '?').Replace(']', '?'); }
 
+        // Whether this can be a winget id, as -Apps takes them (Test-AppId in lib\StepHelpers.ps1).
+        public static bool AppId(string id) { return Regex.IsMatch(id ?? "", @"\A[^\s\\/:*?""<>|,'\x00-\x1f-][^\s\\/:*?""<>|,'\x00-\x1f]{0,254}\z"); }
+
         public const string Measuring = "Measuring how much space they take up...";
 
         public static readonly List<MenuItem> Items = Make(false, false, false);
@@ -61,6 +64,8 @@ namespace UpdateWindowsApp
                     Help = "Runs every step except the ones ticked on the Update page." },
                 new MenuItem { Key = "list", Page = "Update", Label = "Show the steps", Action = "List",
                     Help = "Lists every step, whether it would run on this PC, and its time limit; and tools found that aren't updated yet." },
+                new MenuItem { Key = "pick", Page = "Update", Group = "Update more", Icon = '\uE762', Title = "Pick apps to update", Label = "Pick which apps to update", Action = "PickApps",
+                    Help = "Lists the apps that have an update, with the version you have and the new one. Tick some to update only those, now." },
                 new MenuItem { Key = "extra", Page = "Update", Group = "Update more", Icon = '\uE710', Title = "Extra steps", Label = "Switch on extra steps", Action = "ExtraSteps",
                     Help = "Developer tools, Office, and Dell, Lenovo or HP drivers: what runs can update too, if this PC has it. Each has a switch." },
                 new MenuItem { Key = "unmanaged", Page = "Update", Group = "Update more", Icon = '\uE774', Title = "Programs to update yourself", Label = "Show the programs to update yourself", Action = "Unmanaged",
@@ -80,6 +85,8 @@ namespace UpdateWindowsApp
                     Help = "Drivers make devices work. Windows keeps the old ones after installing newer ones, a gigabyte or more for graphics. Tick the ones to remove." },
                 new MenuItem { Key = "startup", Page = "Clean up", Group = "Make the PC start faster", Icon = '\uE7E8', Title = "What starts with Windows", Label = "Choose what starts with Windows", Action = "Startup",
                     Help = "Everything that starts by itself when you sign in, each with a switch. Fewer of them make the PC start faster." },
+                new MenuItem { Key = "quiet", Page = "Clean up", Group = "Make Windows quieter", Icon = '\uE7ED', Title = "Tips, suggestions and ads", Label = "Switch off Windows' tips and ads", Action = "Quiet",
+                    Help = "What Windows shows by itself in Start, on the lock screen, in Settings and as notifications, each with a switch. Only for you." },
                 new MenuItem { Key = "cleanups", Page = "Clean up", Group = "Afterwards", Icon = '\uE8FD', Title = "What cleanup removed", Label = "Show what cleanup removed", Action = "CleanupRecords",
                     Help = "Opens a list in Notepad: each file, Recycle Bin item and cache the last cleanup removed, with its size." },
 
@@ -108,6 +115,12 @@ namespace UpdateWindowsApp
                     Help = "Take Windows itself back to an earlier day; your own files stay as they are. Runs make a point first, at most one a day." },
                 new MenuItem { Key = "reinstall", Page = "Fix and go back", Icon = '\uE896', Title = "Install apps from a run's lists", Label = "Install apps from a run's lists", Action = "Reinstall",
                     Help = "Each run saves a list of your apps. Pick a run and install what was there: for a new PC, or to get back what went missing." },
+                new MenuItem { Key = "fixupdate", Page = "Fix and go back", Group = "Repair", Icon = '\uE895', Title = "Windows Update", Button = "Repair...", Yes = "Repair", Label = "Repair Windows Update", Action = "RepairUpdate",
+                    Help = "When Windows' own updates stay stuck or keep failing: throws away what it had downloaded, so it starts afresh. Asks first." },
+                new MenuItem { Key = "fixstore", Page = "Fix and go back", Group = "Repair", Icon = '\uE719', Title = "Microsoft Store", Button = "Repair...", Yes = "Repair", Label = "Repair the Microsoft Store", Action = "RepairStore",
+                    Help = "When the Store won't open, or its downloads don't start: sets it up again and empties its cache. Asks first." },
+                new MenuItem { Key = "fixprint", Page = "Fix and go back", Group = "Repair", Icon = '\uE749', Title = "Printing", Button = "Repair...", Yes = "Repair", Label = "Repair printing", Action = "RepairPrint",
+                    Help = "When nothing comes out of the printer: throws away what is waiting to be printed, and starts printing again. Asks first." },
                 new MenuItem { Key = "gaming", Page = "Fix and go back", Group = "Repair", Icon = '\uE7FC', Title = "Gaming Services", Button = "Repair...", Yes = "Reinstall", Label = "Repair Gaming Services", Action = "RepairGaming",
                     Help = "Reinstalls the part of Windows that runs Xbox app and Game Pass games: the usual fix when those won't install or start. Asks first." },
 
@@ -132,7 +145,7 @@ namespace UpdateWindowsApp
             return new List<MenuPage> {
                 new MenuPage { Name = "Home", Icon = '\uE80F' },
                 new MenuPage { Name = "Update", Icon = '\uE895', Lead = "A run opens a window that shows each step. You can close that window and use the PC meanwhile, but an app may close while it's updated. The PC isn't restarted unless the settings say so." },
-                new MenuPage { Name = "Clean up", Icon = '\uEA99', Lead = "Free some space on this PC, and choose what starts with it." },
+                new MenuPage { Name = "Clean up", Icon = '\uEA99', Lead = "Free some space on this PC, and choose what starts with it and what Windows shows you." },
                 new MenuPage { Name = "Reports", Icon = '\uE9F9', Lead = "What the runs did, and what they found. The first three open in your browser." },
                 new MenuPage { Name = "Fix and go back", Icon = '\uE90F', Lead = "When something stopped working, or an update did harm." },
                 new MenuPage { Name = "This tool", Icon = '\uE7F8', Lead = "When it runs and where it shows. This is version " + App.Version() + "." } };
@@ -142,12 +155,13 @@ namespace UpdateWindowsApp
 
         // Other words people use for what an entry does.
         static readonly Dictionary<string, string> Others = new Dictionary<string, string> {
-            { "update", "upgrade patch install software drivers" }, { "check", "available new versions" }, { "stop", "cancel abort" },
+            { "update", "upgrade patch install software drivers" }, { "pick", "choose select single one some winget software programs" }, { "check", "available new versions" }, { "stop", "cancel abort" },
             { "cleanup", "disk full storage delete junk cache recycle bin free up" }, { "unused", "uninstall remove programs software" },
             { "duplicates", "copies double disk full" }, { "biggest", "large disk full storage games" }, { "startup", "slow boot autostart speed launch" },
             { "olddrivers", "graphics nvidia amd" }, { "report", "results log" }, { "logs", "error failed why" }, { "support", "help problem bug" },
             { "undo", "undo downgrade broke broken previous crash" }, { "restore", "undo rollback broke broken system" },
-            { "reinstall", "new pc move backup apps list" }, { "gaming", "xbox game pass" }, { "tray", "clock notification area" },
+            { "reinstall", "new pc move backup apps list" }, { "gaming", "xbox game pass" }, { "fixupdate", "stuck broken error reset not working" }, { "fixstore", "stuck broken reset not working wsreset" }, { "fixprint", "printer spooler queue stuck paper not working" },
+            { "quiet", "advertising notifications annoying privacy suggested recommendations" }, { "tray", "clock notification area" },
             { "schedule", "automatic weekly time wake" }, { "doctor", "problem not working diagnose" }, { "newversion", "upgrade update this tool" },
             { "extra", "add more tools scoop rust office dell lenovo hp developer" }, { "unmanaged", "missing not updated manual website software apps" },
             { "ownsteps", "custom script add more" }, { "uninstall", "delete" }, { "settings", "options preferences phone notifications quiet hours restart battery exclude skip" } };
@@ -175,7 +189,7 @@ namespace UpdateWindowsApp
 
         // Entries that do nothing without them. (Runs ask for themselves. Pages where only the last button needs them ask there:
         // Page.MayChange. A new version: once there is one.)
-        static readonly string[] Admins = { "olddrivers", "restore", "gaming", "schedule", "ownsteps" };
+        static readonly string[] Admins = { "olddrivers", "restore", "gaming", "fixupdate", "fixstore", "fixprint", "schedule", "ownsteps" };
         public static bool NeedsAdmin(string key)
         {
             // (Installed, Windows' own uninstaller asks.)
@@ -190,14 +204,14 @@ namespace UpdateWindowsApp
         }
 
         // Entries without a page that ask something in the main window before they do anything.
-        public static readonly string[] AskFirst = { "gaming", "newversion", "uninstall" };
+        public static readonly string[] AskFirst = { "gaming", "fixupdate", "fixstore", "fixprint", "newversion", "uninstall" };
 
         // ----- From outside -----
 
         // What may be asked for from outside: only entries that show a page. Any program can write such a file, and the window
         // may be administrator: never add one that starts, stops, removes or switches something, or runs a command. (Request in
         // Launcher.cs uses the same words.)
-        public static readonly string[] FromOutside = { "settings", "extra", "unmanaged", "unused", "duplicates", "biggest", "olddrivers", "startup", "reports", "compare", "logs", "undo", "restore", "reinstall" };
+        public static readonly string[] FromOutside = { "settings", "pick", "quiet", "extra", "unmanaged", "unused", "duplicates", "biggest", "olddrivers", "startup", "reports", "compare", "logs", "undo", "restore", "reinstall" };
 
         // The entry that a request asks for, or null (only come to the front). text: one of those, or an update-windows: link.
         public static string Asked(string text, out MenuPick pick)

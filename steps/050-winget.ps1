@@ -12,6 +12,7 @@
 # - Two failures that nothing here can fix are warnings, not a failed step: a download that doesn't
 #   match winget's checksum (winget won't run it), and an app installed for your user only (winget
 #   won't update it as administrator).
+# - With update.ps1 -Apps only those apps are updated ($OnlyApps).
 # - An app that fails WingetFailStreak runs in a row gets a warning with what to do about it.
 @{
     Name     = 'winget apps'
@@ -34,7 +35,13 @@
             return
         }
         $global:LASTEXITCODE = 0
-        $apps = @(Select-WingetApps (ConvertFrom-WingetTable $listed))
+        $waiting = @(Select-WingetApps (ConvertFrom-WingetTable $listed))
+        $apps = $waiting
+        # Only the ones picked (update.ps1 -Apps). They are looked for in winget's own list, so nothing else gets to winget.
+        if ($null -ne $OnlyApps) {
+            $apps = @($waiting | Where-Object { $OnlyApps -contains $_.Id })
+            foreach ($id in @($OnlyApps | Where-Object { @($waiting | ForEach-Object Id) -notcontains $_ })) { Write-Host "$id has no update waiting any more." }
+        }
         if (-not $apps.Count) { Write-Host 'Nothing to update.' }
         else { Write-Host "$($apps.Count) app(s) to update: $(($apps | ForEach-Object { $_.Name }) -join ', ')" }
 
@@ -128,7 +135,7 @@
 
         # Apps that keep failing.
         $notUpdated = @($all | Where-Object { -not $_.Ok -and ($_.Problem -or $_.Result -like 'failed*') })
-        $streaks = Update-FailStreaks (Get-StepState 'winget-failures') @($notUpdated | ForEach-Object Id) @($all | Where-Object Ok | ForEach-Object Id) @($apps | ForEach-Object Id)
+        $streaks = Update-FailStreaks (Get-StepState 'winget-failures') @($notUpdated | ForEach-Object Id) @($all | Where-Object Ok | ForEach-Object Id) @($waiting | ForEach-Object Id)
         Save-StepState 'winget-failures' $streaks
         foreach ($r in $notUpdated) {
             $n = [int]$streaks[$r.Id]

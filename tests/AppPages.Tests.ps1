@@ -475,6 +475,77 @@ Describe 'Pages with lists and tools' {
         }
     }
 
+    Context 'tips, suggestions and ads' {
+        BeforeEach {
+            $script:on = [ordered]@{ start = $true; lock = $true; ads = $false }; $script:refuse = $null
+            Mock Test-OtherAccount { $false }
+            Mock Get-QuietSwitches { foreach ($k in $script:on.Keys) { [pscustomobject]@{ Key = $k; Name = "The $k"; Where = 'Start'; What = 'x'; Enabled = $script:on[$k] } } }
+            Mock Set-QuietSwitch { if ($script:refuse -eq $Key) { throw 'no rights' }; $script:did += "${Key}: $Enabled"; $script:on[$Key] = $Enabled }
+        }
+        It 'switches only what was changed, after Apply' {
+            $p = Show-Page (New-Page Quiet)
+            Get-Shown $p | Should -Be 'The start,The lock,The ads'
+            $p.Summary.Text | Should -BeLike 'Windows shows 2 of these 3 to you.*'
+            $p.ApplyButton.IsEnabled | Should -BeFalse
+            Invoke-Click $p.AllOff
+            $p.Count.Text | Should -Be '2 changes to apply'
+            $did.Count | Should -Be 0
+            Invoke-Click $p.ApplyButton
+            $did | Should -Be 'start: False', 'lock: False', 'says: Switched 2. Some of it only shows after you sign in again.'
+            $p.Summary.Text | Should -Be 'All of these are off.'
+            "$($p.AllOff.IsEnabled) $($p.ApplyButton.IsEnabled)" | Should -Be 'False False'
+        }
+        It 'says what failed, and asks about changes that are not applied' {
+            $p = Show-Page (New-Page Quiet)
+            $script:refuse = 'lock'
+            $p.TickAll($false)
+            Invoke-Click $p.ApplyButton
+            $did[-1] | Should -Be "says: Switched 1. Some of it only shows after you sign in again.`n`nCouldn't switch:`nThe lock: no rights"
+            $p.TickAll($false); $script:answer = 'Cancel'
+            Wait-App $script:window.TryClose() | Should -BeFalse
+            $questions | Should -Be "Apply your changes?`n`n1 change not applied yet."
+        }
+        It 'does not switch them for another account' { Mock Test-OtherAccount { $true }; New-Page Quiet | Should -BeLike "You opened this with another account's password*" }
+    }
+
+    Context 'picking apps to update' {
+        BeforeEach {
+            $startWas = $App::Start; $lockWas = [UpdateWindowsApp.Runs]::LockName
+            [UpdateWindowsApp.Runs]::LockName = "Local\uw-pick-$(Get-Random)"
+            $App::Start = { param($Options) $script:did += "starts: $($Options -join ' ')" }
+            $Run.Settings.WingetExclude = @('Left.Alone', ' ')
+            Mock Get-AppUpdates { $script:left = @($LeaveOut) -join ','; [pscustomobject]@{ Id = 'Foo.Bar'; Name = 'Foo'; Version = '1'; Available = '2' }; [pscustomobject]@{ Id = 'Baz.Qux'; Name = 'Baz'; Version = '2'; Available = '3' }; [pscustomobject]@{ Id = 'odd,id'; Name = 'Odd'; Version = '1'; Available = '2' } }
+        }
+        AfterEach { $App::Start = $startWas; [UpdateWindowsApp.Runs]::LockName = $lockWas; $Run.Settings.WingetExclude = @() }
+        It 'updates only the ticked ones, once' {
+            $p = Show-Page (New-Page PickApps)
+            $left | Should -Be 'Left.Alone'
+            Get-Shown $p | Should -Be 'Baz,Foo,Odd'
+            $p.Summary.Text | Should -BeLike '3 apps have an update.*'
+            $p.UpdateButton.IsEnabled | Should -BeFalse
+            $p.TickAll($true)
+            Invoke-Click $p.UpdateButton
+            $did | Should -Be 'starts: -Window Run -Apps "Baz.Qux,Foo.Bar"'
+            $p.UpdateButton.IsEnabled | Should -BeFalse
+            $p.CountNote.Text | Should -BeLike '*Press Look again*'
+        }
+        It 'starts nothing beside a run' {
+            $p = Show-Page (New-Page PickApps)
+            $lock = New-Object Threading.Mutex $false, ([UpdateWindowsApp.Runs]::LockName)
+            try { Set-ShownTicks $p 0; Invoke-Click $p.UpdateButton } finally { $lock.Dispose() }
+            $did | Should -Be 'says: A run is going on. Update these once it has finished.'
+            $p.Ticked.Count | Should -Be 1
+        }
+        It 'says when there is nothing, or why it cannot tell, and looks again' {
+            Mock Get-AppUpdates { throw "winget couldn't list the updates." }
+            $p = Show-Page (New-Page PickApps)
+            $p.Empty.Text | Should -Be "Winget couldn't list the updates."
+            Mock Get-AppUpdates { }
+            Invoke-Click $p.Again
+            $p.Empty.Text | Should -Be 'Every app that winget knows is up to date.'
+        }
+    }
+
     Context 'what starts with Windows' {
         BeforeEach {
             $script:on = @{ Steam = $true; Alpha = $true; OneDrive = $false }

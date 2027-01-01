@@ -226,7 +226,7 @@ class Request
 {
     // -Window's names for the pages, and what the window calls them ("": only come to the front).
     static readonly string[,] Pages = {
-        { "Dashboard", "" }, { "ExtraSteps", "extra" }, { "Unmanaged", "unmanaged" }, { "UnusedApps", "unused" }, { "Duplicates", "duplicates" },
+        { "Dashboard", "" }, { "PickApps", "pick" }, { "Quiet", "quiet" }, { "ExtraSteps", "extra" }, { "Unmanaged", "unmanaged" }, { "UnusedApps", "unused" }, { "Duplicates", "duplicates" },
         { "Biggest", "biggest" }, { "OldDrivers", "olddrivers" }, { "Startup", "startup" }, { "AllReports", "reports" }, { "Compare", "compare" },
         { "Logs", "logs" }, { "Undo", "undo" }, { "RestorePoints", "restore" }, { "Reinstall", "reinstall" } };
 

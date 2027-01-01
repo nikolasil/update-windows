@@ -147,6 +147,8 @@ button to stop it.
 - Update everything, check what would update, run only the ticked steps (or all but them), stop
   the run going on (the step running now stops, the rest are skipped). Each step says in a few words
   what it does (`$StepHelp` in `lib\WindowData.ps1`); point at one for when it last ran and how it went.
+- **Pick apps to update**: the apps that have an update, with the version you have and the new one; tick some to update only
+  those. (Apps from winget; the ones in `WingetExclude` and `KeepPackages` aren't listed.)
 - **Extra steps**, **Programs to update yourself** and **Steps of your own**: see [Extra steps](#extra-steps).
 
 **Clean up**
@@ -163,6 +165,8 @@ button to stop it.
   undoable). The two newest of each driver aren't listed and stay.
 - **What starts with Windows**: a switch for each startup app, like Task Manager (from the next
   sign-in). A scheduled task switched off doesn't run at its other times either.
+- **Tips, suggestions and ads**: a switch for each kind that Windows shows by itself (Start, search, the lock screen, Settings,
+  notifications, File Explorer...), only for you. They are Windows' own switches, in one place. A big Windows update may switch some on again.
 
 **Reports**
 - The last report, the history, this month's summary, **All reports** (every run's report, the months,
@@ -184,7 +188,12 @@ button to stop it.
 - **Install apps from a run's lists**: installs what was installed at a run (winget, Chocolatey,
   npm, pip, VS Code, PowerShell modules; the newest versions or the same ones), for a new PC or to
   get back what went missing.
-- **Gaming Services**: reinstalls it from the Store, the usual fix when it keeps crashing.
+- **Repair**, each after asking:
+  - **Windows Update**: throws away what it had downloaded and its list of updates, for when it stays stuck. Windows makes both
+    again; the update history in Windows' Settings starts empty.
+  - **Microsoft Store**: sets it up again and empties its cache (`wsreset`).
+  - **Printing**: throws away what is waiting to be printed and starts the print spooler again.
+  - **Gaming Services**: reinstalls it from the Store, the usual fix when it keeps crashing.
 
 **This tool**
 - Settings, the scheduled runs, the desktop shortcut, the tray icon.
@@ -341,6 +350,7 @@ that folder.
 .\update.cmd -Check                   # what would be updated, installing nothing
 .\update.cmd -Only winget,pip         # only steps whose names contain these words
 .\update.cmd -Skip docker,"Disk cleanup"
+.\update.cmd -Apps Mozilla.Firefox   # only these apps (winget's ids), and no other step
 .\update.cmd -History                 # the history of past runs
 .\update.cmd -Menu                    # the menu (menu.cmd)
 .\update.cmd -Settings                # the settings window (settings.cmd)

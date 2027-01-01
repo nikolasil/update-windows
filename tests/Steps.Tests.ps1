@@ -71,6 +71,38 @@ Describe 'winget apps' {
         Get-FakeCalls winget | Where-Object { $_ -like '*XPFM5P5*' } | Should -BeNullOrEmpty
         $r.Output | Should -Contain '  Foo 1 -> 2: updated'
     }
+    It 'updates only the apps that were picked, and keeps what it knows about the others' {
+        Set-Fake winget { if ($args -contains '--id') { 'Successfully installed'; $global:LASTEXITCODE = 0 } else { $global:WingetList; $global:LASTEXITCODE = 0 } }
+        $LogRoot = $logs
+        Save-StepState 'winget-failures' @{ 'Foo.Bar' = 2; 'Gone.App' = 4 }
+        $r = Invoke-StepBody $step @{ Settings = (Get-Settings); LogRoot = $logs; OnlyApps = [string[]]@('baz.qux', 'No.More') }
+        $r.Note | Should -Be '1 updated'
+        @(Get-FakeCalls winget | Where-Object { $_ -like 'winget upgrade --id *' }) | Should -HaveCount 1
+        $r.Output | Should -Contain '  Baz 2 -> 3: updated'
+        $r.Output | Should -Contain 'No.More has no update waiting any more.'
+        $left = Get-StepState 'winget-failures'
+        $left.'Foo.Bar' | Should -Be 2
+        $left.'Gone.App' | Should -BeNullOrEmpty
+    }
+    It 'updates nothing when nothing was picked' {
+        Set-Fake winget { $global:WingetList; $global:LASTEXITCODE = 0 }
+        (Invoke-StepBody $step @{ Settings = (Get-Settings); LogRoot = $logs; OnlyApps = [string[]]@() }).Note | Should -Be 'nothing to update'
+        Get-FakeCalls winget | Where-Object { $_ -like '*--id*' } | Should -BeNullOrEmpty
+    }
+    It 'lists them for the page to pick from, without the ones left alone' {
+        Mock Test-Tool { $true }
+        Mock Invoke-HiddenWinget { @{ Lines = $global:WingetList; Code = 0 } }
+        @(Get-AppUpdates @('foo.bar') | ForEach-Object Id) | Should -Be 'Baz.Qux'
+        @(Get-AppUpdates $null | ForEach-Object Id) | Should -Be 'Foo.Bar', 'Baz.Qux'
+        Mock Invoke-HiddenWinget { @{ Lines = @('Failed when opening source(s)'); Code = -1978335217 } }
+        { Get-AppUpdates @() } | Should -Throw "winget couldn't list the updates*look again."
+        Mock Test-Tool { $false }
+        { Get-AppUpdates @() } | Should -Throw 'winget is missing*'
+    }
+    It 'takes only what can be an id: <Id>' -ForEach @(
+        @{ Id = 'Mozilla.Firefox'; Ok = $true }, @{ Id = 'Notepad++.Notepad++'; Ok = $true }, @{ Id = '7zip.7zip'; Ok = $true }, @{ Id = 'A-B.C_D'; Ok = $true }
+        @{ Id = ''; Ok = $false }, @{ Id = '--all'; Ok = $false }, @{ Id = 'a b'; Ok = $false }, @{ Id = 'a,b'; Ok = $false }, @{ Id = 'a"b'; Ok = $false }, @{ Id = "a'b"; Ok = $false }, @{ Id = 'a|b'; Ok = $false }, @{ Id = "a.b`n"; Ok = $false }
+    ) { Test-AppId $Id | Should -Be $Ok }
     It 'fails, instead of saying nothing is waiting, when winget itself fails' {
         Set-Fake winget { 'Failed when opening source(s)'; $global:LASTEXITCODE = -1978335217 }
         $r = Invoke-StepBody $step @{ Settings = (Get-Settings); LogRoot = $logs }
