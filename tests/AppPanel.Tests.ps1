@@ -184,4 +184,9 @@ Describe 'Theme of the C# parts' {
         $set = [UpdateWindowsApp.Theme]::Colors($false, $true)
         foreach ($r in Import-Csv (Join-Path $RepoRoot 'lib\Colors.csv')) { $name = "$($r.Contrast)Color"; $set[$r.Name].Color | Should -Be ([Windows.SystemColors]::$name) -Because $r.Name }
     }
+    It 'shows with high contrast how far something is, and a button that is off' {
+        $set = [UpdateWindowsApp.Theme]::Colors($false, $true)
+        $set['Track'].Color | Should -Not -Be $set['Window'].Color
+        $set['OnTrack'].Color | Should -Not -Be $set['Track'].Color
+    }
 }

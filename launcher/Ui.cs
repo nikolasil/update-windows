@@ -433,6 +433,7 @@ namespace UpdateWindowsApp
             if (owner != null) w.Owner = owner; else TaskbarName();
             w.ShowInTaskbar = owner == null;
             if (OffScreen) { w.WindowStartupLocation = WindowStartupLocation.Manual; w.Left = -4000; w.Top = 0; w.ShowActivated = w.ShowInTaskbar = false; }
+            else if (owner == null && !double.IsNaN(w.Left)) w.WindowStartupLocation = WindowStartupLocation.Manual;   // it has its place
             else w.WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
 
             IntPtr waits = owner == null ? IntPtr.Zero : new WindowInteropHelper(owner).Handle;

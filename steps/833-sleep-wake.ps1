@@ -19,6 +19,7 @@
         foreach ($w in @($wakes | Where-Object { -not $_.Own -and $_.Night -ge 3 })) { Write-Warning "$($w.Source) woke the PC $($w.Night) times at night since the last run." }
 
         $timers = @(powercfg /waketimers 2>$null | Where-Object { $_ -match '\S' -and $_ -notmatch '^There are no active wake timers' })
+        if (-not @($timers -match '\[').Count) { $timers = @() }   # "none" in another language: a timer names its [PROCESS] or [SERVICE]
         $armed = @(powercfg /devicequery wake_armed 2>$null | Where-Object { $_ -match '\S' -and $_ -ne 'NONE' })
         $requests = @(ConvertFrom-PowerRequests @(powercfg /requests 2>$null) | Where-Object { $_ -notmatch 'powershell\.exe' })
         $global:LASTEXITCODE = 0

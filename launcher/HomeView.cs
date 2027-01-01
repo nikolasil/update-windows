@@ -38,8 +38,11 @@ namespace UpdateWindowsApp
             LastRun = Ui.Text("", "Lead");
             LastRun.HorizontalAlignment = HorizontalAlignment.Left;
             Actions = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
-            AddAction(Ui.Button("Update everything", "AccentButton", '\uE895'), "update");
-            AddAction(Ui.Button("Check what would update"), "check");
+            Button all = App.IsAdmin() ? Ui.Button("Update everything", "AccentButton", '\uE895') : Ui.Button("Update everything", "AccentButton");
+            Button check = Ui.Button("Check what would update");
+            Ui.Shield(all); Ui.Shield(check);
+            AddAction(all, "update");
+            AddAction(check, "check");
             Note = Ui.Text("Updates Windows and your apps, checks the PC and cleans up; usually takes 5-30 minutes. The check installs nothing.", "Caption");
             Note.Margin = new Thickness(0, 0, 0, 16);
             RunCard run = shell.AddRunCard();

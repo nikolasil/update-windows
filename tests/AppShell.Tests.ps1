@@ -218,12 +218,31 @@ Describe 'What the program may be asked from outside' {
     }
     It 'brings over what was picked when it opens again as administrator' {
         $p = [UpdateWindowsApp.MenuPick]@{ Run = '2026-12-01 03:00'; Name = "Caf$([char]0xE9) `"x`" & y"; Ticks = [string[]]@('a|1', "b`nc"); Again = $true }
-        $options = $AsAdmin::Options($Menu::Item('undo'), $p)
+        $options = $AsAdmin::Options($Menu::Item('undo'), $p, [NullString]::Value)
         ($options[0..2] -join ' ') | Should -Be '-Window Undo -Pick'
         $options[3] | Should -Match '\A[A-Za-z0-9+/=]+\z'
         $w = [UpdateWindowsApp.Wish]::Of($options)
         "$($w.Key)|$($w.Pick.Run)|$($w.Pick.Name)|$($w.Pick.Ticks -join ';')|$($w.Pick.Again)" | Should -Be "undo|$($p.Run)|$($p.Name)|a|1;b c|True"
-        $AsAdmin::Options($Menu::Item('restore'), $null) | Should -Be @('-Window', 'RestorePoints')
+        $AsAdmin::Options($Menu::Item('restore'), $null, '1,2,900,600') | Should -Be @('-Window', 'RestorePoints', '-Place', '1,2,900,600')
+    }
+    It 'opens where the window it takes over from was: <Place>' -ForEach @(
+        @{ Place = '40,30,900,600'; Is = '40 30 900 600 Normal' }, @{ Place = '40,30,900,600,max'; Is = '40 30 900 600 Maximized' }
+        @{ Place = '40,30,200,100'; Is = '40 30 860 560 Normal' }
+        # No screen there any more, or not a place.
+        @{ Place = '-30000,30,900,600'; Is = 'NaN NaN 1116 720 Normal' }, @{ Place = '40,30000,900,600,max'; Is = 'NaN NaN 1116 720 Normal' }, @{ Place = '40,30,900'; Is = 'NaN NaN 1116 720 Normal' }, @{ Place = ''; Is = 'NaN NaN 1116 720 Normal' }
+    ) {
+        $h = New-Object UpdateWindowsApp.HostWindow 'x', $false, 1116, 720, 860, 560
+        # (Not bigger than this screen.)
+        $h.Window.Width = 1116; $h.Window.Height = 720; $h.Window.MinWidth = 860; $h.Window.MinHeight = 560
+        $h.PutAt($Place)
+        $w = $h.Window
+        "$($w.Left) $($w.Top) $($w.Width) $($w.Height) $($w.WindowState)" | Should -Be $Is
+        $w.Close()
+    }
+    It 'tells where it is' {
+        New-Shell -Open
+        $shell.Window.Width = 1000; $shell.Window.Height = 650; Wait-Ui
+        $shell.Place() | Should -Be '-4000,0,1000,650'
     }
 }
 
@@ -240,7 +259,7 @@ Describe 'The main window without administrator rights' {
         $One::Enter(0) | Should -BeTrue
         $content = $shell.Window.Content
         Invoke-Entry $_
-        $Did | Should -Be @("as administrator, a window: -Window $($Menu::Item($_).Action)")
+        $Did | Should -Be @("as administrator, a window: -Window $($Menu::Item($_).Action) -Place $($shell.Place())")
         $shell.Window.Content | Should -Be $content
         "$($shell.Window.IsEnabled) $($shell.Leaving) $($One::Mine)" | Should -Be 'True False True'
         Invoke-Click $shell.Nav['Reports']; Wait-Ui { $shell.At -eq 'Reports' }
@@ -288,7 +307,7 @@ Describe 'The main window without administrator rights' {
     It 'marks what Windows asks about with a shield, and nothing once it is administrator' {
         $marked = { @($shell.Buttons.Keys | Where-Object { $shell.Buttons[$_].Content -is [Windows.Controls.Panel] -and [Windows.Automation.AutomationProperties]::GetHelpText($shell.Buttons[$_]) -like "*$($Ui::ShieldHelp)*" } | Sort-Object) -join ' ' }
         New-Shell -Open
-        & $marked | Should -Be 'cleanup gaming olddrivers only ownsteps restore skip uninstall'
+        & $marked | Should -Be 'check cleanup gaming olddrivers only ownsteps restore skip uninstall update'
         $Automation::GetName($shell.Buttons['gaming']) | Should -Be 'Repair...: Gaming Services'
         $shell.Facts['cleanup'].Text | Should -Be 'Frees at least 6.4 GB'
         Close-Shell

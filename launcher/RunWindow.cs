@@ -175,7 +175,7 @@ namespace UpdateWindowsApp
 
         public void Fill(RunView v)
         {
-            foreach (RunStep s in v.Steps) SetRow(s, v.Kind);
+            foreach (RunStep s in v.Steps) SetRow(s, v.Kind, v.Done);
             ShowRunning(v);
             int ended = v.Steps.FindAll(delegate(RunStep s) { return s.State != "waiting" && s.State != "running"; }).Count;
             Progress.Maximum = Math.Max(1, v.Steps.Count); Progress.Value = ended;
@@ -288,16 +288,19 @@ namespace UpdateWindowsApp
         }
 
         // A step's row; made once, then only changed.
-        void SetRow(RunStep s, string kind)
+        void SetRow(RunStep s, string kind, bool over)
         {
             StepRow row;
-            string look = s.State + "|" + s.Note;
+            string look = s.State + "|" + s.Note + "|" + over;
             if (!rows.TryGetValue(s.Name, out row)) rows[s.Name] = row = NewRow(s.Name);
             if (row.Look == look) return;
             row.Look = look;
             bool running = s.State == "running", waiting = s.State == "waiting", skipped = s.State == "skipped";
             string icon, tone, said;
-            if (waiting) { icon = "\uEA3A"; tone = "Text2"; said = "Waiting"; }
+            // (A run that was cut off leaves steps that say they're still at it.)
+            if (over && running) { icon = "\uEA39"; tone = "Bad"; said = "Didn't finish"; }
+            else if (over && waiting) { icon = "\uE738"; tone = "Text2"; said = "Not run"; }
+            else if (waiting) { icon = "\uEA3A"; tone = "Text2"; said = "Waiting"; }
             else if (running) { icon = ""; tone = "Accent"; said = "Running"; }
             else if (skipped) { icon = "\uE738"; tone = "Text2"; said = "Skipped"; }
             else if (Failed(s)) { icon = "\uEA39"; tone = "Bad"; said = "Failed"; }
@@ -308,14 +311,14 @@ namespace UpdateWindowsApp
             Theme.Set(row.Icon, TextBlock.ForegroundProperty, tone);
             AutomationProperties.SetName(row.Icon, said);   // its icon in words, for a screen reader
             if (row.Spinner != null) { row.Root.Children.Remove(row.Spinner); row.Spinner = null; }
-            if (running)
+            if (running && !over)
             {
                 row.Spinner = Ui.Spinner(16);
                 row.Spinner.HorizontalAlignment = HorizontalAlignment.Left;
                 row.Root.Children.Add(row.Spinner);
             }
             row.Name.Opacity = waiting || skipped ? 0.65 : 1;
-            string how = Failed(s) ? "Failed" + s.State.Substring(6) : running ? "Working on it..." : "";
+            string how = Failed(s) ? "Failed" + s.State.Substring(6) : running ? (over ? "Didn't finish" : "Working on it...") : over && waiting ? "Not run" : "";
             row.Note.Text = how != "" && s.Note != "" ? how + " - " + s.Note : how + s.Note;
             row.Note.ToolTip = row.Note.Text != "" ? row.Note.Text : null;
         }

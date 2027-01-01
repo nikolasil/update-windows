@@ -84,12 +84,15 @@ static class Launcher
             return 1;
         }
         // Started by itself as administrator: the event that ends the other one's spinner.
-        string ready = null;
+        string ready = null, place = null;
         if (FromItself(args)) { ready = args[args.Length - 1]; Array.Resize(ref args, args.Length - 2); }
+        // And where the window it takes over from was.
+        if (ready != null && args.Length > 2 && args[args.Length - 2] == "-Place") { place = args[args.Length - 1]; Array.Resize(ref args, args.Length - 2); }
         if (args.Length == 0) args = new[] { "-Window", "Dashboard" };
         foreach (string a in args) if (a.IndexOf('"') >= 0) return 1;
         UpdateWindowsApp.Wish wish = UpdateWindowsApp.Wish.Of(args);
         if (wish != null && wish.Kind == "Nothing") return 0;
+        if (wish != null) wish.Place = place;
 
         // A main window that is open already shows it at once: no question from Windows, and nothing to load.
         Request request = Request.For(args);

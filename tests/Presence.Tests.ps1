@@ -108,6 +108,23 @@ Describe 'Morning summary' {
         Get-RunResultText @{ Changes = @() } | Should -Be 'Updated in 4 minutes: 4 Android parts.'
         (New-MorningSummary @{ Changes = @(); Warnings = @() }).Title | Should -BeLike '*: 4 Android parts updated'
     }
+    It 'shows what Windows Update or the Android step installed, also when no app changed' {
+        $Run.Notes = @{ 'Windows Update' = '2 installed' }
+        (New-MorningSummary @{ Changes = @(); Warnings = @() }).News | Should -BeTrue
+        $Run.Notes = @{ 'Android SDK' = '1 updated: emulator 35' }
+        (New-MorningSummary @{ Changes = @(); Warnings = @() }).News | Should -BeTrue
+    }
+    It 'counts no app when there are no lists of apps to compare' {
+        $Run.Started = (Get-Date).AddMinutes(-4)
+        Get-RunResultText @{ Changes = $null } | Should -Be 'Nothing new to install; it took 4 minutes.'
+        $s = New-MorningSummary @{ Warnings = @(); Changes = $null }
+        $s.Title | Should -BeLike '*: everything was already up to date'
+        $s.News | Should -BeFalse
+        Mock Show-Toast { }
+        $said = Write-RunSummary $true @{ Warnings = @(); Changes = $null } 6>&1 | Out-String
+        $said | Should -Not -Match 'What changed'
+        Should -Invoke Show-Toast -Times 1 -Exactly -ParameterFilter { $Body -notlike '*change(s)*' }
+    }
     It 'tells about a run that an error ended' {
         Mock Request-MorningSummary { }; Mock Add-RunHistory { }; Mock Write-RunEvent { }; Mock Show-Toast { throw 'no' }; Mock Send-PushNotification { }
         Save-BrokenRun 'the disk is full' 'x' 6>$null

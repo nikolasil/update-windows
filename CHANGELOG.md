@@ -3,6 +3,23 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.13.0
+
+- **Duplicate files** no longer takes one file seen in two places (such as through a second drive letter) for two copies, so it
+  can't send the only one to the Recycle Bin.
+- When Windows isn't in English, the checks now find your backups, the Wi-Fi signal and what woke the PC.
+- No more false warnings about Defender beside another antivirus, or about work-account certificates that Windows renews every day.
+- The health score is fairer to big drives: 100 GB free is enough for all its points.
+- A run no longer says "1 app" was updated when the lists of apps are off. The morning summary also shows after a run that only
+  installed Windows updates or Android parts.
+- Extra steps: Scoop names the apps it passed over because they were open; Azure CLI no longer warns each time; PowerShell 7
+  modules are only installed again when there is a newer version; HP and Dell updates are reported right; Linux systems with
+  zypper (openSUSE) or apk (Alpine) are updated too.
+- A run that was cut off shows which step didn't finish, instead of one that seems to be working still.
+- The window comes back at the same place and size when it opens again as administrator.
+- Home's buttons show the shield too, the cleanup size in Settings says "at least" when some of it can't be measured, and bars
+  and buttons that are off can be seen with high contrast.
+
 ## 1.12.3
 
 - The Android SDK step no longer warns in every run that Google's update tool gets a successor, and names the parts it updated

@@ -21,13 +21,15 @@
             Write-Warning 'No antivirus is turned on.'
         }
 
-        # Defender's real-time protection, when Defender is the active antivirus.
+        # Defender's real-time protection, when Defender is the active antivirus. (Beside another one it can go on in a
+        # passive mode, without real-time protection: that's as it should be.)
         $mp = Get-MpComputerStatus -ErrorAction SilentlyContinue
-        if ($mp -and $mp.AntivirusEnabled -and -not $mp.RealTimeProtectionEnabled) {
+        $inCharge = $mp -and $mp.AntivirusEnabled -and -not ($avOn.Count -and "$($mp.AMRunningMode)" -match 'Passive|EDR Block')
+        if ($inCharge -and -not $mp.RealTimeProtectionEnabled) {
             Write-Warning 'Microsoft Defender real-time protection is off.'
         }
         # Tamper protection stops other programs from switching Defender off.
-        if ($mp -and $mp.AntivirusEnabled -and $mp.IsTamperProtected -eq $false) {
+        if ($inCharge -and $mp.IsTamperProtected -eq $false) {
             Write-Warning 'Microsoft Defender tamper protection is off (Windows Security > Virus & threat protection settings).'
         }
 

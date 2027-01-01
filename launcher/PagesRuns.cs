@@ -320,7 +320,10 @@ namespace UpdateWindowsApp
             {
                 double left = Engine.Number(c, "LeftOut");
                 string name = Engine.Text(c, "Source");
-                CheckBox box = Ui.CheckBox(Called(name) + ": " + Engine.Text(c, "Count") + (left != 0 ? " (" + left + " left out: odd names)" : ""), again == null || again.Has("list " + name));
+                string says = Called(name) + ": " + Engine.Text(c, "Count") + (left != 0 ? " (" + left + " left out: odd names)" : "");
+                CheckBox box = Ui.CheckBox(null, again == null || again.Has("list " + name));
+                box.Content = new TextBlock { Text = says, TextWrapping = TextWrapping.Wrap };   // (the column is narrow)
+                AutomationProperties.SetName(box, says);
                 box.Tag = new Source { Name = name, Command = Engine.Text(c, "Command") }; box.MinHeight = 32;
                 Ui.On(box, "Install from lists", delegate { Preview(); });
                 Sources.Children.Add(box);

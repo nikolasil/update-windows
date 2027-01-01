@@ -19,6 +19,7 @@ namespace UpdateWindowsApp
         public string Kind, Key;
         public MenuPick Pick;
         public string[] Options = new string[0];
+        public string Place;   // "Main": where its window comes, or null (HostWindow.Place)
         public bool Off;   // "Do" with a switch: off instead of on
         // Runs do. The main window doesn't by itself: only for an entry that can't do without, the first time (its choices
         // set up the schedule), and for an account that can't become administrator itself (AsAdmin.SameAccount).
@@ -167,7 +168,9 @@ namespace UpdateWindowsApp
                 home = Task.Run(delegate { return reader.Read(true); });
             }
             if (!OneWindow.Enter(0) && elsewhere()) return;
-            await OpenMain(new Shell(reader), wish.Key, wish.Pick, home);
+            var shell = new Shell(reader);
+            shell.PutAt(wish.Place);
+            await OpenMain(shell, wish.Key, wish.Pick, home);
         }
 
         // Its first picture has what Home says, when that is read in a moment.

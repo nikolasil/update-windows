@@ -158,13 +158,16 @@ Describe 'The run''s window of the program' {
         (Get-Row 'new one').Spinner | Should -BeTrue
     }
     It 'says so when the run ends without a word, or when there is none' {
-        Write-View @(, @('npm', 'running', ''))
+        Write-View @(@('npm', 'running', ''), @('Backups', 'waiting', ''), @('Windows Update', 'OK', 'nothing'))
         Open-Run
         Stop-FakeRun
         $p.Look()
         $p.Head.Text | Should -Be 'The run ended too early'
         $p.Lead.Text | Should -BeLike 'It was ended from outside*'
-        (Get-Row 'npm').Spinner | Should -BeTrue   # where it was
+        # Where it was, and nothing that looks as if it still goes on.
+        $npm = Get-Row 'npm'; $backups = Get-Row 'Backups'
+        $npm.Spinner | Should -BeFalse
+        "$($npm.Note.Text), $([Windows.Automation.AutomationProperties]::GetName($npm.Icon)); $($backups.Note.Text), $([Windows.Automation.AutomationProperties]::GetName($backups.Icon)); $((Get-Row 'Windows Update').Note.Text)" | Should -Be "Didn't finish, Didn't finish; Not run, Not run; nothing"
         $p.Close(); Wait-Idle
         Remove-Item -LiteralPath (Get-RunViewPath)
         Open-Run

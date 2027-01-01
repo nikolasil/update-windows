@@ -241,11 +241,11 @@ namespace UpdateWindowsApp
                 if (a.Key && warned.Contains(a.Steps[0])) share = Math.Min(share, 0.5);
                 h.Parts.Add(new HealthPart { Name = a.Name, Points = Math.Round(a.Of * share), Of = a.Of, Why = warned.Count > 0 ? "warnings from " + string.Join(", ", warned.ToArray()) : "" });
             }
-            // Space: full marks from 20% free, none at MinFreeSpaceGB or 5% free.
+            // Space: full marks from 20% or 100 GB free (on a big drive), none at MinFreeSpaceGB or 5% free (and 10 GB).
             Drive d = drives.Find(delegate(Drive x) { return x.SizeGB > 0 && x.Name.Equals(SystemDrive, StringComparison.OrdinalIgnoreCase); });
             if (d != null)
             {
-                double part = d.FreeGB / d.SizeGB, share = d.FreeGB < minFree ? 0 : Math.Max(0, Math.Min(1, (part - 0.05) / 0.15));
+                double part = d.FreeGB / d.SizeGB, share = d.FreeGB < minFree ? 0 : Math.Max(0, Math.Min(1, Math.Max((part - 0.05) / 0.15, (d.FreeGB - 10) / 90)));
                 h.Parts.Add(new HealthPart { Name = "Space", Points = Math.Round(20 * share), Of = 20, Why = share < 1 ? d.FreeGB.ToString(En) + " GB free on " + d.Name + " (" + Math.Round(part * 100).ToString(En) + "%)" : "" });
             }
             if (h.Parts.Count == 0) return null;
