@@ -40,6 +40,79 @@ Describe 'Known tools' {
         $LASTEXITCODE | Should -Be 1
         $global:LASTEXITCODE = 0
     }
+    It 'knows the package managers of the Linux systems that Microsoft offers' {
+        $run = ($known | Where-Object Name -eq 'WSL Linux packages').Run
+        foreach ($tool in 'apt-get', 'dnf', 'pacman', 'zypper', 'apk') { $run | Should -Match "command -v $tool " }
+    }
+    It 'says which Scoop apps were open and so not updated: Scoop ends as if all went well' {
+        # As the real one: a script that only shows what it did.
+        Set-Content "$TestTemp\scoop.ps1" @'
+if ($args.Count -eq 1) { Write-Host 'Scoop was updated successfully!'; exit 0 }
+Write-Host 'Updating 2 outdated apps:'
+Write-Host "Updating 'git' (2.50 -> 2.51)"
+Write-Host "'git' (2.51) was installed successfully!"
+Write-Host "Updating 'vlc' (3.0.20 -> 3.0.21)"
+Write-Host 'ERROR The following instances of "vlc" are still running. Close them and try again.'
+Write-Host 'Running process detected, skip updating.'
+exit [int]$env:FAKE_SCOOP
+'@
+        Set-Alias scoop "$TestTemp\scoop.ps1"
+        $step = ConvertTo-ExtraStep ($known | Where-Object Name -eq 'Scoop apps')
+        $said = @(. $step.Run *>&1 | ForEach-Object { "$_" })
+        $said | Should -Contain '##note: 1 updated: git; open, so not updated: vlc'
+        $said | Should -Contain 'Not updated, as they are open: vlc. Close them, and run this step again.'
+        $LASTEXITCODE | Should -Be 0
+        $env:FAKE_SCOOP = '1'
+        try { $said = @(. $step.Run *>&1 | ForEach-Object { "$_" }) } finally { $env:FAKE_SCOOP = $null }
+        $LASTEXITCODE | Should -Be 1
+        $said -like '##note*' | Should -BeNullOrEmpty
+        Set-Content "$TestTemp\scoop.ps1" "Write-Host 'Latest versions for all apps are installed!'; exit 0"
+        @(. $step.Run *>&1 | ForEach-Object { "$_" }) | Should -Contain '##note: nothing to update'
+    }
+    It 'an Azure extension that is up to date is no warning' {
+        # As the real one: without that option it warns "Latest version ... is already installed".
+        function az { if ($args[1] -eq 'list') { 'ssh' } elseif ($args -notcontains '--only-show-errors') { "WARNING: Latest version of 'ssh' is already installed." }; $global:LASTEXITCODE = 0 }
+        $step = ConvertTo-ExtraStep ($known | Where-Object Name -eq 'Azure CLI')
+        @(. $step.Run) | Should -Be '##note: 1 extension(s) looked at'
+    }
+    It 'installs only the PowerShell 7 modules that have a newer version' {
+        $step = ConvertTo-ExtraStep ($known | Where-Object Name -eq 'PowerShell 7 modules')
+        Mock Get-KeptPackages { 'Kept' }
+        function pwsh { $script:asked = $args[-1] }
+        . $step.Run
+        $fake = @'
+function Get-InstalledModule { foreach ($n in 'Same', 'Old', 'Kept') { [pscustomobject]@{ Name = $n; Version = '1.9.0'; Repository = 'PSGallery' } } }
+function Find-Module($Name, $Repository) { if ($env:FAKE_GONE) { throw 'not there' }; [pscustomobject]@{ Version = $(if ($Name -eq 'Same') { '1.9.0' } else { '1.10.0' }) } }
+function Update-Module($Name, [switch]$Force) { "did $Name" }
+'@
+        $file = "$TestTemp\pwsh.ps1"
+        Set-Content $file "$fake`r`n$script:asked"
+        @(powershell -NoProfile -ExecutionPolicy Bypass -File $file) | Should -Be @('did Old', '##note: updated Old 1.10.0')
+        $LASTEXITCODE | Should -Be 0
+        $env:FAKE_GONE = '1'
+        try { @(powershell -NoProfile -ExecutionPolicy Bypass -File $file) | Should -Be @('not there', 'not there') } finally { $env:FAKE_GONE = $null }
+        $LASTEXITCODE | Should -Be 1
+        $global:LASTEXITCODE = 0
+    }
+    It 'says how the tools of Dell and HP went, by their exit codes' {
+        $bat = "$TestTemp\maker.cmd"
+        Set-Content $bat '@exit /b %FAKE_EXIT%'
+        $try = { param($run, $code) $env:FAKE_EXIT = "$code"; $LogRoot = $TestTemp; "$(@(. ([scriptblock]::Create($run)) 3>&1) -join '|')|$LASTEXITCODE" }
+        Mock Get-DellUpdatePath { $bat }
+        $dell = ($known | Where-Object Name -eq 'Dell drivers and BIOS').Run
+        $hp = ($known | Where-Object Name -eq 'HP drivers and BIOS').Run.Replace('"$env:ProgramFiles\HP\HPIA\HPImageAssistant.exe"', '$bat')
+        try {
+            & $try $dell 1 | Should -Be '##note: updates installed - restart needed|0'
+            & $try $dell 5 | Should -BeLike '*Restart the PC*|##note: not finished: restart first|0'
+            & $try $dell 2 | Should -Be '|2'
+            & $try $hp 0 | Should -Be '##note: updates installed|0'
+            & $try $hp 256 | Should -Be '##note: nothing to install|0'
+            & $try $hp 3010 | Should -Be '##note: updates installed - restart needed|0'
+            & $try $hp 3011 | Should -BeLike 'Some HP updates can only be installed by hand*|##note: some updates have to be installed by hand|0'
+            & $try $hp 4104 | Should -BeLike "##note: done with HP's general list*|0"
+            & $try $hp 3020 | Should -Be '|3020'
+        } finally { $env:FAKE_EXIT = $null; $global:LASTEXITCODE = 0 }
+    }
 }
 
 Describe 'Extra steps' {
