@@ -465,7 +465,8 @@ Describe 'Pages with lists and tools' {
             $script:window = $null
             # There: the same switches, and nothing is done before Apply.
             $App::Admin = New-TestAnswer $true
-            $wish = [UpdateWindowsApp.Wish]::Of($asAdmin[1])
+            $o = $asAdmin[1]; $o[-2] | Should -Be '-Place'   # (Launcher.cs takes that)
+            $wish = [UpdateWindowsApp.Wish]::Of($o[0..($o.Count - 3)])
             $p = Open-Startup @{ Ticks = $wish.Pick.Ticks; Again = $true }
             "$($wish.Key) $($p.Changes.Count) $($did.Count)" | Should -Be 'startup 3 0'
             $p.CountNote.Text | Should -Be 'Windows gave permission. Press Apply to go on.'

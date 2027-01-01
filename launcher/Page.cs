@@ -12,6 +12,8 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -498,7 +500,7 @@ namespace UpdateWindowsApp
             string wrong = null;
             OneWindow.Exit();
             Window.IsEnabled = false;
-            try { opened = await UpdateWindowsApp.AsAdmin.Start(UpdateWindowsApp.AsAdmin.Options(Menu.Item(key), pick), true, delegate { if (!closed) Window.Content = Ui.Waiting("Opening again as administrator..."); }); }
+            try { opened = await UpdateWindowsApp.AsAdmin.Start(UpdateWindowsApp.AsAdmin.Options(Menu.Item(key), pick, Place()), true, delegate { if (!closed) Window.Content = Ui.Waiting("Opening again as administrator..."); }); }
             catch (Exception e) { App.WriteError("As administrator", e); wrong = e.Message; }
             if (opened || closed)
             {
@@ -516,6 +518,29 @@ namespace UpdateWindowsApp
         }
 
         // ----- Closing -----
+
+        // Where it is, as one word for a command line (-Place): left, top, width, height, and whether it's as big as the screen.
+        public string Place()
+        {
+            Rect r = Window.RestoreBounds;
+            if (r.IsEmpty) return null;
+            return string.Join(",", Array.ConvertAll(new[] { r.Left, r.Top, r.Width, r.Height }, delegate(double n) { return Math.Round(n).ToString(CultureInfo.InvariantCulture); })) + (Window.WindowState == WindowState.Maximized ? ",max" : "");
+        }
+
+        // Opens it there, when that is still on a screen. Before it's shown.
+        public void PutAt(string place)
+        {
+            Match m = Regex.Match(place ?? "", @"\A(-?\d{1,5}),(-?\d{1,5}),(\d{1,5}),(\d{1,5})(,max)?\z");
+            if (!m.Success) return;
+            double[] n = new double[4];
+            for (int i = 0; i < 4; i++) n[i] = int.Parse(m.Groups[i + 1].Value, CultureInfo.InvariantCulture);
+            // Enough of its title bar to take hold of.
+            var screens = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+            Rect seen = Rect.Intersect(screens, new Rect(n[0], n[1], n[2], 30));
+            if (seen.IsEmpty || seen.Width < 100 || seen.Height < 20) return;
+            Window.Left = n[0]; Window.Top = n[1]; Window.Width = Math.Max(Window.MinWidth, n[2]); Window.Height = Math.Max(Window.MinHeight, n[3]);
+            if (m.Groups[5].Success) Window.WindowState = WindowState.Maximized;
+        }
 
         // Closes it, when every page may; false: it stays.
         public Task<bool> TryClose()

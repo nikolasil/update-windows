@@ -60,11 +60,12 @@ namespace UpdateWindowsApp
             }
         }
 
-        // The options that open the main window at an entry, with what was picked there.
-        public static string[] Options(MenuItem item, MenuPick pick)
+        // The options that open the main window at an entry, with what was picked there, where this one is (HostWindow.Place).
+        public static string[] Options(MenuItem item, MenuPick pick, string place)
         {
             string packed = pick == null ? null : pick.Pack();
-            return packed == null ? new[] { "-Window", item.Action } : new[] { "-Window", item.Action, "-Pick", packed };
+            string options = "-Window " + item.Action + (packed == null ? "" : " -Pick " + packed) + (place == null ? "" : " -Place " + place);
+            return options.Split(' ');
         }
     }
 }
