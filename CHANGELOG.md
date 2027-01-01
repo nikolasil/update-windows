@@ -3,6 +3,10 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.12.1
+
+- The extra step "Android SDK" no longer fails when the kit's own update tool has an update: a copy of it does the work now.
+
 ## 1.12.0
 
 - **The window opens without asking for admin rights.** Windows asks only when something needs them: a run, old driver versions,

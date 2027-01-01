@@ -194,3 +194,29 @@ Describe 'Programs to update yourself' {
         { Get-UnmanagedPrograms $null } | Should -Throw "*couldn't list*"
     }
 }
+
+Describe 'Updating the Android developer kit' {
+    BeforeEach {
+        $kit = Join-Path $TestTemp "a kit $(Get-Random)"
+        New-Item -ItemType Directory -Force "$kit\cmdline-tools\latest\bin", "$kit\cmdline-tools\latest\lib" | Out-Null
+        Set-Content "$kit\cmdline-tools\latest\lib\a.jar" 'old'
+        # As the real one: it says what it was asked, and from where.
+        Set-Content "$kit\cmdline-tools\latest\bin\sdkmanager.bat" "@echo off`r`necho from %~dp0`r`necho asked %*`r`nif not exist `"%~dp0..\lib\a.jar`" exit /b 9`r`nexit /b 3"
+    }
+    It 'runs a copy of the tool on the kit, keeps its exit code, and leaves no copy behind' {
+        $said = @(Update-AndroidSdk "$kit\cmdline-tools\latest\bin\sdkmanager.bat")
+        $LASTEXITCODE | Should -Be 3
+        $from = ($said -like 'from *') -replace '^from '
+        $from | Should -Not -BeLike "$kit*"
+        Test-Path -LiteralPath "$from" | Should -BeFalse
+        ($said -like 'asked *') -replace '"' | Should -Be "asked --sdk_root=$kit --update"
+        Get-Content "$kit\cmdline-tools\latest\lib\a.jar" | Should -Be 'old'
+    }
+    It 'runs one that is not in a kit as it is' {
+        New-Item -ItemType Directory "$kit\other\bin" | Out-Null
+        Copy-Item "$kit\cmdline-tools\latest\bin\sdkmanager.bat" "$kit\other\bin"
+        $said = @(Update-AndroidSdk "$kit\other\bin\sdkmanager.bat")
+        $said[0] | Should -BeLike "from $kit\other\bin*"
+        $said[1] | Should -Be 'asked --update'
+    }
+}

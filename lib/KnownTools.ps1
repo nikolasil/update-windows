@@ -171,7 +171,7 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
     Help     = 'The parts of the Android developer kit'
     Timeout  = 60
     Detect   = { Get-SdkManagerPath }
-    Run      = '@() | & (Get-SdkManagerPath) --update'
+    Run      = 'Update-AndroidSdk'
     Note     = 'Needs Java. A part with a licence you have not accepted yet stays as it is: accept it in Android Studio.'
 }
 
