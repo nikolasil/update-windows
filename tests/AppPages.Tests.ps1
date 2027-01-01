@@ -360,7 +360,11 @@ Describe 'Pages with lists and tools' {
                 Set-Content "$dir\pip-3.12.txt" "requests==2.31.0`n-odd==1"
             }
             $p = Show-Page (New-Page Reinstall)
-            @($p.Sources.Children | ForEach-Object Content) | Should -Be @('Node.js tools (npm): 1', 'Python 3.12 packages (pip): 1 (1 left out: odd names)')
+            @($p.Sources.Children | ForEach-Object { $_.Content.Text }) | Should -Be @('Node.js tools (npm): 1', 'Python 3.12 packages (pip): 1 (1 left out: odd names)')
+            # All of it can be read in the narrow column, and by a screen reader.
+            $box = $p.Sources.Children[1]
+            "$($box.Content.TextWrapping) $([Windows.Automation.AutomationProperties]::GetName($box))" | Should -Be 'Wrap Python 3.12 packages (pip): 1 (1 left out: odd names)'
+            $box.ActualHeight | Should -BeGreaterThan $p.Sources.Children[0].ActualHeight
             $p.Text.Text | Should -Be "# npm`r`nnpm install -g newer`r`n# pip (Python 3.12)`r`npy -3.12 -m pip install requests"
             $p.Count.Text | Should -Be '2 of 2 lists ticked'
             Invoke-Tick $p.Sources.Children[0] $false
