@@ -34,6 +34,9 @@ if ($AtOnce -le 1) {
     exit ($result.FailedCount + $result.FailedContainersCount + [int]$noTests)
 }
 
+# Every Pester makes this key when it isn't there; on a new PC two at the same moment would be in each other's way.
+if (-not (Test-Path 'HKCU:\Software\Pester')) { [void](New-Item 'HKCU:\Software\Pester' -ErrorAction SilentlyContinue) }
+
 # Side by side: the biggest files first, so a long one doesn't start last.
 $files = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.Tests.ps1' | Sort-Object Length -Descending)
 $work = Join-Path ([IO.Path]::GetTempPath()) "update-windows-test-run-$PID"
