@@ -3,6 +3,11 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.12.3
+
+- The Android SDK step no longer warns in every run that Google's update tool gets a successor, and names the parts it updated
+  with the newest version of that tool too.
+
 ## 1.12.2
 
 - After the window opened again as administrator, the icon by the clock and other starts couldn't reach it: a click there took

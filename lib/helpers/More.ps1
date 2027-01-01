@@ -20,31 +20,32 @@ function Get-SdkManagerPath {
     $own = "$env:LOCALAPPDATA\Android\Sdk\cmdline-tools\latest\bin\sdkmanager.bat"   # Android Studio's
     if (Test-Path -LiteralPath $own) { $own } elseif (Test-Tool sdkmanager) { 'sdkmanager' }
 }
-# Passes on what that tool says, with a note of the parts it updated. It names them after "Updating:", one a line.
-function Write-SdkNote {
-    begin { $parts = @(); $naming = $false }
-    process {
-        $_
-        $line = "$_".Trim()
-        if ($line -eq 'Updating:') { $naming = $true }
-        elseif ($naming) { if ($line -match '^[a-z][\w.-]*(;[\w.+-]+)*$') { $parts += $line } elseif ($line) { $naming = $false } }
+# The parts in such a kit with their versions: 'platform-tools' = '37.0.3'. (What the tool says about them differs per version.)
+function Get-SdkParts([string]$Kit) {
+    $parts = @{}
+    foreach ($f in Get-ChildItem -LiteralPath $Kit -Filter source.properties -File -Recurse -Depth 4 -ErrorAction SilentlyContinue) {
+        $version = Select-String -LiteralPath $f.FullName -Pattern '^\s*Pkg\.Revision\s*=\s*(\S+)' | Select-Object -First 1
+        if ($version) { $parts[$f.DirectoryName.Substring($Kit.Length).Trim('\').Replace('\', ';')] = $version.Matches[0].Groups[1].Value }
     }
-    end {
-        if ($LASTEXITCODE) { return }   # (the log says which one failed)
-        Set-StepNote $(if ($parts.Count) { "$($parts.Count) updated: $($parts -join ', ')" } else { 'nothing to update' })
-    }
+    $parts
 }
 # Updates the Android developer kit. One of its parts is this very tool, and Windows doesn't let a program replace its own
 # files while it runs: then the whole update fails. So a copy of it does the work.
 function Update-AndroidSdk([string]$Path = (Get-SdkManagerPath)) {
     $file = (Get-Command $Path -ErrorAction Stop).Source
     $tool = Split-Path (Split-Path $file)   # <the kit>\cmdline-tools\latest
-    if ((Split-Path (Split-Path $tool) -Leaf) -ne 'cmdline-tools') { @() | & $file --update | Write-SdkNote; return }   # not in a kit: it knows where that is
+    if ((Split-Path (Split-Path $tool) -Leaf) -ne 'cmdline-tools') { @() | & $file --update; return }   # not in a kit: it knows where that is
+    $kit = Split-Path (Split-Path $tool)
+    $before = Get-SdkParts $kit
     $copy = Join-Path ([IO.Path]::GetTempPath()) "update-windows-sdk-$([guid]::NewGuid().ToString('N'))"
     try {
         Copy-Item -LiteralPath $tool -Destination $copy -Recurse -ErrorAction Stop
-        @() | & "$copy\bin\$(Split-Path $file -Leaf)" "--sdk_root=$(Split-Path (Split-Path $tool))" --update | Write-SdkNote
+        @() | & "$copy\bin\$(Split-Path $file -Leaf)" "--sdk_root=$kit" --update
     } finally { Remove-Item -LiteralPath $copy -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($LASTEXITCODE) { return }   # (the log says which one failed)
+    $after = Get-SdkParts $kit
+    $new = @($after.Keys | Where-Object { $after[$_] -ne $before[$_] } | Sort-Object | ForEach-Object { "$_ $($after[$_])" })
+    Set-StepNote $(if ($new.Count) { "$($new.Count) updated: $($new -join ', ')" } else { 'nothing to update' })
 }
 function Get-DellUpdatePath {
     @($env:ProgramFiles, ${env:ProgramFiles(x86)} | Where-Object { $_ } | ForEach-Object { "$_\Dell\CommandUpdate\dcu-cli.exe" } | Where-Object { Test-Path -LiteralPath $_ })[0]

@@ -212,15 +212,21 @@ Describe 'Updating the Android developer kit' {
         ($said -like 'asked *') -replace '"' | Should -Be "asked --sdk_root=$kit --update"
         Get-Content "$kit\cmdline-tools\latest\lib\a.jar" | Should -Be 'old'
     }
-    It 'notes the parts it updated: <Note>' -ForEach @(
-        @{ Said = '[==  ] 9% Fetch...', 'Updating:', 'system-images;android-35;google_apis_playstore;x86_64', 'emulator', '[===  ] 10% Installing', 'done'; Note = '2 updated: system-images;android-35;google_apis_playstore;x86_64, emulator' }
-        @{ Said = 'No updates available', 'done'; Note = 'nothing to update' }
-    ) {
-        $global:LASTEXITCODE = 0
-        $Said | Write-SdkNote | Should -Be (@($Said) + "##note: $Note")
-        $global:LASTEXITCODE = 1
-        $Said | Write-SdkNote | Should -Be $Said
-        $global:LASTEXITCODE = 0
+    It 'notes the parts that are newer afterwards, whatever the tool says' {
+        $image = 'system-images\android-35\google_apis\x86_64'
+        New-Item -ItemType Directory "$kit\emulator", "$kit\$image" | Out-Null
+        Set-Content "$kit\emulator\source.properties" 'Pkg.Revision=35.2.10', 'Pkg.Path=emulator'; Set-Content "$kit\$image\source.properties" 'Pkg.Revision = 8'
+        $bat = "$kit\cmdline-tools\latest\bin\sdkmanager.bat"
+        Set-Content $bat "@echo off`r`n>`"$kit\$image\source.properties`" echo Pkg.Revision=9`r`nexit /b 0"
+        Update-AndroidSdk $bat | Should -Be '##note: 1 updated: system-images;android-35;google_apis;x86_64 9'
+        Update-AndroidSdk $bat | Should -Be '##note: nothing to update'
+        Set-Content $bat '@exit /b 1'
+        Update-AndroidSdk $bat | Should -BeNullOrEmpty
+        $LASTEXITCODE | Should -Be 1
+    }
+    It 'does not take the notice that the tool gets a successor for a warning, but does its other warnings' {
+        Test-IgnoredWarning 'WARNING: The SDK Manager CLI tool (sdkmanager) is deprecated. Android CLI will be used instead.' | Should -BeTrue
+        Test-IgnoredWarning 'Warning: An error occurred during installation: x.jar' | Should -BeFalse
     }
     It 'runs one that is not in a kit as it is' {
         New-Item -ItemType Directory "$kit\other\bin" | Out-Null
