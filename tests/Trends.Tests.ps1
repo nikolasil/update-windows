@@ -250,6 +250,8 @@ Describe 'Health score' {
     It 'counts the free space on the Windows drive' {
         $st = @{ 'Backups' = 'OK' }
         (Get-HealthScore $st @(@{ Drive = $env:SystemDrive; FreeGB = 50; SizeGB = 400 }) $s).Parts[1].Points | Should -Be 10   # 12.5% free
+        (Get-HealthScore $st @(@{ Drive = $env:SystemDrive; FreeGB = 400; SizeGB = 4000 }) $s).Parts[1].Points | Should -Be 20  # 10%, and plenty
+        (Get-HealthScore $st @(@{ Drive = $env:SystemDrive; FreeGB = 55; SizeGB = 4000 }) $s).Parts[1].Points | Should -Be 10
         (Get-HealthScore $st @(@{ Drive = $env:SystemDrive; FreeGB = 5; SizeGB = 40 }) $s).Parts[1].Points | Should -Be 0     # under MinFreeSpaceGB
         Get-HealthScore @{} @() $s | Should -BeNullOrEmpty
     }

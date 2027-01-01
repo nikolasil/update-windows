@@ -280,7 +280,7 @@ say so, with the line of its output that most likely says why.
 ## Reports and alerts
 
 - **Health score** (0-100): security 30, drives 20, crashes 15, backups 15 and free space on `C:`
-  20. A check that passed gives its share, one with warnings half; what wasn't checked is left out.
+  20 (all of them from 20% or 100 GB free). A check that passed gives its share, one with warnings half; what wasn't checked is left out.
   It's in the summary, the report, the tray icon's tooltip and the dashboard, and charted in the
   history.
 - **This run's report** (`update-logs\Report\<month>\<date>_<time>.html`): warnings, the health

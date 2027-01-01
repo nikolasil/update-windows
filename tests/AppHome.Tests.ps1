@@ -46,7 +46,7 @@ BeforeAll {
         "Not checked: $($NotChecked -join ', ')"; "Notice: $($Notice.Kind) | $($Notice.Title) | $($Notice.Help)"; "Backups: $Backups"
     }
 
-    $Drives = @(@{ Drive = $env:SystemDrive; Label = 'Windows'; FreeGB = 107.7; SizeGB = 930.5 }, @{ Drive = 'Q:'; Label = ''; FreeGB = 3; SizeGB = 500 })
+    $Drives = @(@{ Drive = $env:SystemDrive; Label = 'Windows'; FreeGB = 57.7; SizeGB = 930.5 }, @{ Drive = 'Q:'; Label = ''; FreeGB = 3; SizeGB = 500 })
     $Cases = [ordered]@{
         'nothing at all' = { }
         'a run with everything' = {

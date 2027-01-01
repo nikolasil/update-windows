@@ -307,7 +307,7 @@ Describe 'The main window without administrator rights' {
     It 'marks what Windows asks about with a shield, and nothing once it is administrator' {
         $marked = { @($shell.Buttons.Keys | Where-Object { $shell.Buttons[$_].Content -is [Windows.Controls.Panel] -and [Windows.Automation.AutomationProperties]::GetHelpText($shell.Buttons[$_]) -like "*$($Ui::ShieldHelp)*" } | Sort-Object) -join ' ' }
         New-Shell -Open
-        & $marked | Should -Be 'cleanup gaming olddrivers only ownsteps restore skip uninstall'
+        & $marked | Should -Be 'check cleanup gaming olddrivers only ownsteps restore skip uninstall update'
         $Automation::GetName($shell.Buttons['gaming']) | Should -Be 'Repair...: Gaming Services'
         $shell.Facts['cleanup'].Text | Should -Be 'Frees at least 6.4 GB'
         Close-Shell

@@ -339,11 +339,11 @@ function Get-HealthScore($Statuses, $Drives, [hashtable]$Settings) {
         [pscustomobject]@{ Name = $a.Name; Points = [math]::Round($a.Of * $share); Of = $a.Of
                            Why = $(if ($warned.Count) { "warnings from $($warned -join ', ')" } else { '' }) }
     })
-    # Space: full marks from 20% free, none at MinFreeSpaceGB or 5% free.
+    # Space: full marks from 20% or 100 GB free (on a big drive), none at MinFreeSpaceGB or 5% free (and 10 GB).
     $sys = @($Drives | Where-Object { $_.Drive -eq $env:SystemDrive -and $_.SizeGB -gt 0 } | Select-Object -First 1)
     if ($sys.Count) {
         $d = $sys[0]; $pct = $d.FreeGB / $d.SizeGB
-        $share = if ($d.FreeGB -lt [double]$Settings.MinFreeSpaceGB) { 0 } else { [math]::Max(0.0, [math]::Min(1.0, ($pct - 0.05) / 0.15)) }
+        $share = if ($d.FreeGB -lt [double]$Settings.MinFreeSpaceGB) { 0 } else { [math]::Max(0.0, [math]::Min(1.0, [math]::Max(($pct - 0.05) / 0.15, ($d.FreeGB - 10) / 90))) }
         $parts += [pscustomobject]@{ Name = 'Space'; Points = [math]::Round(20 * $share); Of = 20
                                      Why = $(if ($share -lt 1) { "$($d.FreeGB) GB free on $($d.Drive) ($([math]::Round($pct * 100))%)" } else { '' }) }
     }
