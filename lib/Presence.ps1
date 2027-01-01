@@ -93,7 +93,8 @@ function Get-AndroidUpdateCount { if ("$($Run.Notes['Android SDK'])" -match '^(\
 
 # What a run did, in a sentence: "3 apps and 2 Windows updates were installed, in 4 minutes."
 function Get-RunResultText([hashtable]$Info) {
-    $what = @(if (@($Info.Changes).Count) { Format-Count @($Info.Changes).Count 'app' }
+    $apps = @($Info.Changes | Where-Object { $_ }).Count   # (none when the lists of apps are off)
+    $what = @(if ($apps) { Format-Count $apps 'app' }
               if (Get-WindowsUpdateCount) { Format-Count (Get-WindowsUpdateCount) 'Windows update' }
               if (Get-AndroidUpdateCount) { Format-Count (Get-AndroidUpdateCount) 'Android part' })
     $took = Format-Count ([math]::Max(1, [math]::Round(((Get-Date) - $Run.Started).TotalMinutes))) 'minute'
@@ -109,7 +110,7 @@ function New-MorningSummary([hashtable]$Info, [string[]]$Problems) {
     }
     $failed = @(Get-FailedSteps)
     $warned = @($Run.Results.Keys | Where-Object { $Run.Results[$_] -eq 'OK (warnings)' })
-    $changes = @($Info.Changes)
+    $changes = @($Info.Changes | Where-Object { $_ })
     $lines = @(if ($Run.Stopped) { Get-StoppedText })
     foreach ($s in $failed) { $lines += "FAILED  ${s}: $($Run.Results[$s])" }
     foreach ($s in $warned) { $lines += "Warning  ${s}$(if ($Run.Notes[$s]) { ": $($Run.Notes[$s])" })" }
@@ -137,7 +138,7 @@ function New-MorningSummary([hashtable]$Info, [string[]]$Problems) {
              elseif ($looks) { "Updates ($when): nothing new, $(if ($looks -eq 1) { '1 thing needs' } else { "$looks things need" }) a look" }
              else { "Updates ($when): everything was already up to date" }
     if (-not $lines.Count) { $lines = @("All $($Run.Results.Count) steps OK.") }
-    @{ Title = $title; Lines = $lines; News = [bool]($failed.Count -or $warned.Count -or @($Info.Warnings).Count -or $Info.Restart -or $changes.Count) }
+    @{ Title = $title; Lines = $lines; News = [bool]($failed.Count -or $warned.Count -or @($Info.Warnings).Count -or $Info.Restart -or $changes.Count -or $windows -or $android) }
 }
 
 # Whether MorningSummary ('changes', 'always', 'never') wants this summary shown.

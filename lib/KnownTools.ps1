@@ -30,8 +30,17 @@ $more = $tools + 'mise', 'Rust toolchains', 'pipx apps', 'uv tools', 'MSYS2 pack
     Run      = @'
 scoop update
 $first = $LASTEXITCODE
-scoop update *
-if ($first) { $global:LASTEXITCODE = $first }
+scoop update * 6>&1 | Tee-Object -Variable out
+$code = $LASTEXITCODE
+# It passes over an app that is open, and still says that all went well.
+$done = @(); $open = @(); $app = ''
+foreach ($line in $out) {
+    if ("$line" -match "^Updating '([^']+)' \(") { $app = $Matches[1]; $done += $app }
+    elseif ($app -and "$line" -like 'Running process detected*') { $open += $app; $done = @($done | Where-Object { $_ -ne $app }); $app = '' }
+}
+if ($open.Count) { Write-Warning "Not updated, as they are open: $($open -join ', '). Close them, and run this step again." }
+if (-not $code) { Set-StepNote "$(if ($done.Count) { "$($done.Count) updated: $($done -join ', ')" } elseif ($open.Count) { 'none updated' } else { 'nothing to update' })$(if ($open.Count) { "; open, so not updated: $($open -join ', ')" })" }
+$global:LASTEXITCODE = if ($first) { $first } else { $code }
 '@
 }
 
@@ -159,7 +168,8 @@ try {
 $names = @(az extension list --query '[].name' -o tsv | Where-Object { $_ })
 $failed = @()
 if ($LASTEXITCODE -ne 0) { return }
-foreach ($n in $names) { az extension update --name $n; if ($LASTEXITCODE -ne 0) { $failed += $n } }
+# (Without --only-show-errors, one that is up to date already counts as a warning.)
+foreach ($n in $names) { az extension update --name $n --only-show-errors; if ($LASTEXITCODE -ne 0) { $failed += $n } }
 Set-StepNote $(if ($failed.Count) { "failed: $($failed -join ', ')" } else { "$($names.Count) extension(s) looked at" })
 $global:LASTEXITCODE = [int][bool]$failed.Count
 '@
@@ -199,7 +209,8 @@ $global:LASTEXITCODE = [int][bool]$failed.Count
     Detect   = { (Test-Tool pwsh) -and @(Get-ChildItem -LiteralPath (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'PowerShell\Modules'), "$env:ProgramFiles\PowerShell\Modules" -Directory -ErrorAction SilentlyContinue).Count }
     Run      = @'
 $keep = (@(Get-KeptPackages) | ForEach-Object { ConvertTo-QuotedText $_ }) -join ','
-pwsh -NoProfile -NonInteractive -Command ('$keep = @(' + $keep + '); $bad = 0; Get-InstalledModule | Where-Object { $keep -notcontains $_.Name } | ForEach-Object { try { Update-Module -Name $_.Name -Force -ErrorAction Stop } catch { Write-Host $_; $bad = 1 } }; exit $bad')
+# Only those with a newer version: -Force installs the others again, each time.
+pwsh -NoProfile -NonInteractive -Command ('$keep = @(' + $keep + '); $bad = 0; $new = @(); foreach ($m in @(Get-InstalledModule | Where-Object { $keep -notcontains $_.Name })) { try { $v = (Find-Module -Name $m.Name -Repository $m.Repository -ErrorAction Stop).Version; if (($v -as [version]) -gt ($m.Version -as [version])) { Update-Module -Name $m.Name -Force -ErrorAction Stop; $new += $m.Name + [char]32 + $v } } catch { Write-Host $_; $bad = 1 } }; if ($new.Count) { ''##note: updated '' + ($new -join '', '') } elseif (-not $bad) { ''##note: nothing to update'' }; exit $bad')
 '@
     Note     = 'Modules installed for PowerShell 7 are separate from the ones the "PowerShell modules" step updates.'
 }
@@ -228,7 +239,7 @@ $distros = @(Get-LinuxSystems); $failed = @()
 foreach ($d in $distros) {
     Write-Host "--- $d ---"
     # A settings file you changed stays as it is: nobody could answer the question.
-    @() | wsl -d $d -u root -- sh -c 'if command -v apt-get >/dev/null; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade; elif command -v dnf >/dev/null; then dnf -y upgrade; elif command -v pacman >/dev/null; then pacman -Syu --noconfirm; else echo no known package manager; exit 3; fi'
+    @() | wsl -d $d -u root -- sh -c 'if command -v apt-get >/dev/null; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade; elif command -v dnf >/dev/null; then dnf -y upgrade; elif command -v pacman >/dev/null; then pacman -Syu --noconfirm; elif command -v zypper >/dev/null; then zypper --non-interactive refresh && if grep -qi tumbleweed /etc/os-release; then zypper --non-interactive dup; else zypper --non-interactive update; fi; elif command -v apk >/dev/null; then apk update && apk upgrade; else echo no known package manager; exit 3; fi'
     if ($LASTEXITCODE -ne 0) { $failed += $d }
 }
 Set-StepNote "$($distros.Count - $failed.Count) of $($distros.Count) Linux system(s) updated$(if ($failed.Count) { ", failed: $($failed -join ', ')" })"
@@ -302,9 +313,13 @@ foreach ($i in 1, 2) { @() | & "$env:SystemDrive\msys64\usr\bin\bash.exe" -lc 'p
     Timeout  = 60
     Detect   = { Get-DellUpdatePath }
     Run      = @'
-# Dell Command | Update. Exit codes: 0 = done, 1 or 5 = restart needed, 500 = nothing to install.
+# Dell Command | Update. Exit codes: 0 = done, 1 = restart needed, 5 = restart first, and look again after it, 500 = nothing to install.
 & (Get-DellUpdatePath) /applyUpdates -reboot=disable -silent
-if ($LASTEXITCODE -in 1, 5) { Set-StepNote 'updates installed - restart needed'; $global:LASTEXITCODE = 0 }
+if ($LASTEXITCODE -eq 1) { Set-StepNote 'updates installed - restart needed'; $global:LASTEXITCODE = 0 }
+elseif ($LASTEXITCODE -eq 5) {
+    Write-Warning 'Dell Command | Update waits for a restart from before. Restart the PC; the next run looks for updates again.'
+    Set-StepNote 'not finished: restart first'; $global:LASTEXITCODE = 0
+}
 elseif ($LASTEXITCODE -eq 500) { Set-StepNote 'nothing to install'; $global:LASTEXITCODE = 0 }
 elseif ($LASTEXITCODE -eq 0) { Set-StepNote 'updates installed' }
 '@
@@ -335,8 +350,16 @@ elseif ($LASTEXITCODE -eq 0) { Set-StepNote 'updates installed' }
 # HP Image Assistant: installs recommended drivers, BIOS and firmware silently.
 $report = Join-Path $LogRoot 'HP Image Assistant'
 & "$env:ProgramFiles\HP\HPIA\HPImageAssistant.exe" /Operation:Analyze /Action:Install /Selection:All /Category:Drivers,BIOS,Firmware /Silent /AutoCleanup /ReportFolder:"$report"
-# 256 and 257 = nothing to install, 3010 = restart needed.
-if ($LASTEXITCODE -in 256, 257, 3010) { $global:LASTEXITCODE = 0 }
+# 256 and 257 = nothing to install, 3010 = restart needed, 3011 = some can only be installed by hand, 4104 = HP has no list for
+# this version of Windows yet and took a general one (said in place of how it went).
+$note = switch ($LASTEXITCODE) {
+    0 { 'updates installed' }
+    { $_ -in 256, 257 } { 'nothing to install' }
+    3010 { 'updates installed - restart needed' }
+    3011 { Write-Warning 'Some HP updates can only be installed by hand: open HP Image Assistant for those.'; 'some updates have to be installed by hand' }
+    4104 { "done with HP's general list, as it has none for this Windows version yet" }
+}
+if ($note) { Set-StepNote $note; $global:LASTEXITCODE = 0 }
 '@
     Note     = 'Expects HP Image Assistant extracted to Program Files\HP\HPIA (it has no installer).'
 }
