@@ -67,6 +67,8 @@ namespace UpdateWindowsApp
                 {
                     if (Is(args[i], "-Check")) options.Add("-Check");
                     else if ((Is(args[i], "-Only") || Is(args[i], "-Skip")) && i + 1 < args.Length && !args[i + 1].StartsWith("-")) { options.Add(Is(args[i], "-Only") ? "-Only" : "-Skip"); options.Add(args[++i]); }
+                    // (Each has to be one that can be: update.ps1 would pass over the others.)
+                    else if (Is(args[i], "-Apps") && i + 1 < args.Length && Array.TrueForAll(args[i + 1].Split(','), Menu.AppId)) { options.Add("-Apps"); options.Add(args[++i]); }
                     else return null;
                 }
                 return new Wish { Kind = "Run", Options = options.ToArray() };

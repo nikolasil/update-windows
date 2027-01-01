@@ -722,6 +722,59 @@ function Set-StartupAppEnabled($App, [bool]$Enabled) {
     Set-ItemProperty -LiteralPath $key -Name $s.Value -Value (Get-StartupApprovedBytes $Enabled) -Type Binary -ErrorAction Stop
 }
 
+# The tips, suggestions and ads that Windows shows, each with the values that switch it, under
+# HKCU:\Software\Microsoft\Windows\CurrentVersion: 1 (or not there) is on, 0 is off. The same as the switches in Windows' own
+# Settings, which has them on six pages.
+$QuietItems = @(
+    @{ Key = 'start'; Name = 'Suggestions in Start'; Where = 'Start'; What = 'Tips, and apps from the Store to try'
+       Values = 'Explorer\Advanced|Start_IrisRecommendations', 'ContentDeliveryManager|SubscribedContent-338388Enabled' }
+    @{ Key = 'search'; Name = 'Search highlights'; Where = 'Search'; What = 'Pictures and links about the day in the search box'
+       Values = @('SearchSettings|IsDynamicSearchBoxEnabled') }
+    @{ Key = 'lock'; Name = 'Fun facts and tips'; Where = 'Lock screen'; What = 'The lines of text over the picture; the picture stays'
+       Values = 'ContentDeliveryManager|RotatingLockScreenOverlayEnabled', 'ContentDeliveryManager|SubscribedContent-338387Enabled' }
+    @{ Key = 'settings'; Name = 'Suggestions in Settings'; Where = 'Settings'; What = 'Offers and content at the top of its pages'
+       Values = 'ContentDeliveryManager|SubscribedContent-338393Enabled', 'ContentDeliveryManager|SubscribedContent-353694Enabled', 'ContentDeliveryManager|SubscribedContent-353696Enabled' }
+    @{ Key = 'tips'; Name = 'Tips about Windows'; Where = 'Notifications'; What = 'Notifications with tips and suggestions while you work'
+       Values = @('ContentDeliveryManager|SubscribedContent-338389Enabled') }
+    @{ Key = 'welcome'; Name = "What's new after an update"; Where = 'After signing in'; What = 'The welcome page that opens after a big Windows update'
+       Values = @('ContentDeliveryManager|SubscribedContent-310093Enabled') }
+    @{ Key = 'finish'; Name = 'Finish setting up this PC'; Where = 'After signing in'; What = 'Questions about Microsoft 365, OneDrive and your phone'
+       Values = @('UserProfileEngagement|ScoobeSystemSettingEnabled') }
+    @{ Key = 'explorer'; Name = 'Offers in File Explorer'; Where = 'File Explorer'; What = 'Messages from OneDrive and the like above your files'
+       Values = @('Explorer\Advanced|ShowSyncProviderNotifications') }
+    @{ Key = 'apps'; Name = 'Apps that come by themselves'; Where = 'Start'; What = 'Games and apps that Windows installs as a suggestion'
+       Values = @('ContentDeliveryManager|SilentInstalledAppsEnabled') }
+    @{ Key = 'ads'; Name = 'Ads picked for you'; Where = 'Apps'; What = 'Ads that go by what you do. Off: other ads, not fewer'
+       Values = @('AdvertisingInfo|Enabled') }
+    @{ Key = 'personal'; Name = 'Tips picked for you'; Where = 'All of Windows'; What = 'Tips and offers that go by how you use this PC'
+       Values = @('Privacy|TailoredExperiencesWithDiagnosticDataEnabled') }
+)
+$QuietRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
+
+# Those, each with Enabled: on as long as one of its values is.
+function Get-QuietSwitches([string]$Root = $QuietRoot) {
+    foreach ($q in $QuietItems) {
+        $on = $false
+        foreach ($v in $q.Values) {
+            $path, $name = $v -split '\|'
+            $now = (Get-ItemProperty -LiteralPath "$Root\$path" -Name $name -ErrorAction SilentlyContinue).$name
+            if ($null -eq $now -or "$now" -ne '0') { $on = $true }
+        }
+        [pscustomobject]@{ Key = $q.Key; Name = $q.Name; Where = $q.Where; What = $q.What; Enabled = $on }
+    }
+}
+
+# Switches one of them, for the account that runs this.
+function Set-QuietSwitch([string]$Key, [bool]$Enabled, [string]$Root = $QuietRoot) {
+    $item = @($QuietItems | Where-Object { $_.Key -eq $Key })[0]
+    if (-not $item) { throw "There is no switch '$Key'." }
+    foreach ($v in $item.Values) {
+        $path, $name = $v -split '\|'
+        if (-not (Test-Path -LiteralPath "$Root\$path")) { [void](New-Item -Path "$Root\$path" -Force -ErrorAction Stop) }
+        Set-ItemProperty -LiteralPath "$Root\$path" -Name $name -Value ([int]$Enabled) -Type DWord -ErrorAction Stop
+    }
+}
+
 # Members of the local Administrators group (found by its SID, whatever the language of Windows).
 function Get-AdminAccounts {
     try { @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | ForEach-Object { "$($_.Name)" }) }

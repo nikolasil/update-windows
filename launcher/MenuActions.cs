@@ -18,6 +18,7 @@ namespace UpdateWindowsApp
         // The pages, by their entry's key: null, with pick.Message set, when there's nothing to open.
         public static readonly Dictionary<string, Func<MenuPick, Task<Page>>> Pages = new Dictionary<string, Func<MenuPick, Task<Page>>> {
             { "unused", UnusedAppsPage.Make }, { "undo", UndoPage.Make }, { "compare", ComparePage.Make }, { "reports", AllReportsPage.Make }, { "startup", StartupAppsPage.Make },
+            { "pick", PickAppsPage.Make }, { "quiet", QuietPage.Make },
             { "extra", ExtraStepsPage.Make }, { "unmanaged", UnmanagedPage.Make }, { "reinstall", ReinstallPage.Make }, { "logs", LogPage.Make }, { "olddrivers", OldDriversPage.Make },
             { "biggest", BiggestFilesPage.Make }, { "duplicates", DuplicatesPage.Make }, { "restore", RestorePointsPage.Make }, { "settings", SettingsPage.Make } };
 
@@ -109,6 +110,7 @@ namespace UpdateWindowsApp
                     return File.Exists(history) ? OpenPage(history) : "No runs recorded yet: the history starts with the first run that finishes.";
                 case "month": return Month();
                 case "gaming": return await Gaming(item);
+                case "fixupdate": case "fixstore": case "fixprint": return await Repair(item);
                 case "cleanups":
                     string record = First(await Waiting(Engine.Script("@(Get-CleanupRecords $Run.LogRoot)[0].Path")));
                     if (record == null) return "No cleanup has been recorded yet. The Disk cleanup step keeps a list of what it removes.";
@@ -266,6 +268,34 @@ namespace UpdateWindowsApp
             CommandResult r = await Commands(host, "Repairing Gaming Services", First(await Engine.Call("Get-GamingServicesRepairCommand")), "Removing it and installing it again from the Microsoft Store.", "Gaming Services is installed again. Restart the PC now.", false);
             if (r.GoesOn) return "The repair goes on by itself. Give it a few minutes, then restart the PC.";
             return r.Well ? null : "That didn't finish. If Gaming Services is gone now, press Repair again to install it.";
+        }
+
+        // The other repairs (Get-RepairCommand in lib\WindowData.ps1).
+        async Task<string> Repair(MenuItem item)
+        {
+            if (Runs.Going()) return "A run is going on. Repair this once it has finished.";
+            string what = item.Key.Substring(3), question, lead, done;
+            switch (what)
+            {
+                case "update":
+                    if (First(await Waiting(Engine.Call("Test-RestartPending"))) == "True") return "Windows is waiting for a restart to finish what it's installing, so nothing was changed. Restart the PC first: that alone often helps. If updates are still stuck after that, come back here.";
+                    question = "Repair Windows Update?\n\nThis throws away what it has downloaded and its own list of updates, and Windows looks for updates again. What is installed stays installed, but the update history in Windows' Settings starts empty. Don't do it while Windows is installing something.";
+                    lead = "Emptying what Windows Update has downloaded. This takes a minute or two."; done = "Windows Update starts afresh. Open it in Windows' Settings in a few minutes to see how it goes.";
+                    break;
+                case "store":
+                    if (First(await Waiting(Engine.Call("Test-OtherAccount"))) == "True") return "You opened this with another account's password, so it would repair the Store of that account. Sign in to Windows with an administrator's account to repair it there.";
+                    question = "Repair the Microsoft Store?\n\nIt closes, is set up again and its cache is emptied. Your apps stay, and you stay signed in. The Store opens when it's done.";
+                    lead = "Setting up the Microsoft Store again. This takes a minute or two."; done = "The Store is set up again.";
+                    break;
+                default:
+                    question = "Repair printing?\n\nEverything that is waiting to be printed, on every printer, is thrown away: print it again afterwards. Your printers stay.";
+                    lead = "Throwing away what is waiting to be printed."; done = "Printing has started again. Print something to see if it works; if not, switch the printer off and on.";
+                    break;
+            }
+            if (!await Ask(item, question)) return null;
+            if (Runs.Going()) return "A run is going on. Repair this once it has finished.";   // one that began meanwhile
+            CommandResult r = await Commands(host, item.Label, First(await Engine.Call("Get-RepairCommand", "What", what)), lead, done, false);
+            return r.GoesOn ? "The repair goes on by itself. Give it a few minutes." : null;   // (what went wrong is on its page)
         }
 
         async Task<string> Clear(MenuItem item)

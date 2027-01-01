@@ -482,6 +482,30 @@ Describe 'What the cleanup cleans' {
     }
 }
 
+Describe 'Tips, suggestions and ads' {
+    BeforeEach { $root = "TestRegistry:\$(Get-Random)"; [void](New-Item $root) }
+    It 'are on until something switches them off' {
+        $all = @(Get-QuietSwitches $root)
+        $all.Count | Should -Be $QuietItems.Count
+        @($all | Where-Object { -not $_.Enabled }).Count | Should -Be 0
+        @($all | Group-Object Key | Where-Object Count -gt 1).Count | Should -Be 0
+    }
+    It 'switches <_> off and on again, and nothing else' -ForEach 'start', 'search', 'lock', 'settings', 'tips', 'welcome', 'finish', 'explorer', 'apps', 'ads', 'personal' {
+        Set-QuietSwitch $_ $false $root
+        @(Get-QuietSwitches $root | Where-Object { -not $_.Enabled } | ForEach-Object Key) | Should -Be $_
+        Set-QuietSwitch $_ $true $root
+        @(Get-QuietSwitches $root | Where-Object { -not $_.Enabled }).Count | Should -Be 0
+    }
+    It 'counts one as on while a part of it is, and keeps the other values beside it' {
+        [void](New-Item "$root\ContentDeliveryManager"); Set-ItemProperty "$root\ContentDeliveryManager" 'SubscribedContent-338393Enabled' 0 -Type DWord; Set-ItemProperty "$root\ContentDeliveryManager" 'Mine' 'x'
+        (Get-QuietSwitches $root | Where-Object Key -eq 'settings').Enabled | Should -BeTrue
+        Set-QuietSwitch 'settings' $false $root
+        (Get-QuietSwitches $root | Where-Object Key -eq 'settings').Enabled | Should -BeFalse
+        (Get-ItemProperty "$root\ContentDeliveryManager").Mine | Should -Be 'x'
+    }
+    It 'refuses a switch it does not have' { { Set-QuietSwitch 'nonsense' $false $root } | Should -Throw "There is no switch 'nonsense'." }
+}
+
 Describe 'Drivers, duplicates, backups, games, reinstalling and logs' {
     It 'switches a startup app off with the date, the way Task Manager does' {
         $when = Get-Date '2026-12-04T10:00:00Z'

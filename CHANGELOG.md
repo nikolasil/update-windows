@@ -3,6 +3,15 @@
 What's new in each version, newest first. The release on GitHub shows its version's part. Versions are
 `major.minor.patch`: patch for fixes, minor for something new, major for a change that needs your attention.
 
+## 1.14.0
+
+- **Pick apps to update** (on Update): see which apps have an update, with the version you have and the new one, and tick the
+  ones to update now.
+- **More repair buttons** (on Fix and go back): for Windows Update that stays stuck, a Microsoft Store that won't open, and a
+  printer that does nothing. Each says what it will do and asks first.
+- **Tips, suggestions and ads** (on Clean up): a switch for each kind that Windows shows in Start, search, the lock screen,
+  Settings, notifications and File Explorer. Only for you, and you can switch them back on.
+
 ## 1.13.0
 
 - **Duplicate files** no longer takes one file seen in two places (such as through a second drive letter) for two copies, so it

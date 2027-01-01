@@ -13,7 +13,7 @@ function Start-AppWindow([string]$Root, [hashtable]$Options) {
     $all = @(if ($Options.Window) { '-Window', $Options.Window } elseif ($Options.Link) { '-Link', $Options.Link } elseif ($Options.MorningSummary) { '-MorningSummary' } elseif ($Options.EditSettings) { '-Settings' } else { '-Menu' })
     if ($Options.Window -eq 'Run') {
         if ($Options.Check) { $all += '-Check' }
-        foreach ($k in 'Only', 'Skip') { if ($Options[$k]) { $all += "-$k", ((Split-StepPatterns $Options[$k]) -join ',').TrimEnd('\') } }
+        foreach ($k in 'Only', 'Skip', 'Apps') { if ($Options[$k]) { $all += "-$k", ((Split-StepPatterns $Options[$k]) -join ',').TrimEnd('\') } }
     }
     $exe = Join-Path $Root $LauncherName
     try {
@@ -236,6 +236,80 @@ function Get-GamingServicesRepairCommand([switch]$Install) {
     }
     $lines += 'winget install --id 9MWPM2CQNLHN --source msstore --accept-package-agreements --accept-source-agreements'
     $lines -join "`n"
+}
+
+# The other repairs of the menu: 'update' (Windows Update that stays stuck), 'store' (the Microsoft Store that won't open or
+# update) and 'print' (a printer that does nothing), each as a command for a window of its own.
+function Get-RepairCommand([ValidateSet('update', 'store', 'print')][string]$What) {
+    $do = switch ($What) {
+        'update' {{
+            # What Windows Update downloaded, and its own list of updates: Windows makes both again. First they only get another
+            # name, which works as a whole or not at all.
+            $folder = "$env:SystemRoot\SoftwareDistribution"
+            $names = 'UsoSvc', 'BITS', 'wuauserv'
+            $ran = @(Get-Service $names -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' } | ForEach-Object { $_.Name })
+            $moved = $false; $why = ''
+            try {
+                foreach ($try in 1..5) {
+                    'Stopping Windows Update...'
+                    Stop-Service $names -Force -NoWait -ErrorAction SilentlyContinue
+                    foreach ($second in 1..20) {
+                        if (-not @(Get-Service 'BITS', 'wuauserv' -ErrorAction SilentlyContinue | Where-Object { $_.Status -ne 'Stopped' }).Count) { break }
+                        Start-Sleep -Seconds 1
+                    }
+                    try {
+                        foreach ($part in 'Download', 'DataStore') {
+                            if (-not (Test-Path -LiteralPath "$folder\$part")) { continue }
+                            if (Test-Path -LiteralPath "$folder\$part.old") { Remove-Item -LiteralPath "$folder\$part.old" -Recurse -Force -ErrorAction Stop }
+                            Rename-Item -LiteralPath "$folder\$part" -NewName "$part.old" -ErrorAction Stop
+                        }
+                        $moved = $true
+                        break
+                    } catch { $why = "$_"; Start-Sleep -Seconds 2 }
+                }
+            } finally {
+                'Starting Windows Update again...'
+                foreach ($n in $ran) { Start-Service $n -ErrorAction SilentlyContinue }
+            }
+            foreach ($part in 'Download', 'DataStore') { Remove-Item -LiteralPath "$folder\$part.old" -Recurse -Force -ErrorAction SilentlyContinue }
+            if (-not $moved) { throw "Windows Update was still using its files: $why Restart the PC and try once more." }
+            'What it had downloaded is gone.'
+            try { (New-Object -ComObject Microsoft.Update.AutoUpdate).DetectNow(); 'Windows is looking for updates now.' } catch { 'Windows looks for updates by itself later.' }
+        }}
+        'store' {{
+            $app = @(Get-AppxPackage Microsoft.WindowsStore)[0]
+            if ($app) {
+                'Setting up the Store again...'
+                Add-AppxPackage -DisableDevelopmentMode -ForceApplicationShutdown -Register "$($app.InstallLocation)\AppxManifest.xml"
+                'Emptying its cache...'
+            } else { 'The Store is missing. Asking Windows to install it...' }
+            # Windows' own tool for it; it opens the Store when it's done.
+            $tool = @{ FilePath = "$env:SystemRoot\System32\wsreset.exe"; WindowStyle = 'Hidden'; PassThru = $true }
+            if (-not $app) { $tool.ArgumentList = '-i' }
+            $p = Start-Process @tool
+            if (-not $p.WaitForExit(120000)) { 'This takes longer than usual: it goes on by itself.' }
+        }}
+        'print' {{
+            $spooler = Get-Service Spooler -ErrorAction Stop
+            if ("$($spooler.StartType)" -eq 'Disabled') { throw "Printing is switched off on this PC (the service Print Spooler is disabled), so nothing was changed." }
+            $folder = "$((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers' -Name DefaultSpoolDirectory -ErrorAction SilentlyContinue).DefaultSpoolDirectory)"
+            if (-not $folder) { $folder = "$env:SystemRoot\System32\spool\PRINTERS" }
+            $also = @($spooler.DependentServices | Where-Object { $_.Status -eq 'Running' } | ForEach-Object { $_.Name })
+            try {
+                'Stopping what prints...'
+                Stop-Service Spooler -Force -NoWait -ErrorAction Stop
+                $spooler.WaitForStatus('Stopped', [timespan]::FromMinutes(1))
+                # (Only what waits to be printed: two files for each.)
+                $files = @(Get-ChildItem -LiteralPath $folder -File -Force -ErrorAction Stop | Where-Object { $_.Extension -in '.spl', '.shd' })
+                $files | Remove-Item -Force -ErrorAction Stop
+                "Waiting to be printed, and removed: $(@($files | Where-Object { $_.Extension -eq '.spl' }).Count)."
+            } finally {
+                'Starting it again...'
+                foreach ($n in @('Spooler') + $also) { Start-Service $n -ErrorAction Continue }
+            }
+        }}
+    }
+    "$do"
 }
 
 # What the menu shows when you point at a step to tick, from history.csv rows: step name ->

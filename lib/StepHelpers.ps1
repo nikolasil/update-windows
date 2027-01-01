@@ -291,8 +291,7 @@ function Get-WingetInstalled {
 }
 
 # The apps in that list that a run updates: not the Store's, nor those to leave alone.
-function Select-WingetApps($Apps) {
-    $leaveOut = @(@($Settings.WingetExclude) + @(Get-KeptPackages) | Where-Object { $_ })
+function Select-WingetApps($Apps, [string[]]$LeaveOut = @(@($Settings.WingetExclude) + @(Get-KeptPackages) | Where-Object { $_ })) {
     foreach ($a in @($Apps | Where-Object { $_.Id -and $_.Source -ne 'msstore' })) {
         if ($leaveOut -contains $a.Id) { Write-Host "Leaving $($a.Name) at $($a.Version): the settings say so." }
         elseif ($a.Explicit) { Write-Host "Leaving $($a.Name) at $($a.Version) ($($a.Available) is out): it updates itself when you use it, says winget." }
@@ -308,6 +307,38 @@ function Get-WingetListProblem([string[]]$Lines, [int]$Code) {
     if ($Code -notin 0, -1978335212, -1978335189) { return "winget couldn't list the updates (exit code $Code)" }
     if (@($Lines | Where-Object { "$_" -match '^-{5,}\s*$' }).Count) { return "winget's list of updates couldn't be read" }
     $null
+}
+
+# Whether this can be a winget id: none of what winget allows in no id, no comma (they come with commas between them), and
+# nothing that looks like an option. (Menu.AppId in launcher\MenuItems.cs is the same.)
+function Test-AppId([string]$Id) { $Id -match '\A[^\s\\/:*?"<>|,''\x00-\x1f-][^\s\\/:*?"<>|,''\x00-\x1f]{0,254}\z' }
+
+# What winget prints, for the windows, which have no console: @{ Lines; Code }. It ends with whoever asked for it.
+function Invoke-HiddenWinget([string]$Arguments, [int]$Minutes = 3) {
+    $start = New-Object Diagnostics.ProcessStartInfo (Get-Command winget -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source, $Arguments
+    $start.UseShellExecute = $false; $start.CreateNoWindow = $true; $start.RedirectStandardOutput = $true
+    $start.StandardOutputEncoding = New-Object Text.UTF8Encoding $false
+    $p = [Diagnostics.Process]::Start($start)
+    try {
+        $text = $p.StandardOutput.ReadToEndAsync()
+        $until = (Get-Date).AddMinutes($Minutes)
+        while (-not $p.WaitForExit(200)) { if ((Get-Date) -gt $until) { throw "winget didn't answer in $Minutes minutes" } }
+        @{ Lines = @($text.Result -split '\r?\n'); Code = $p.ExitCode }
+    } finally {
+        if (-not $p.HasExited) { try { $p.Kill() } catch { Write-Verbose "It ended by itself: $_" } }
+        $p.Dispose()
+    }
+}
+
+# The apps that the winget step would update now, without the ones in $LeaveOut, to pick from: Id, Name, Version, Available.
+# It can't be asked to stop halfway ($Stop); what runs it ends it.
+function Get-AppUpdates([string[]]$LeaveOut, $Stop) {
+    if (-not (Test-Tool winget)) { throw 'winget is missing, so updates of apps can''t be looked up. Open the Microsoft Store and install or update App Installer: winget is part of it.' }
+    $r = Invoke-HiddenWinget 'upgrade --include-unknown --accept-source-agreements --disable-interactivity'
+    if ($Stop -and $Stop.IsCancellationRequested) { return }
+    $problem = Get-WingetListProblem $r.Lines $r.Code
+    if ($problem) { throw "$problem. Check the internet connection and look again." }
+    Select-WingetApps (ConvertFrom-WingetTable $r.Lines) @($LeaveOut | Where-Object { $_ })
 }
 
 # Whether the Windows Subsystem for Linux is there: Windows 11 has a wsl.exe without it too, which only offers to

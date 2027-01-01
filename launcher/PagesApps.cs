@@ -257,6 +257,141 @@ namespace UpdateWindowsApp
         }
     }
 
+    // ----- Tips, suggestions and ads -----
+
+    public class QuietPage : ToolPage
+    {
+        public readonly Button AllOff, ApplyButton;
+
+        public static async Task<Page> Make(MenuPick pick)
+        {
+            // They belong to the account this runs with.
+            if (App.IsAdmin() && Engine.Text(PageTools.One(await PageTools.Script("[bool](Test-OtherAccount)"))) == "True")
+            {
+                pick.Message = "You opened this with another account's password, so these switches would be that account's, not yours. Windows' own are in Settings, under Personalization, System > Notifications, and Privacy.";
+                return null;
+            }
+            return new QuietPage();
+        }
+
+        public QuietPage() : base("Tips, suggestions and ads", 1000, 640)
+        {
+            Switches = true;
+            AddColumn("What", 250); AddColumn("Where", 150); AddColumn("What it is");
+            Empty.Text = "Looking at the switches...";
+            Note.Text = "Only for you: other people on this PC have their own. Nothing is removed, and you can switch anything back on here. A big Windows update may switch some on again.";
+            AllOff = AddButton("Switch all off");
+            Ui.Tip(AllOff, "Puts every switch here to off. Nothing changes before you press Apply");
+            Ui.On(AllOff, Title, delegate { TickAll(false); });
+            ApplyButton = AddButton("Apply", true);
+            Ui.Tip(ApplyButton, "Switches what you changed");
+            Ui.On(ApplyButton, Title, async delegate { await Apply(); });
+            CountText = delegate(List<Row> on)
+            {
+                int n = Changes.Count;
+                ApplyButton.IsEnabled = n > 0;
+                AllOff.IsEnabled = on.Count > 0;
+                CountNote.Text = n > 0 ? "Nothing changes before you press Apply." : "";
+                return n > 0 ? Ui.Count(n, "change") + " to apply" : "";
+            };
+            Update();
+        }
+
+        public override async Task Opened() { Fill(await Busy(Engine.Call("Get-QuietSwitches"))); }
+        public override Task<bool> MayClose() { return ConfirmClose(Changes.Count, Apply); }
+
+        void Fill(List<PSObject> all)
+        {
+            int on = all.Count(delegate(PSObject q) { return Engine.Flag(q, "Enabled"); });
+            Summary.Text = on == 0 ? "All of these are off." : "Windows shows " + on + " of these " + all.Count + " to you. Switch off what you don't want to see.";
+            SetRows(all.Select(delegate(PSObject q) { return new Row(Engine.Text(q, "Name"), Engine.Text(q, "Where"), Engine.Text(q, "What")) { Data = q, Ticked = Engine.Flag(q, "Enabled"), Tip = Engine.Text(q, "What") }; }));
+        }
+
+        // The rows whose switch differs from how it is.
+        public List<Row> Changes { get { return Rows.FindAll(delegate(Row r) { return r.Ticked != Engine.Flag(r.Data, "Enabled"); }); } }
+
+        async Task<bool> Apply()
+        {
+            List<Row> changes = Changes;
+            var failed = new List<string>();
+            int done = 0;
+            await Act(async delegate
+            {
+                foreach (Row r in changes)
+                {
+                    if (IsGone) break;
+                    try { await Engine.Call("Set-QuietSwitch", "Key", Engine.Text(r.Data, "Key"), "Enabled", r.Ticked); done++; }
+                    catch (Exception e) { failed.Add(Engine.Text(r.Data, "Name") + ": " + e.Message); }
+                }
+                Fill(await Engine.Call("Get-QuietSwitches"));
+            });
+            await Say((done > 0 ? "Switched " + done + ". Some of it only shows after you sign in again." : "Nothing was switched.") + (failed.Count > 0 ? "\n\nCouldn't switch:\n" + string.Join("\n", failed) : ""));
+            return failed.Count == 0;
+        }
+    }
+
+    // ----- Picking apps to update -----
+
+    public class PickAppsPage : ToolPage
+    {
+        public readonly Button Again, UpdateButton;
+
+        public static Task<Page> Make(MenuPick pick) { return Task.FromResult<Page>(new PickAppsPage()); }
+
+        public PickAppsPage() : base("Pick apps to update", 1000, 640)
+        {
+            TickBoxes = true; Noun = "app";
+            AddColumn("App"); AddColumn("You have", 190); AddColumn("New", 190);
+            Empty.Text = Looking;
+            Again = AddButton("Look again");
+            Ui.On(Again, Title, async delegate { await Look(); });
+            UpdateButton = AddButton("Update the ticked ones", true, needsTicks: true);
+            Ui.Tip(UpdateButton, "Updates only these, in a window of its own");
+            Ui.Shield(UpdateButton);
+            Ui.On(UpdateButton, Title, async delegate { await Start(); });
+        }
+
+        const string Looking = "Asking winget which apps have an update. This takes a few seconds...";
+
+        public override Task Opened() { return Look(); }
+
+        async Task Look()
+        {
+            Summary.Text = Note.Text = CountNote.Text = "";
+            Empty.Text = Looking;
+            SetRows(new Row[0]);
+            List<PSObject> apps;
+            try
+            {
+                apps = await Busy(async delegate
+                {
+                    List<PSObject> leave = await Engine.Script("param($Root) Update-RunSettings $Root; @($Run.Settings.WingetExclude) + @($Run.Settings.KeepPackages) | Where-Object { \"$_\".Trim() } | ForEach-Object { \"$_\".Trim() }", App.Root);
+                    return await Engine.Apart("Get-AppUpdates", Gone, "LeaveOut", PageTools.Texts(leave).ToArray());
+                });
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception e) { Empty.Text = Menu.Capital(e.Message); return; }
+            Empty.Text = "Every app that winget knows is up to date.";
+            Summary.Text = apps.Count == 0 ? "" : Ui.Count(apps.Count, "app") + (apps.Count == 1 ? " has" : " have") + " an update. Tick the ones to update now; the others wait for the next run.";
+            Note.Text = apps.Count == 0 ? "" : "Save your work in the apps you tick: one may close while it's updated. Windows itself, Store apps and the ones you leave alone in the settings aren't in this list.";
+            SetRows(apps.Select(delegate(PSObject a)
+            {
+                string id = Engine.Text(a, "Id");
+                return new Row(Engine.Text(a, "Name"), Engine.Text(a, "Version"), Engine.Text(a, "Available")) { Data = id, Tip = id, NoTick = !Menu.AppId(id) };
+            }).OrderBy(delegate(Row r) { return r.Cells[0]; }, StringComparer.CurrentCultureIgnoreCase));
+        }
+
+        async Task Start()
+        {
+            List<Row> picked = Ticked;
+            if (picked.Count == 0) return;
+            if (Runs.Going()) { await Say("A run is going on. Update these once it has finished."); return; }
+            App.Start(new[] { "-Window", "Run", "-Apps", "\"" + string.Join(",", picked.ConvertAll(delegate(Row r) { return (string)r.Data; })) + "\"" });
+            TickAll(false);   // a second click starts no second one
+            CountNote.Text = "The update has a window of its own. Press Look again once it's done.";
+        }
+    }
+
     // ----- Extra steps -----
 
     public class ExtraStepsPage : ToolPage

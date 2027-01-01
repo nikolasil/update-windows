@@ -119,6 +119,7 @@ progress|Update|||||Progress||False
 only|Update|||||Only||False
 skip|Update|||||Skip||False
 list|Update|||||List||False
+pick|Update|Update more|Pick apps to update|||PickApps||False opens
 extra|Update|Update more|Extra steps|||ExtraSteps||False opens
 unmanaged|Update|Update more|Programs to update yourself|||Unmanaged||False opens
 ownsteps|Update|Update more|Steps of your own|Open the folder||OwnSteps||False
@@ -128,6 +129,7 @@ duplicates|Clean up|Find things you don't need|Duplicate files|||Duplicates||Fal
 biggest|Clean up|Find things you don't need|Biggest files|||Biggest||False opens
 olddrivers|Clean up|Find things you don't need|Old driver versions|||OldDrivers||False opens
 startup|Clean up|Make the PC start faster|What starts with Windows|||Startup||False opens
+quiet|Clean up|Make Windows quieter|Tips, suggestions and ads|||Quiet||False opens
 cleanups|Clean up|Afterwards|What cleanup removed|||CleanupRecords||False opens
 dashboard|Home||Home|||Dashboard||False
 report|Reports||The last report|||Report||False opens
@@ -141,6 +143,9 @@ clear|Reports|Clear|Clear all runs and history|Clear...|Move to the Recycle Bin|
 undo|Fix and go back||Go back to an older version|||Undo||False opens
 restore|Fix and go back||Restore points|||RestorePoints||False opens
 reinstall|Fix and go back||Install apps from a run's lists|||Reinstall||False opens
+fixupdate|Fix and go back|Repair|Windows Update|Repair...|Repair|RepairUpdate||False
+fixstore|Fix and go back|Repair|Microsoft Store|Repair...|Repair|RepairStore||False
+fixprint|Fix and go back|Repair|Printing|Repair...|Repair|RepairPrint||False
 gaming|Fix and go back|Repair|Gaming Services|Repair...|Reinstall|RepairGaming||False
 schedule|This tool|Update Windows|Scheduled runs|||Schedule||True
 desktop|This tool|Update Windows|Desktop shortcut|||Desktop||True
@@ -166,11 +171,11 @@ settings|Settings||||||-Settings|False opens
         $pages[5].Lead | Should -BeLike "*This is version $($App::Version())."
     }
     It 'are found by their words: "<Words>"' -ForEach @(
-        @{ Words = 'driver'; Keys = 'update extra olddrivers clear' }, @{ Words = 'uninstall'; Keys = 'unused' }, @{ Words = 'xbox'; Keys = 'gaming' }, @{ Words = ' slow  boot '; Keys = 'startup' }
+        @{ Words = 'driver'; Keys = 'update extra olddrivers clear' }, @{ Words = 'uninstall'; Keys = 'unused' }, @{ Words = 'xbox'; Keys = 'gaming' }, @{ Words = 'printer'; Keys = 'fixprint' }, @{ Words = 'advertising'; Keys = 'quiet' }, @{ Words = ' slow  boot '; Keys = 'startup' }
         @{ Words = 'APPS remove'; Keys = 'unused month' }, @{ Words = 'qwerty'; Keys = '' }, @{ Words = ''; Keys = '' }, @{ Words = '.*'; Keys = '' }
     ) { ($Menu::Find($Words) | ForEach-Object Key) -join ' ' | Should -BeExactly $Keys }
     It 'that open a page all have one, and only those may be asked for from outside' {
-        $pages = 'settings', 'extra', 'unmanaged', 'unused', 'duplicates', 'biggest', 'olddrivers', 'startup', 'reports', 'compare', 'logs', 'undo', 'restore', 'reinstall'
+        $pages = 'settings', 'pick', 'quiet', 'extra', 'unmanaged', 'unused', 'duplicates', 'biggest', 'olddrivers', 'startup', 'reports', 'compare', 'logs', 'undo', 'restore', 'reinstall'
         @($Menu::FromOutside | Sort-Object) | Should -Be @($pages | Sort-Object)
         @([UpdateWindowsApp.MenuActions]::Pages.Keys | Sort-Object) | Should -Be @($pages | Sort-Object)
     }
@@ -195,7 +200,9 @@ Describe 'What the program may be asked from outside' {
     It 'opens <Kind> <Key> for: <Typed>' -ForEach @(
         @{ Typed = ''; Kind = 'Main' }, @{ Typed = '-Menu'; Kind = 'Main' }, @{ Typed = '-window dashboard'; Kind = 'Main' }, @{ Typed = '-Window Logs'; Kind = 'Main'; Key = 'logs' }, @{ Typed = '-Window Settings'; Kind = 'Main'; Key = 'settings' }
         @{ Typed = '-Settings'; Kind = 'Settings' }, @{ Typed = '-EditSettings'; Kind = 'Settings' }, @{ Typed = '-MorningSummary'; Kind = 'Summary' }, @{ Typed = '-Window Progress'; Kind = 'Progress' }
-        @{ Typed = '-Window Run -Only a,b -Check'; Kind = 'Run'; Options = '-Only a,b -Check' }, @{ Typed = '-Window Run'; Kind = 'Run' }, @{ Typed = '-Window Report'; Kind = 'Do'; Key = 'report' }, @{ Typed = '-Window Nonsense'; Kind = 'Do'; Key = 'Nonsense' }
+        @{ Typed = '-Window Run -Only a,b -Check'; Kind = 'Run'; Options = '-Only a,b -Check' }, @{ Typed = '-Window Run'; Kind = 'Run' }, @{ Typed = '-Window PickApps'; Kind = 'Main'; Key = 'pick' }, @{ Typed = '-Window RepairPrint'; Kind = 'Main'; Key = 'fixprint'; Asks = $true }
+        @{ Typed = '-Window Run -Apps Foo.Bar,Notepad++.Notepad++'; Kind = 'Run'; Options = '-Apps Foo.Bar,Notepad++.Notepad++' }, @{ Typed = '-Window Run -Apps'; Kind = 'Nothing' }, @{ Typed = '-Window Run -Apps Foo.Bar,-x'; Kind = 'Nothing' }, @{ Typed = '-Window Run -Apps a|b'; Kind = 'Nothing' }, @{ Typed = '-Link update-windows:pick'; Kind = 'Nothing' }
+        @{ Typed = '-Window Report'; Kind = 'Do'; Key = 'report' }, @{ Typed = '-Window Nonsense'; Kind = 'Do'; Key = 'Nonsense' }
         @{ Typed = '-Window OldDrivers'; Kind = 'Main'; Key = 'olddrivers'; Asks = $true }, @{ Typed = '-Window RepairGaming'; Kind = 'Main'; Key = 'gaming'; Asks = $true }, @{ Typed = '-Window NewVersion'; Kind = 'Main'; Key = 'newversion' }
         @{ Typed = '-Window Schedule'; Kind = 'Do'; Key = 'schedule'; Asks = $true }, @{ Typed = '-Window Unschedule'; Kind = 'Do'; Key = 'schedule'; Asks = $true }, @{ Typed = '-Window OwnSteps'; Kind = 'Do'; Key = 'ownsteps'; Asks = $true }
         @{ Typed = '-Window Undo -Pick eA=='; Kind = 'Nothing' }, @{ Typed = '-Window Undo -Pick !'; Kind = 'Nothing' }, @{ Typed = '-Window Schedule -Pick Cg=='; Kind = 'Nothing' }, @{ Typed = '-Window Undo -Pick Cg=='; Kind = 'Main'; Key = 'undo' }
@@ -307,7 +314,7 @@ Describe 'The main window without administrator rights' {
     It 'marks what Windows asks about with a shield, and nothing once it is administrator' {
         $marked = { @($shell.Buttons.Keys | Where-Object { $shell.Buttons[$_].Content -is [Windows.Controls.Panel] -and [Windows.Automation.AutomationProperties]::GetHelpText($shell.Buttons[$_]) -like "*$($Ui::ShieldHelp)*" } | Sort-Object) -join ' ' }
         New-Shell -Open
-        & $marked | Should -Be 'check cleanup gaming olddrivers only ownsteps restore skip uninstall update'
+        & $marked | Should -Be 'check cleanup fixprint fixstore fixupdate gaming olddrivers only ownsteps restore skip uninstall update'
         $Automation::GetName($shell.Buttons['gaming']) | Should -Be 'Repair...: Gaming Services'
         $shell.Facts['cleanup'].Text | Should -Be 'Frees at least 6.4 GB'
         Close-Shell
@@ -568,6 +575,31 @@ Describe 'What the program''s entries do' {
         $global:Reply = 'Yes'; $Did.Clear()
         Invoke-Entry $Key
         if ($Then) { $Did[1] | Should -BeLike $Then } else { $global:Command | Should -BeLike 'Repairing Gaming Services|repair it|*|False'; @($Calls | Where-Object { $_ -like 'New-SafetyRestorePoint*' }).Count | Should -Be 1 }
+    }
+    It 'repairs <Key> only after a yes, in a page of its own' -ForEach @(
+        @{ Key = 'fixupdate'; What = 'update'; Title = 'Repair Windows Update'; Question = 'asks Repair Windows Update?*update history*' }
+        @{ Key = 'fixstore'; What = 'store'; Title = 'Repair the Microsoft Store'; Question = 'asks Repair the Microsoft Store?*' }
+        @{ Key = 'fixprint'; What = 'print'; Title = 'Repair printing'; Question = 'asks Repair printing?*thrown away*' }
+    ) {
+        $global:Command = $null; $global:Answers['Get-RepairCommand'] = 'mend it'; $global:Answers['Test-RestartPending'] = $false; $global:Answers['Test-OtherAccount'] = $false
+        New-Shell -Open
+        Invoke-Entry $Key
+        $Did.Count | Should -Be 1; $Did[0] | Should -BeLike $Question
+        $global:Command | Should -BeNullOrEmpty
+        $global:Reply = 'Yes'
+        Invoke-Entry $Key
+        $global:Command | Should -BeLike "$Title|mend it|*|False"
+        @($Calls | Where-Object { $_ -like "Get-RepairCommand*$What*" }).Count | Should -Be 1
+    }
+    It 'repairs nothing during a run, while a restart is waiting, or for another account' {
+        $global:Command = $null; $global:Reply = 'Yes'; $global:Answers['Get-RepairCommand'] = 'mend it'; $global:Answers['Test-RestartPending'] = $true; $global:Answers['Test-OtherAccount'] = $true
+        New-Shell -Open
+        Set-Going { Invoke-Entry 'fixprint' }
+        Invoke-Entry 'fixupdate'; Invoke-Entry 'fixstore'
+        $Did[0] | Should -Be 'says A run is going on. Repair this once it has finished.'
+        $Did[1] | Should -BeLike 'says Windows is waiting for a restart*'
+        $Did[2] | Should -BeLike "says You opened this with another account's password*"
+        $global:Command | Should -BeNullOrEmpty
     }
     It 'does not clear or remove during a run, and stops only a run going on' {
         New-Shell -Open
