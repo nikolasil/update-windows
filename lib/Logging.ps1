@@ -301,7 +301,7 @@ function Write-RunSummary([bool]$Notify, [hashtable]$Info) {
         Write-Log $log "SLOW: $line"
     }
 
-    $changes = @($Info.Changes)
+    $changes = @($Info.Changes | Where-Object { $_ })
     if ($changes.Count) {
         Write-Host ""
         Write-Host "What changed ($($changes.Count)):" -ForegroundColor Cyan
