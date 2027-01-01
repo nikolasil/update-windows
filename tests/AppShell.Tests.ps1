@@ -649,6 +649,17 @@ Describe 'Only one main window of the program' {
             foreach ($r in $rules) { "$($r.EventWaitHandleRights) $($r.AccessControlType)" | Should -Be 'Modify, ReadPermissions, Synchronize Allow' }
         } finally { $signal.Dispose() }
     }
+    It 'can take over the signal of the window before it, which is still there' {
+        # (That one goes once this one is on the screen.)
+        $name = "Local\UpdateWindowsTest-$PID"
+        $before = $One::NewSignal($name, 'AutoReset')
+        try {
+            $next = $One::NewSignal($name, 'AutoReset')
+            $before.Dispose()
+            $asked = [Threading.EventWaitHandle]::OpenExisting($name, [Security.AccessControl.EventWaitHandleRights]'Modify, Synchronize')
+            try { [void]$asked.Set(); $next.WaitOne(1000) | Should -BeTrue } finally { $asked.Dispose(); $next.Dispose() }
+        } finally { $before.Dispose() }
+    }
     It 'stays the same window when the version changes under it' {
         $was = $One::Name('Main')
         Set-Content (Join-Path $Root 'VERSION') '2.0.0'; $One::Name('Main') | Should -Be $was

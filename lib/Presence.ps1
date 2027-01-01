@@ -88,11 +88,14 @@ function Get-MorningSummaryPath { Join-Path $Run.LogRoot 'state\morning-summary.
 
 # How many of Windows' own updates this run installed: they are in none of the lists of apps.
 function Get-WindowsUpdateCount { if ("$($Run.Notes['Windows Update'])" -match '^(\d+) installed') { [int]$Matches[1] } else { 0 } }
+# The same for the parts of the Android developer kit.
+function Get-AndroidUpdateCount { if ("$($Run.Notes['Android SDK'])" -match '^(\d+) updated') { [int]$Matches[1] } else { 0 } }
 
 # What a run did, in a sentence: "3 apps and 2 Windows updates were installed, in 4 minutes."
 function Get-RunResultText([hashtable]$Info) {
     $what = @(if (@($Info.Changes).Count) { Format-Count @($Info.Changes).Count 'app' }
-              if (Get-WindowsUpdateCount) { Format-Count (Get-WindowsUpdateCount) 'Windows update' })
+              if (Get-WindowsUpdateCount) { Format-Count (Get-WindowsUpdateCount) 'Windows update' }
+              if (Get-AndroidUpdateCount) { Format-Count (Get-AndroidUpdateCount) 'Android part' })
     $took = Format-Count ([math]::Max(1, [math]::Round(((Get-Date) - $Run.Started).TotalMinutes))) 'minute'
     if ($what.Count) { "Updated in ${took}: $($what -join ' and ')." } else { "Nothing new to install; it took $took." }
 }
@@ -122,11 +125,14 @@ function New-MorningSummary([hashtable]$Info, [string[]]$Problems) {
     }
     $windows = Get-WindowsUpdateCount
     if ($windows) { $lines += "Windows Update: $windows installed" }
+    $android = Get-AndroidUpdateCount
+    if ($android) { $lines += "Android SDK: $($Run.Notes['Android SDK'])" }
     $looks = $warned.Count + @($Info.Warnings | Where-Object { $_ }).Count
     $title = if ($Run.Stopped) { "Updates stopped ($when)" }
              elseif ($failed.Count) { "Updates ($when): $(Format-Count $failed.Count 'step') failed" }
              elseif ($changes.Count) { "Updates ($when): $(Format-Count $changes.Count 'app') updated" }
              elseif ($windows) { "Updates ($when): $(Format-Count $windows 'Windows update') installed$(if ($Info.Restart) { ', restart to finish' })" }
+             elseif ($android) { "Updates ($when): $(Format-Count $android 'Android part') updated" }
              elseif ($Info.Restart) { "Updates ($when): the PC needs a restart" }
              elseif ($looks) { "Updates ($when): nothing new, $(if ($looks -eq 1) { '1 thing needs' } else { "$looks things need" }) a look" }
              else { "Updates ($when): everything was already up to date" }

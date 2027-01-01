@@ -144,7 +144,7 @@ Describe 'Scheduling' {
             foreach ($c in 'fi-FI', 'th-TH') {
                 [Threading.Thread]::CurrentThread.CurrentCulture = $c
                 Register-UpdateTask 'C:\tools\update-windows\update.ps1' (Get-DefaultSettings)
-                $global:registered.Trigger.StartBoundary | Should -Match "^$([datetime]::UtcNow.Year)-\d\d-\d\dT03:00:00$"
+                $global:registered.Trigger.StartBoundary | Should -Match "^$([datetime]::Now.Year)-\d\d-\d\dT03:00:00$"
             }
         } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $was }
     }

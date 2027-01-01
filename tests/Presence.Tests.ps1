@@ -104,6 +104,9 @@ Describe 'Morning summary' {
         Get-RunResultText @{ Changes = @() } | Should -Be 'Nothing new to install; it took 4 minutes.'
         $Run.Notes['Windows Update'] = '1 installed'
         Get-RunResultText @{ Changes = @(1, 2) } | Should -Be 'Updated in 4 minutes: 2 apps and 1 Windows update.'
+        $Run.Notes = @{ 'Android SDK' = '4 updated: emulator, platform-tools, cmdline-tools;latest, x' }
+        Get-RunResultText @{ Changes = @() } | Should -Be 'Updated in 4 minutes: 4 Android parts.'
+        (New-MorningSummary @{ Changes = @(); Warnings = @() }).Title | Should -BeLike '*: 4 Android parts updated'
     }
     It 'tells about a run that an error ended' {
         Mock Request-MorningSummary { }; Mock Add-RunHistory { }; Mock Write-RunEvent { }; Mock Show-Toast { throw 'no' }; Mock Send-PushNotification { }

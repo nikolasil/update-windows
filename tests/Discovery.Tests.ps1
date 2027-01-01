@@ -212,6 +212,16 @@ Describe 'Updating the Android developer kit' {
         ($said -like 'asked *') -replace '"' | Should -Be "asked --sdk_root=$kit --update"
         Get-Content "$kit\cmdline-tools\latest\lib\a.jar" | Should -Be 'old'
     }
+    It 'notes the parts it updated: <Note>' -ForEach @(
+        @{ Said = '[==  ] 9% Fetch...', 'Updating:', 'system-images;android-35;google_apis_playstore;x86_64', 'emulator', '[===  ] 10% Installing', 'done'; Note = '2 updated: system-images;android-35;google_apis_playstore;x86_64, emulator' }
+        @{ Said = 'No updates available', 'done'; Note = 'nothing to update' }
+    ) {
+        $global:LASTEXITCODE = 0
+        $Said | Write-SdkNote | Should -Be (@($Said) + "##note: $Note")
+        $global:LASTEXITCODE = 1
+        $Said | Write-SdkNote | Should -Be $Said
+        $global:LASTEXITCODE = 0
+    }
     It 'runs one that is not in a kit as it is' {
         New-Item -ItemType Directory "$kit\other\bin" | Out-Null
         Copy-Item "$kit\cmdline-tools\latest\bin\sdkmanager.bat" "$kit\other\bin"

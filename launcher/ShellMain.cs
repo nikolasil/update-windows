@@ -41,8 +41,19 @@ namespace UpdateWindowsApp
         {
             var access = new EventWaitHandleSecurity();
             foreach (IdentityReference who in Who()) access.AddAccessRule(new EventWaitHandleAccessRule(who, EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize | EventWaitHandleRights.ReadPermissions, AccessControlType.Allow));
-            bool made;
-            return new EventWaitHandle(false, mode, name, out made, access);
+            // (Making one that is there already wants more rights to it than anybody has: a window that opens again as administrator
+            // comes while the one before it still has its own.)
+            for (int i = 0; ; i++)
+            {
+                bool made;
+                try { return new EventWaitHandle(false, mode, name, out made, access); }
+                catch (UnauthorizedAccessException)
+                {
+                    EventWaitHandle there;
+                    if (EventWaitHandle.TryOpenExisting(name, EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize, out there)) return there;
+                    if (i == 3) throw;   // gone again in between: made anew
+                }
+            }
         }
 
         static Mutex mutex;
