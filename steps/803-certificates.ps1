@@ -10,7 +10,7 @@
         $expiring = @(Select-ExpiringCertificates $certs $Settings.CertificateWarnDays)
         foreach ($c in $expiring) {
             $when = $c.NotAfter.ToString('yyyy-MM-dd')
-            Write-Warning "$(if ($c.Expired) { 'Expired' } else { 'Expires' }) $when - a certificate of $($c.Store): $($c.Subject). Renew it, or remove it (certmgr.msc) if you don't use it."
+            Write-Warning "$(if ($c.Expired) { 'Expired' } else { 'Expires' }) $when - a certificate of $($c.Store): $($c.Subject). Renew it, or remove it ($(if ($c.Store -eq 'yours') { 'certmgr.msc' } else { 'certlm.msc' })) if you don't use it."
         }
         $notes = @("$(@($certs | Where-Object HasPrivateKey).Count) certificate(s) of yours" + $(if ($expiring.Count) { ", $($expiring.Count) expiring" }))
         $me = Get-LocalUser -Name $env:USERNAME -ErrorAction SilentlyContinue

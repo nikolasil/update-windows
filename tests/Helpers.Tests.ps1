@@ -566,6 +566,22 @@ Describe 'Drivers, duplicates, backups, games, reinstalling and logs' {
         @(Compare-WithKeptCopy $g @("$dir\a.img", "$dir\b.img", "$dir\c.img")) | Should -HaveCount 3   # only the other one stays
         @(Compare-WithKeptCopy $g @("$dir\gone.img")) | Should -BeNullOrEmpty
     }
+    It 'takes one file with two paths for one file, and keeps it' {
+        $dir = Join-Path $TestTemp 'twopaths'
+        New-Item -ItemType Directory -Force "$dir\real" | Out-Null
+        cmd /c mklink /J "$dir\again" "$dir\real" | Out-Null   # as a drive letter made with subst
+        foreach ($n in 'a', 'b') { [IO.File]::WriteAllBytes("$dir\real\$n.img", (New-Object byte[] 5000)) }
+        $file = { param($p) [pscustomobject]@{ Path = "$dir\$p"; Bytes = 5000.0 } }
+        @(Find-DuplicateFiles @((& $file 'real\a.img'), (& $file 'again\a.img'))) | Should -BeNullOrEmpty
+        $d = @(Find-DuplicateFiles @('real\a.img', 'again\a.img', 'real\b.img', 'again\b.img' | ForEach-Object { & $file $_ }))
+        $d | Should -HaveCount 1
+        $d[0].Paths | Should -Be @("$dir\real\a.img", "$dir\real\b.img")
+        # Also in a list saved before.
+        $g = @(@{ Paths = @("$dir\real\a.img", "$dir\again\a.img") })
+        @(Compare-WithKeptCopy $g @("$dir\again\a.img"))[0].Why | Should -Be 'it is the very file you keep, seen in two places'
+        $g = @(@{ Paths = @("$dir\real\a.img", "$dir\again\a.img", "$dir\real\b.img") })
+        @(Compare-WithKeptCopy $g @("$dir\again\a.img")) | Should -BeNullOrEmpty   # b stays
+    }
     It 'cleans TEMP only when it is a folder for temporary files' {
         Test-SafeTempFolder (Join-Path $env:LOCALAPPDATA 'Temp') | Should -BeTrue
         Test-SafeTempFolder "$env:SystemDrive\" | Should -BeFalse
@@ -920,6 +936,14 @@ Describe 'Duplicates, Secure Boot, network, heat, sleep, crashes and certificate
         @($x | ForEach-Object Subject) | Should -Be @('CN=Gone', 'CN=Signing')
         $x[0].Expired | Should -BeTrue
     }
+    It 'leaves out certificates that only ever last some days' {
+        $now = Get-Date '2026-12-04'
+        $c = @(
+            [pscustomobject]@{ Subject = 'CN=Work account'; NotBefore = $now.AddHours(-20); NotAfter = $now.AddHours(4); HasPrivateKey = $true; Store = "the PC's" }
+            [pscustomobject]@{ Subject = 'CN=VPN'; NotBefore = $now.AddDays(-360); NotAfter = $now.AddDays(5); HasPrivateKey = $true; Store = 'yours' }
+        )
+        @(Select-ExpiringCertificates $c 30 $now | ForEach-Object Subject) | Should -Be @('CN=VPN')
+    }
 }
 
 Describe 'PCs unlike this one' {
@@ -945,6 +969,33 @@ Describe 'PCs unlike this one' {
         Get-WingetListProblem @('Failed when opening source(s)') -1978335217 | Should -BeLike "*couldn't list the updates*"
         Get-WingetListProblem @('A B C', '-------', 'x y z') 0 | Should -BeLike "*couldn't be read"
         Get-WingetListProblem @('Name  Id  Version  Available', '-------', 'Foo   F1  1        2') 1 | Should -BeNullOrEmpty
+    }
+    It 'finds a system image in another language' {
+        Mock Get-ItemProperty { }
+        function wbadmin { 'Sicherungszeit: 03.11.2026 10:00', 'Sicherungsziel: 1394/USB-Datentraeger E:', 'Versions-ID: 11/03/2026-09:00', '', 'Sicherungszeit: 05.10.2026 11:00', 'Versions-ID: 10/05/2026-09:00' }
+        (Get-BackupState).SystemImage.ToUniversalTime() | Should -Be ([datetime]'2026-11-03 09:00')
+        function wbadmin { 'Backup time: 11/3/2026 10:00 AM', 'Backup target: 1394/USB Disk labeled E:', 'Version identifier: 11/03/2026-09:00', 'Can recover: Volume(s), File(s)' }
+        (Get-BackupState).SystemImage.ToUniversalTime() | Should -Be ([datetime]'2026-11-03 09:00')
+        function wbadmin { }
+        (Get-BackupState).SystemImage | Should -BeNullOrEmpty
+    }
+    It 'reads the Wi-Fi connection in another language, and of a second adapter' {
+        $w = ConvertFrom-WlanInterfaces @('    Name                   : WLAN 2', '    Status                 : Getrennt', '', '    Name                   : WLAN', '    Status                 : Verbunden', '    SSID                   : Zuhause',
+                                          '    BSSID                  : aa:bb:cc', '    Kanal                  : 36', '    Empfangsrate (MBit/s)  : 866.7', "    $([char]0xDC)bertragungsrate (MBit/s) : 650", '    Signal                 : 38% ')
+        $w.Ssid | Should -Be 'Zuhause'
+        $w.Signal | Should -Be 38
+        $w.RxMbps | Should -Be 866.7
+        $w.TxMbps | Should -Be 650
+        ConvertFrom-WlanInterfaces @('    Status                 : Getrennt') | Should -BeNullOrEmpty
+    }
+    It 'reads what woke the PC in another language' {
+        Mock Get-WinEvent {
+            foreach ($m in "Zur$([char]0xFC)ck aus dem Energiesparmodus.`r`n`r`nReaktivierungszeit: 2026-12-01T02:00:00Z`r`n`r`nReaktivierungsquelle: Zeitgeber - Die Aufgabe 'NT TASK\Update Windows (update-windows)' wird ausgef$([char]0xFC)hrt.",
+                "Back.`r`n`r`nWake Time: 2026-12-01T02:00:00Z`r`n`r`nWake Source: Device -USB Root Hub: 3.0`r`n", '') { [pscustomobject]@{ Message = $m; TimeCreated = (Get-Date '2026-12-01 03:00') } }
+        }
+        $e = @(Get-WakeEvents (Get-Date '2026-11-30'))
+        @($e | ForEach-Object Source)[1, 2] | Should -Be @('Device -USB Root Hub: 3.0', 'Unknown')
+        @(Get-WakeSummary $e[0] 'Update Windows (update-windows)')[0].Own | Should -BeTrue
     }
     It "reads how SFC ended from Windows' log when it speaks another language" {
         $log = Join-Path $TestTemp 'CBS.log'

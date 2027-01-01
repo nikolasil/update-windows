@@ -85,8 +85,12 @@ function Find-DuplicateFiles($Files) {
     $sizes = @($Files | Group-Object Bytes | Where-Object Count -gt 1)
     $paths = [string[]]@($sizes | ForEach-Object { $_.Group } | ForEach-Object Path)
     $found = [UpdateWindows.BigFiles]::Fingerprints($paths, 4)
-    $prints = @{}
-    for ($i = 0; $i -lt $paths.Count; $i++) { $prints[$paths[$i]] = $found[$i] }   # $null: can't be read
+    $prints = @{}; $seen = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    for ($i = 0; $i -lt $paths.Count; $i++) {
+        # One file with two paths (a drive letter made with subst, say) is no copy of itself.
+        $real = [UpdateWindows.SafeDelete]::Real($paths[$i])
+        $prints[$paths[$i]] = if (-not $real -or $seen.Add($real)) { $found[$i] }   # $null: can't be read
+    }
     @(foreach ($sameSize in $sizes) {
         foreach ($same in @($sameSize.Group | Where-Object { $prints[$_.Path] } | Group-Object { $prints[$_.Path] } | Where-Object Count -gt 1)) {
             $bytes = [double]$same.Group[0].Bytes
@@ -220,13 +224,17 @@ function Remove-PathsFromGroups($Groups, [string[]]$Removed) {
 # ($Groups: Paths). ($Stop: ends it early; then nothing may go.)
 function Compare-WithKeptCopy($Groups, [string[]]$Ticked, [Threading.CancellationToken]$Stop = [Threading.CancellationToken]::None) {
     Add-LargeFilesType
+    Add-FolderSizesType
     foreach ($g in @($Groups)) {
         $going = @($g.Paths | Where-Object { $Ticked -contains $_ })
         if (-not $going.Count) { continue }
         $kept = @($g.Paths | Where-Object { $Ticked -notcontains $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) })
         foreach ($p in $going) {
             $why = 'it is not the same as the copy you keep'
+            $real = [UpdateWindows.SafeDelete]::Real($p)
             foreach ($k in $kept) {
+                # The same file by another path: no copy would be left.
+                if ($real -and $real -eq [UpdateWindows.SafeDelete]::Real($k)) { $why = 'it is the very file you keep, seen in two places'; continue }
                 try { if ([UpdateWindows.LargeFiles]::Same($p, $k, $Stop)) { $why = $null; break } }
                 catch { $why = "it couldn't be compared with the copy you keep ($($_.Exception.GetBaseException().Message))" }
             }

@@ -1478,6 +1478,19 @@ Describe 'Security status' {
         $r.Output | Where-Object { $_ -like 'WARNING: SMBv1*' } | Should -Not -BeNullOrEmpty
         $r.Note | Should -BeLike '*Guest account: ON, SMBv1: ON, admins: 1'
     }
+    It "says nothing about Defender's own protection while another antivirus is in charge" {
+        Mock Get-CimInstance { [pscustomobject]@{ displayName = 'Other AV'; productState = 0x041000 } } -ParameterFilter { $ClassName -eq 'AntiVirusProduct' }
+        $was = ${function:global:Get-MpComputerStatus}
+        try {
+            foreach ($mode in 'SxS Passive Mode', 'Passive Mode', 'EDR Block Mode', 'Normal') {
+                $global:mpMode = $mode
+                function global:Get-MpComputerStatus { [pscustomobject]@{ AntivirusEnabled = $true; RealTimeProtectionEnabled = $false; IsTamperProtected = $false; AMRunningMode = $global:mpMode } }
+                $r = Invoke-StepBody $step @{ LogRoot = $logs }
+                $r.Note | Should -BeLike 'antivirus: Other AV*'
+                @($r.Output -like 'WARNING: Microsoft Defender*').Count | Should -Be $(if ($mode -eq 'Normal') { 2 } else { 0 }) -Because $mode
+            }
+        } finally { Set-Item function:global:Get-MpComputerStatus $was; Remove-Variable mpMode -Scope Global -ErrorAction SilentlyContinue }
+    }
     It 'warns about a new administrator and a new unsigned driver' {
         $global:admins = @('PC\me', 'PC\helper')
         Mock Get-UnsignedDrivers { 'Odd device (Nobody)' }
@@ -1804,6 +1817,17 @@ Describe 'Sleep and wake' {
         $r = Invoke-StepBody (Get-TestStep 'Sleep and wake') @{ Settings = (New-TestSettings @{}); LogRoot = (Join-Path $TestTemp 'sleep-logs') }
         $r.Output | Should -Contain 'WARNING: Device -Mouse woke the PC 3 times at night since the last run.'
         $r.Note | Should -Be '4 wake-up(s), 3 at night, 0 device(s) can wake it'
+    }
+    It "doesn't take 'there are none' in another language for a wake timer" {
+        Mock Get-WakeEvents { }
+        Mock powercfg { if ($args -contains '/waketimers') { $global:timerLines } }
+        try {
+            $vars = @{ Settings = (New-TestSettings @{}); LogRoot = (Join-Path $TestTemp 'sleep-logs2') }
+            $global:timerLines = 'Im System sind keine aktiven Zeitgeber zur Aktivierung vorhanden.'
+            (Invoke-StepBody (Get-TestStep 'Sleep and wake') $vars).Output | Should -Not -Contain 'Wake timers:'
+            $global:timerLines = 'Timer set by [SERVICE] \Device\svchost.exe (SystemEventsBroker) expires at 03:00:00.'
+            (Invoke-StepBody (Get-TestStep 'Sleep and wake') $vars).Output | Should -Contain 'Wake timers:'
+        } finally { Remove-Variable timerLines -Scope Global -ErrorAction SilentlyContinue }
     }
 }
 
